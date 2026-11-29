@@ -16,7 +16,9 @@ def _req(method: str, path: str, **kw):
                          headers={"Authorization": f"Bearer {key}"}, **kw)
 
 
-@tool("marquee", """Control the user's Marquee media server (their own movies, TV and music on their TVs).
+@tool("marquee", """Control the user's Marquee media server (their own movies and TV shows on their TVs). NOT for
+music: 'play some music', 'play Powderfinger', playlists, radio and podcasts go to the device's play_music
+(Spotify). Use Marquee for music only when the user says Marquee or 'my own music library'.
 'open' opens the built-in library on the requesting tablet. 'command' passes a natural request straight to Marquee: 'play Bluey on the lounge TV', 'pause on the
 lounge TV', 'what should we watch tonight', 'start movie night', 'screen time for Zoey'. 'continue' lists
 what's in progress; 'new' lists recent arrivals. Use this, not YouTube, for their movies and shows. On a tablet, command defaults to its built-in player. Set target='here' for this tablet / this screen / here, including pause and resume. Set target='named' only when the user explicitly names a different TV/screen in text. Resolve 'it/that' to the actual title from the conversation, or ask for the title. Never substitute a TV when here is unavailable.""",
