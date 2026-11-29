@@ -42,20 +42,47 @@ def _norm(s: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", str(s or "").lower().replace("_", " ")).split())
 
 
+# Words that mark a device's own settings (not the device). Not "lock" or "LED" — a door lock and
+# an LED strip are real things you control.
+_SETTING_WORDS = {"backlight", "indicator", "behavior", "behaviour", "sensitivity", "calibration",
+                  "firmware", "identify", "restart", "delay", "duration"}
+
+
+def _dedupe(name: str) -> str:
+    """'master bedroom master bedroom light' → 'master bedroom light' (integrations often repeat the device name)."""
+    w = name.split()
+    changed = True
+    while changed:
+        changed = False
+        for n in range(len(w) // 2, 0, -1):
+            for i in range(len(w) - 2 * n + 1):
+                if w[i:i + n] == w[i + n:i + 2 * n]:
+                    del w[i + n:i + 2 * n]
+                    changed = True
+                    break
+            if changed:
+                break
+    return " ".join(w)
+
+
 def match_entities(states: list[dict], target: str, domains: tuple = ()) -> list[dict]:
     """Best entities for a spoken name. An exact name wins; otherwise every
     entity whose name contains all the words (so 'lounge lights' can mean the
-    two lamps in the lounge)."""
+    two lamps in the lounge). Device settings that happen to share the name —
+    a switch's backlight or indicator LED — never stand in for the device."""
     q = _norm(target)
     q = re.sub(r"\b(the|my|please)\b", " ", q).split()
     plural_light = any(w in ("lights", "lamps") for w in q)
     words = [w.rstrip("s") if w in ("lights", "lamps", "fans", "plugs", "blinds") else w for w in q]
+    asked_setting = any(w in _SETTING_WORDS for w in words)
     cands = [s for s in states if not domains or s["entity_id"].split(".")[0] in domains]
 
     def name(s):
-        return _norm(s.get("attributes", {}).get("friendly_name") or s["entity_id"].split(".", 1)[1])
+        return _dedupe(_norm(s.get("attributes", {}).get("friendly_name") or s["entity_id"].split(".", 1)[1]))
 
-    exact = [s for s in cands if name(s) == " ".join(q) or s["entity_id"] == target.strip()]
+    if not asked_setting:
+        cands = [s for s in cands if not set(name(s).split()) & _SETTING_WORDS]
+    exact = [s for s in cands if name(s) in (" ".join(q), " ".join(words)) or s["entity_id"] == target.strip()]
     if exact:
         return exact[:1]
     generic = {"light", "lamp", "fan", "plug", "switch", "blind"}
@@ -63,9 +90,14 @@ def match_entities(states: list[dict], target: str, domains: tuple = ()) -> list
     hits = [s for s in cands if all(w in name(s) or w in s["entity_id"] for w in key)]
     if plural_light:
         hits = [s for s in hits if s["entity_id"].startswith("light.")] or hits
-    # Prefer lights/switches for on/off talk, and drop helpers
-    hits.sort(key=lambda s: (s["entity_id"].split(".")[0] not in ("light", "switch", "fan", "climate", "cover",
-                                                                  "lock", "media_player"), len(name(s))))
+    said = [w for w in words if w in generic]
+
+    def rank(s):
+        whole = set(name(s).split())
+        return (-sum(w in whole for w in said),            # "light" said and in the name as a word
+                s["entity_id"].split(".")[0] not in ("light", "switch", "fan", "climate", "cover", "lock", "media_player"),
+                len(name(s)))
+    hits.sort(key=rank)
     return hits if plural_light else hits[:1]
 
 
