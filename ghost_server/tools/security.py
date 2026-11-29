@@ -21,8 +21,8 @@ def list_cameras(args: dict, ctx: Ctx) -> str:
     return f"{len(cams)} cameras: {_names(cams)}"
 
 
-@tool("show_camera", """Show a LIVE security camera feed on a screen — 'show me the front door', 'show the doorbell', 'pull up the
-cameras', 'put the driveway on the kitchen tablet'. camera = a camera name, or 'all' for a grid of every camera.
+@tool("show_camera", """Show a LIVE security camera feed on a screen — 'show me the driveway', 'pull up the
+cameras' (for the doorbell / front door use show_doorbell), 'put the driveway on the kitchen tablet'. camera = a camera name, or 'all' for a grid of every camera.
 device = where to show it (a device name like 'kitchen tablet', 'office PC'); leave empty for the device the user
 is talking to.""",
       {"type": "OBJECT", "properties": {
@@ -176,18 +176,50 @@ def camera_watch_status(args: dict, ctx: Ctx) -> str:
     return "\n".join(lines)
 
 
-@tool("front_door", """The front door: who came to the door / what was delivered today ('who was at the door?',
-'did a parcel come?'), or 'test' to ring it like the doorbell was pressed (look, recognise, announce).""",
+def _door_cam():
+    """The front-door camera: the admin setting, else the doorbell camera by name/room."""
+    from .. import door
+    cams = door.door_cameras()
+    if cams:
+        return cams[0]
+    name = cameras.front_door()
+    hits = [c for c in cameras.all_cameras() if c.name == name] if name else []
+    return hits[0] if hits else None
+
+
+@tool("show_doorbell", """SHOW the doorbell / front-door camera live on a screen: 'show the doorbell', 'show me the
+front door', 'who's at the door?' (to look), 'bring up the doorbell camera'. This only opens the picture; it NEVER
+rings, announces or plays a chime. device = which screen (empty = the one being talked to).""",
       {"type": "OBJECT", "properties": {
-          "action": {"type": "STRING", "description": "history (default) | test | status"}}})
+          "device": {"type": "STRING", "description": "Optional: which screen; empty = this device"}}})
+def show_doorbell(args: dict, ctx: Ctx) -> str:
+    cam = _door_cam()
+    if not cam:
+        return "I can't find a doorbell or front-door camera — set it on the admin page (Front door)."
+    return show_camera({"camera": cam.id, "device": args.get("device") or ""}, ctx)
+
+
+@tool("ring_doorbell", """RING the doorbell on purpose — ONLY when the user explicitly says 'ring the doorbell' or
+'test the doorbell'. It does what a real press does: takes a picture at the front door and announces it on the
+speakers and tablets. Never use this to show or check the doorbell (that's show_doorbell).""",
+      {"type": "OBJECT", "properties": {}})
+def ring_doorbell(args: dict, ctx: Ctx) -> str:
+    from .. import door
+    cam = _door_cam()
+    if not cam:
+        return "I can't find a doorbell or front-door camera — set it on the admin page (Front door)."
+    return "Rang the doorbell: " + door.ring(cam, source="test")
+
+
+@tool("front_door", """The front door's history and setup: who came to the door / what was delivered today ('who was
+at the door today?', 'did a parcel come?'), or 'status'. To SEE the door use show_doorbell; to ring it on purpose use
+ring_doorbell.""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "history (default) | status"}}})
 def front_door(args: dict, ctx: Ctx) -> str:
     from .. import door
     action = str(args.get("action") or "history").lower()
     cams = door.door_cameras()
-    if action == "test":
-        if not cams:
-            return "No front-door camera is set — pick it on the admin page (Front door)."
-        return "Rang it: " + door.ring(cams[0], source="test")
     if action == "status":
         st = door.status()
         return (f"Door camera: {', '.join(st['cameras']) or 'not set'}. Doorbell: {', '.join(st['bells']) or 'not set'}. "
