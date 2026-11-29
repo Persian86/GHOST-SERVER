@@ -32,6 +32,7 @@ class Cam:
     name: str
     source: str      # "ha" | "rtsp"
     url: str = ""    # rtsp only
+    area: str = ""   # the Home Assistant room it's in ("Garden"), so "show the garden" finds it
 
 
 # ── the camera list ──────────────────────────────────────────────────────────
@@ -59,7 +60,9 @@ def ha_cameras() -> list[Cam]:
         states = _req("GET", "/api/states").json()
     except Exception:  # noqa: BLE001
         return []
-    return [Cam(s["entity_id"], tidy(s.get("attributes", {}).get("friendly_name") or s["entity_id"]), "ha")
+    rooms = _areas()
+    return [Cam(s["entity_id"], tidy(s.get("attributes", {}).get("friendly_name") or s["entity_id"]), "ha",
+                area=rooms.get(s["entity_id"], ""))
             for s in states if s["entity_id"].startswith("camera.") and s.get("state") != "unavailable"
             and not is_map(s)]
 
@@ -104,6 +107,17 @@ def is_map(state: dict) -> bool:
     return bool(_MAP_WORDS.search(text)) or len(_MAP_ATTRS & set(attrs)) >= 2
 
 
+def _areas() -> dict[str, str]:
+    """camera entity → its Home Assistant room name (one template call; empty if HA can't say)."""
+    from .tools.home import _req
+    tpl = "{% for s in states.camera %}{{ s.entity_id }}|{{ area_name(s.entity_id) or '' }}\n{% endfor %}"
+    try:
+        text = _req("POST", "/api/template", json={"template": tpl}).text
+    except Exception:  # noqa: BLE001
+        return {}
+    return {e.strip(): a.strip() for e, _, a in (l.partition("|") for l in text.splitlines()) if e.strip()}
+
+
 def all_cameras() -> list[Cam]:
     cams = ha_cameras() + rtsp_cameras()
     known = {_slug(value) for cam in cams for value in (cam.id, cam.name)}
@@ -120,10 +134,20 @@ def find(name: str, cams: list[Cam] | None = None) -> list[Cam]:
     n = re.sub(r"[^a-z0-9 ]", " ", str(name or "").lower()).strip()
     if not n or n in ("all", "all cameras", "cameras", "everything", "security", "the cameras"):
         return cams
-    words = [w for w in n.split() if w not in ("the", "camera", "cam", "feed", "my")]
+    words = [w for w in n.split() if len(w) > 1 and w not in ("the", "camera", "cameras", "cam", "feed", "my", "in", "on",
+                                                               "at", "of", "room", "show", "me")]
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    asked = squash(" ".join(words))
     def score(c: Cam) -> int:
+        # The camera's own name counts most, then its room: "back yard" = "BACKYARD", "garden" = in the Garden.
         hay = (c.name + " " + c.id).lower().replace("_", " ").replace("-", " ")
-        return sum(1 for w in words if w in hay)
+        room = c.area.lower()
+        points = sum(2 for w in words if w in hay) + sum(1 for w in words if room and w in room)
+        if asked and asked in squash(c.name + c.id):
+            points += 3
+        if asked and room and asked in squash(room):
+            points += 2
+        return points
     best = max((score(c) for c in cams), default=0)
     return [c for c in cams if best and score(c) == best]
 
