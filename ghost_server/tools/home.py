@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from . import Ctx, tool
 from .. import store, action_feedback
@@ -122,6 +123,9 @@ def _send(domain, service, data):
     if not 200 <= code < 300:
         raise HomeCallRejected(code)
     return code
+
+
+READBACK_WAITS = (0, 0.4, 0.6, 1.0, 1.5, 2.5)   # seconds between state checks after an action (~6 s in all)
 
 
 def _states():
@@ -256,9 +260,17 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                 _send(item["domain"],item["service"],item["data"])
                 accepted += 1
             # A 2xx service response is acceptance, not proof of the device's new state.
-            after = {s["entity_id"]: s for s in _states()}
+            # Lights and plugs take a moment to report back (Zigbee, Wi-Fi, cloud), so read
+            # the state again for a few seconds before calling it unconfirmed.
             before = {s["entity_id"]: s for s in hits}
-            verified = all(action_feedback.home_matches(item, before[item["data"]["entity_id"]], after.get(item["data"]["entity_id"])) for item in plan)
+            after, verified = {}, False
+            for wait in READBACK_WAITS:
+                if wait:
+                    time.sleep(wait)
+                after = {s["entity_id"]: s for s in _states()}
+                verified = all(action_feedback.home_matches(item, before[item["data"]["entity_id"]], after.get(item["data"]["entity_id"])) for item in plan)
+                if verified:
+                    break
             seen = "; ".join(_describe(after[s["entity_id"]]) for s in hits if s["entity_id"] in after)
             if verified and plan:
                 feedback("confirmed", "Home Assistant's reported state matches the requested change.")
