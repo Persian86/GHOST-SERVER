@@ -37,6 +37,7 @@ from . import cameras, config, store, watcher
 
 # ── tuning ───────────────────────────────────────────────────────────────────
 POLL_SECONDS = 2.0
+FEED_FPS = 2                # live-video cameras: pictures a second decoded for guard mode
 RECHECK_SECONDS = 20        # look for people now and then even without movement (someone standing still)
 PERSON_SCORE = 0.55         # YOLOX person confidence
 MIN_PERSON_PX = 48          # ignore people shorter than this (far away, a few pixels)
@@ -270,7 +271,7 @@ def start(by: str = "", auto: bool = False) -> dict:
         _stop.clear()
         tracks.clear()
         _status.update(on=True, since=time.time(), by=by, auto=auto, cameras=[c.name for c in cams], errors={},
-                       sightings=0)
+                       sightings=0, sources={})
         store.put("guard_on", {"by": by, "auto": auto, "since": _status["since"]})
         _threads.clear()
         for c in cams:
@@ -417,11 +418,91 @@ def consider(cam: cameras.Cam, frame: bytes, now: float | None = None) -> list[T
     return touched
 
 
+class Feed:
+    """Latest frame from a camera's direct live video (one ffmpeg per camera, FEED_FPS pictures a second).
+
+    Asking Home Assistant for a snapshot of every camera every 2 s goes through the Reolink hub, which hands
+    out about one picture a second for the whole house — so guard mode got old or no pictures. The direct
+    stream is the same live video the tablets show, and doesn't queue behind the other cameras."""
+
+    def __init__(self, url: str, opener=None):
+        self.url, self.frame, self.at, self.proc = url, b"", 0.0, None
+        self._opener = opener or self._ffmpeg
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def _ffmpeg(self):
+        import subprocess
+        return subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", self.url, "-an",
+             "-vf", f"fps={FEED_FPS},scale='min(1280,iw)':-2", "-q:v", "5", "-f", "image2pipe", "-c:v", "mjpeg",
+             "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)     # stderr would repeat the address and password
+
+    def _run(self) -> None:
+        from .camera_live import Jpegs
+        while not _stop.is_set():
+            try:
+                self.proc = self._opener()
+                parse = Jpegs()
+                while not _stop.is_set():
+                    chunk = self.proc.stdout.read1(65536) if hasattr(self.proc.stdout, "read1") else self.proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    for f in parse.feed(chunk):
+                        with self._lock:
+                            self.frame, self.at = f, time.time()
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                self.close()
+            _stop.wait(5)                                   # the stream dropped: try again shortly
+
+    def start(self) -> "Feed":
+        self._thread = threading.Thread(target=self._run, daemon=True, name="guard-feed")
+        self._thread.start()
+        return self
+
+    def latest(self, max_age: float = 10) -> bytes:
+        with self._lock:
+            if self.frame and time.time() - self.at <= max_age:
+                return self.frame
+        raise RuntimeError("no live picture from the camera in the last 10 seconds")
+
+    def close(self) -> None:
+        p, self.proc = self.proc, None
+        if p:
+            try:
+                p.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _direct_url(cam: cameras.Cam) -> str:
+    try:
+        from . import camera_rtc
+        return camera_rtc.source(cam) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _watch(cam: cameras.Cam) -> None:
     background, last_look, fails = None, 0.0, 0
+    url = _direct_url(cam)
+    feed = Feed(url).start() if url else None
+    with _state_lock:
+        _status.setdefault("sources", {})[cam.name] = "live video" if feed else "snapshots"
+    try:
+        _watch_loop(cam, feed, background, last_look, fails)
+    finally:
+        if feed:
+            feed.close()
+
+
+def _watch_loop(cam, feed, background, last_look, fails) -> None:
     while not _stop.is_set():
         try:
-            frame = cameras.snapshot(cam, timeout=12)
+            frame = feed.latest() if feed else cameras.snapshot(cam, timeout=12)
             cur = watcher.tiny(frame)
             fails = 0
             now = time.time()
