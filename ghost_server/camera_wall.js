@@ -64,11 +64,13 @@
    if(status==='fallback'){s.rtc=false;s.last=0;restart();}
   });
  });
+ // Previews through the Reolink hub arrive every few seconds; only call it reconnecting when it has really stopped.
+ const ago=t=>Math.round((Date.now()-t)/1000);
  const freshness=setInterval(()=>{
   images.forEach((im,i)=>{
    const label=im.parentElement.querySelector('figcaption'),s=states[i];
    const status=s.rtc?(s.status==='live'?' · Direct live':s.status==='reconnecting'?' · Reconnecting…':' · Connecting direct…'):
-    !s.last?' · Connecting preview…':Date.now()-s.last>5000?' · Reconnecting…':s.player?' · Preview fallback':'';
+    !s.last?' · Connecting preview…':ago(s.last)>90?' · Reconnecting…':ago(s.last)>5?` · Updated ${ago(s.last)}s ago`:s.player?' · Preview fallback':'';
    if(label)label.textContent=cameras[i]+status;
   });
  },1000);
