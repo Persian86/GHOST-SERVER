@@ -21,7 +21,7 @@ def list_cameras(args: dict, ctx: Ctx) -> str:
     return f"{len(cams)} cameras: {_names(cams)}"
 
 
-@tool("show_camera", """Show a LIVE security camera feed on a screen — 'show me the front door', 'pull up the
+@tool("show_camera", """Show a LIVE security camera feed on a screen — 'show me the front door', 'show the doorbell', 'pull up the
 cameras', 'put the driveway on the kitchen tablet'. camera = a camera name, or 'all' for a grid of every camera.
 device = where to show it (a device name like 'kitchen tablet', 'office PC'); leave empty for the device the user
 is talking to.""",

@@ -178,6 +178,21 @@ def _ask(text: str) -> str:
     return speech or "Home Assistant accepted the request without reporting a device state. Don't claim physical completion."
 
 
+# Doorbells and cameras expose sound-makers (chime, siren, ringtone, "button sound", quick reply). "Show the
+# doorbell" must never ring it, so these only run when the request names the sound itself.
+_NOISE_WORDS = ("siren", "chime", "ringtone", "ring", "sound", "alarm", "quick reply", "quick_reply", "buzzer", "bell sound")
+
+
+def _noisy(entity_id: str) -> bool:
+    e = entity_id.lower()
+    return e.startswith("siren.") or any(w in e for w in ("siren", "chime", "ringtone", "button_sound", "quick_reply", "alarm_ringtone"))
+
+
+def _names_noise(target: str) -> bool:
+    t = " " + target.lower().replace("_", " ") + " "
+    return any((" " + w + " ") in t or (" " + w) in t for w in _NOISE_WORDS)
+
+
 def _run(parameters: dict, ctx: Ctx) -> str:
     act = str(parameters.get("action") or "").lower().strip()
     target = str(parameters.get("target") or "").strip()
@@ -232,6 +247,12 @@ def _run(parameters: dict, ctx: Ctx) -> str:
 
         if act in ("on", "off", "toggle", "set", "open", "close", "lock", "unlock"):
             hits = match_entities(states, target)
+            noisy = [h for h in hits if _noisy(h["entity_id"]) and not _names_noise(target)]
+            if noisy and act != "off":
+                feedback("blocked", "That would sound the doorbell, chime or siren. Nothing was sent.")
+                return ("Nothing was sent: '" + target + "' matched " + noisy[0]["entity_id"] + ", which makes a sound "
+                        "(chime, siren or ringtone). To SEE a camera such as the doorbell, use show_camera. Only sound it if "
+                        "the user explicitly asks for the chime/siren/ringtone by that word.")
             if not hits:
                 if access.enabled():
                     feedback("failed", "No matching device was found. No action was sent.")
@@ -326,7 +347,8 @@ def _run(parameters: dict, ctx: Ctx) -> str:
 @tool("home_assistant", """Control and check the smart home via Home Assistant: 'on', 'off', 'toggle'
 (target = device or room, e.g. 'lounge lights'), 'set' (brightness 0-100, temperature, colour), 'status'
 (a device, or 'summary' for what's on/open), 'scene' / 'script' by name, 'list' a domain, or 'ask' to
-pass any sentence to Home Assistant's own assistant. Unlocking/opening security devices needs the
+pass any sentence to Home Assistant's own assistant. To SEE a camera ('show me the doorbell', 'pull up the
+driveway') use show_camera, never this tool. Unlocking/opening security devices needs the
 user's spoken confirmation first. Say a change is confirmed only when state read-back confirms it.
 Accepted or uncertain results are not completion; never repeat a write automatically after uncertainty.""", {
         "type": "OBJECT",
