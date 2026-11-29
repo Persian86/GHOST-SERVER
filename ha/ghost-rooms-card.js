@@ -20,7 +20,7 @@
  * nothing to list by hand. Lights, switches, fans, climate, covers, media, locks,
  * vacuums and scenes in a room get controls; temperature/humidity sensors fill the header.
  */
-const GRC_VERSION = "2.3.0";
+const GRC_VERSION = "2.4.0";
 
 const CSS = `
 :host{display:block}
@@ -234,6 +234,12 @@ class GhostRoomsCard extends HTMLElement {
     if (room && n.toLowerCase().startsWith(room.haName.toLowerCase() + " ")) n = n.slice(room.haName.length + 1);
     return n;
   }
+  /** "Side House Fluent" → "Side House": Reolink adds the stream quality to every camera's name. */
+  _camName(s, room) {
+    const n = this._name(s, room).replace(/(\s+(snapshots?|fluent|balanced|clear|sub|main|stream))+\s*$/i, "").trim() || this._name(s, room);
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  }
+
   _name(st, room) { return (this._config.names || {})[st.entity_id] || this._haName(st, room); }
   _of(room, domain) { return room.items.filter((s) => s.entity_id.startsWith(domain + ".")); }
   _climate(room) {
@@ -448,7 +454,7 @@ class GhostRoomsCard extends HTMLElement {
     const cards = [
       ...this._of(room, "media_player").map((s) => this._mediaCard(s, room)),
       ...this._of(room, "climate").map((s) => this._climateTile(s, room).replace('class="tile wide climate"', 'class="card climate"')),
-      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 1).map((s) => `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(this._name(s, room))}, latest snapshot"><span>${esc(this._name(s, room))}</span></div>`),
+      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 4).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
       ...["alarm_control_panel", "cover", "lock", "vacuum"].flatMap((d) => this._of(room, d)).map((s) => this._simpleTile(s, room)),
     ];
     return `

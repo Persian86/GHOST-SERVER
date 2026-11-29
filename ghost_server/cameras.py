@@ -59,9 +59,36 @@ def ha_cameras() -> list[Cam]:
         states = _req("GET", "/api/states").json()
     except Exception:  # noqa: BLE001
         return []
-    return [Cam(s["entity_id"], s.get("attributes", {}).get("friendly_name") or s["entity_id"], "ha")
+    return [Cam(s["entity_id"], tidy(s.get("attributes", {}).get("friendly_name") or s["entity_id"]), "ha")
             for s in states if s["entity_id"].startswith("camera.") and s.get("state") != "unavailable"
             and not is_map(s)]
+
+
+# Reolink names each stream "<camera> Fluent / Balanced / Clear"; people just say the camera's name.
+_STREAM_WORDS = re.compile(r"(\s+(snapshots?|fluent|balanced|clear|sub|main|stream))+\s*$", re.I)
+
+
+def tidy(name: str) -> str:
+    name = str(name).strip()
+    short = _STREAM_WORDS.sub("", name).strip()
+    short = short or name
+    return short[:1].upper() + short[1:]
+
+
+def front_door(cams: list[Cam] | None = None) -> str:
+    """The camera for Home's doorbell panel: the one set in admin (Front door → camera), else the doorbell by name."""
+    cams = cams if cams is not None else all_cameras()
+    from . import door
+    picked = [c for c in door.door_cameras() if c in cams]
+    if picked:
+        return picked[0].name
+    def words(c: Cam) -> str:
+        return re.sub(r"[^a-z]+", " ", (c.name + " " + c.id).lower())
+    for want in ("doorbell", "door bell", "front door", "front", "door", "porch", "entry"):
+        for c in cams:
+            if want in words(c) or want.replace(" ", "") in words(c).replace(" ", ""):
+                return c.name
+    return ""
 
 
 # Robot vacuums publish their floor map as a Home Assistant camera; it isn't a security camera.
