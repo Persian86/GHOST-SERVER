@@ -16,6 +16,7 @@ def setup(monkeypatch):
     ctx = Ctx('tablet', 'Kitchen tablet')
     calls = []
     monkeypatch.setattr(home, '_call', lambda *a: calls.append(a) or 200)
+    monkeypatch.setattr(home, 'READBACK_WAITS', (0,))   # one read-back: these tests script exact snapshots
     return ctx, calls
 
 def snapshot_sequence(monkeypatch, *snapshots):
