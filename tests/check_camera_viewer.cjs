@@ -39,3 +39,11 @@ async function run(){
  console.log('PASS: camera selection, touch pinch, bounded pan, capture, record/stop and Saved');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
+// Wall layout: biggest 16:9 tiles for the screen (Tab S7 landscape ≈ 1280×700 after the header).
+{
+ const g=(n,W,H)=>vm.runInContext(`grid(${n},${W},${H})`,ctx);
+ assert.deepEqual([g(2,1280,700).cols,g(3,1280,700).cols,g(4,1280,700).cols,g(6,1280,700).cols],[2,2,2,3]);
+ assert.equal(g(4,700,1200).cols,1); // portrait: stack four tall
+ assert.equal(ctx.document.body.classList.contains('walling'),false); // a single camera open: no wall
+ console.log('PASS: wall layout picks the biggest tiles');
+}

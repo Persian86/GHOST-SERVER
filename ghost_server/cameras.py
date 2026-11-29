@@ -60,7 +60,21 @@ def ha_cameras() -> list[Cam]:
     except Exception:  # noqa: BLE001
         return []
     return [Cam(s["entity_id"], s.get("attributes", {}).get("friendly_name") or s["entity_id"], "ha")
-            for s in states if s["entity_id"].startswith("camera.") and s.get("state") != "unavailable"]
+            for s in states if s["entity_id"].startswith("camera.") and s.get("state") != "unavailable"
+            and not is_map(s)]
+
+
+# Robot vacuums publish their floor map as a Home Assistant camera; it isn't a security camera.
+_MAP_WORDS = re.compile(r"(^|[^a-z])(map|maps|vacuum|robovac|robo vac|roborock|dreame|valetudo|deebot|roomba|"
+                        r"eufy clean|xiaomi cloud map|floor ?plan)([^a-z]|$)")
+_MAP_ATTRS = {"calibration_points", "vacuum_position", "charger_position", "map_name", "rooms", "zones", "segments",
+              "is_empty", "used_api", "vacuum_entity", "selected_map"}
+
+
+def is_map(state: dict) -> bool:
+    attrs = state.get("attributes") or {}
+    text = " ".join((state.get("entity_id", ""), str(attrs.get("friendly_name", "")))).lower().replace("_", " ")
+    return bool(_MAP_WORDS.search(text)) or len(_MAP_ATTRS & set(attrs)) >= 2
 
 
 def all_cameras() -> list[Cam]:
