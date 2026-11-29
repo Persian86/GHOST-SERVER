@@ -75,6 +75,22 @@ def tidy(name: str) -> str:
     return short[:1].upper() + short[1:]
 
 
+def front_door(cams: list[Cam] | None = None) -> str:
+    """The camera for Home's doorbell panel: the one set in admin (Front door → camera), else the doorbell by name."""
+    cams = cams if cams is not None else all_cameras()
+    from . import door
+    picked = [c for c in door.door_cameras() if c in cams]
+    if picked:
+        return picked[0].name
+    def words(c: Cam) -> str:
+        return re.sub(r"[^a-z]+", " ", (c.name + " " + c.id).lower())
+    for want in ("doorbell", "door bell", "front door", "front", "door", "porch", "entry"):
+        for c in cams:
+            if want in words(c) or want.replace(" ", "") in words(c).replace(" ", ""):
+                return c.name
+    return ""
+
+
 # Robot vacuums publish their floor map as a Home Assistant camera; it isn't a security camera.
 _MAP_WORDS = re.compile(r"(^|[^a-z])(map|maps|vacuum|robovac|robo vac|roborock|dreame|valetudo|deebot|roomba|"
                         r"eufy clean|xiaomi cloud map|floor ?plan)([^a-z]|$)")

@@ -946,7 +946,7 @@ async def cameras_status(dev: dict = Depends(device_auth)):
                "picture": e["data"].get("picture", ""), "at": e["at"]}
               for e in store.recent_events(10, "camera_alert")]
     return {"cameras": [{"id": c.id, "name": c.name, "source": c.source} for c in cams],
-            "watching": watches, "alerts": alerts}
+            "watching": watches, "alerts": alerts, "door": cameras.front_door(cams)}
 
 
 # ── Do Not Disturb ───────────────────────────────────────────────────────────
