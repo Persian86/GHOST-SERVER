@@ -20,7 +20,7 @@
  * nothing to list by hand. Lights, switches, fans, climate, covers, media, locks,
  * vacuums and scenes in a room get controls; temperature/humidity sensors fill the header.
  */
-const GRC_VERSION = "2.2.2";
+const GRC_VERSION = "2.3.0";
 
 const CSS = `
 :host{display:block}
@@ -79,6 +79,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .add{grid-column:span 2}
 .grid.editing{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
 .focus{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;align-items:start}
+.focus.solo{grid-template-columns:1fr}
 .list{position:sticky;top:8px;border-radius:24px;background:#0e0e11;border:1px solid #1f1f25;padding:14px 10px;display:flex;flex-direction:column;gap:4px;max-height:calc(100vh - 90px);overflow:auto}
 .list .head{display:flex;align-items:baseline;gap:10px;padding:2px 10px 10px}
 .list .head b{font-size:24px;font-weight:600}.list .head span{font-size:13px;color:#a8a8b3}
@@ -279,6 +280,14 @@ class GhostRoomsCard extends HTMLElement {
     if (!this.shadowRoot || !this._hass) return;
     const rooms = this._rooms();
     clearInterval(this._camTimer);
+    // A room screen can open one room on its own: …/ghost-rooms/rooms?room=master_bedroom&solo=1
+    const params = new URLSearchParams(location.search);
+    const want = (params.get("room") || "").toLowerCase();
+    this._solo = params.get("solo") === "1" && !!want;
+    if (want && !this._edit) {
+      const hit = rooms.find((r) => r.id === want || r.name.toLowerCase() === want.replace(/_/g, " "));
+      if (hit && (this._solo || !this._room)) this._room = hit.id;
+    }
     if (!this._edit && !this._room) {
       let saved = null; try { saved = localStorage.getItem("ghost-rooms-room"); } catch (e) { /* private mode */ }
       this._room = saved === OVERVIEW || !rooms.some((r) => r.id === saved) ? OVERVIEW : saved;
@@ -306,6 +315,8 @@ class GhostRoomsCard extends HTMLElement {
         <span class="nm"><b>${esc(r.name)}</b><small>${esc(line)}</small></span>
         ${this._motion(r) ? `<span class="dot" title="Movement now" aria-label="Movement now"></span>` : ""}</button>`;
     }).join("");
+    if (this._solo && room.id !== OVERVIEW)
+      return `<div class="focus solo"><main class="panel">${this._panel(room, rooms.indexOf(room))}</main></div>`;
     return `<div class="focus">
       <nav class="list" aria-label="Rooms">
         <div class="head"><b>${esc(this._config.title)}</b><span>${lightsOn ? `${lightsOn} light${lightsOn > 1 ? "s" : ""} on` : "All lights off"}</span></div>
