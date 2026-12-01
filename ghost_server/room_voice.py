@@ -102,6 +102,20 @@ def policy(row):
     access.check_route(row["id"], "GET", "/api/v1/session")
 
 
+# Hint the transcript toward Australian English so short phrases aren't heard
+# as another language. Dropped for good if a model or SDK refuses it.
+_LANGUAGE_HINT = {"on": True}
+
+
+def _transcription(types):
+    if _LANGUAGE_HINT["on"]:
+        try:
+            return types.AudioTranscriptionConfig(language_codes=["en-AU", "en-US"])
+        except Exception:
+            _LANGUAGE_HINT["on"] = False
+    return {}
+
+
 async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
     """An explicit voice session, optionally retaining context for bounded follow-ups."""
     did = row["id"]
@@ -155,7 +169,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
             tools=[{"function_declarations": declarations}] if declarations else [],
             speech_config={"voice_config": {"prebuilt_voice_config": {
                 "voice_name": store.get("gemini_voice") or "Fenrir"}}},
-            input_audio_transcription={}, output_audio_transcription={},
+            input_audio_transcription=_transcription(types), output_audio_transcription={},
             realtime_input_config={"automatic_activity_detection": {"disabled": True}},
         )
         async with asyncio.timeout(MAX_CONVERSATION_SECONDS if continuous else MAX_SESSION_SECONDS):
@@ -336,6 +350,8 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
         # Provider exceptions may contain URLs or credentials; never forward or
         # log their text - only the exception type, so failures are diagnosable.
         print(f"[room-voice] {row.get('name') or did}: session ended by {type(exc).__name__}", flush=True)
+        if _LANGUAGE_HINT["on"] and "language" in str(exc).lower():
+            _LANGUAGE_HINT["on"] = False   # the model refused the English hint; next tap connects without it
         try:
             await event("error", message="Voice could not connect. Tap Ghost to try again.")
         except Exception:
