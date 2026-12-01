@@ -3,7 +3,7 @@
 # Whisper/Piper options and the Home Assistant mounts here are the usual ones — check them against the live file.
 #
 #   /opt/ghost/src            this repository (git pull here to update)
-#   /opt/ghost/ghost-server   Ghost's data: database, documents, models cache — back this up (backup.sh)
+#   /opt/ghost/ghost-server   Ghost's data: database, documents, models cache — back this up (tools_build/backup.sh)
 #   /opt/ghost/photos         the tablet photo frame (read-only)
 #
 # Update:  cd /opt/ghost && sudo git -C src pull --rebase && docker compose up -d --build ghost-server
