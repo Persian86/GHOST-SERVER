@@ -1401,3 +1401,66 @@ def test_household_modes_switches(server, admin, tmp_path):
     assert m["guard"] is True and m["unplugged"] is False
     assert httpx.post(server + "/api/v1/modes", headers=H, json={"guard": False}).json()["guard"] is False
     guard.save_settings({"auto_away": True})
+
+
+def test_speaker_music_reaches_the_right_echo(server, admin, tmp_path):
+    """'Play X in the kitchen / on Downstairs / everywhere' goes to Home Assistant as one Echo command."""
+    ha = _agent(server, admin, "Home Assistant", "homeassistant", tmp_path)
+    calls = []
+
+    async def run():
+        import websockets
+        async with websockets.connect(server.replace("http", "ws") + f"/api/v1/agent?key={ha.key}") as ws:
+            await ws.send(json.dumps({"type": "hello", "capabilities": [],
+                                      "info": {"rooms": ["Kitchen", "Bedroom"], "speakers": [
+                                          {"id": "notify.kitchen_echo_announce", "name": "Kitchen Echo", "area": "Kitchen", "kind": "alexa"},
+                                          {"id": "notify.zoey_echo_announce", "name": "Zoey's Echo", "area": "Bedroom", "kind": "alexa"}]}}))
+            while json.loads(await asyncio.wait_for(ws.recv(), 5))["type"] != "ready":
+                pass
+            other = _agent(server, admin, "Office PC 3", "desktop", tmp_path)
+            for args in ({"query": "Powderfinger", "where": "kitchen"},
+                         {"query": "the Wiggles", "where": "Zoey's Echo"},
+                         {"query": "jazz", "where": "Downstairs"},
+                         {"action": "pause", "where": "everywhere"}):
+                task = asyncio.create_task(asyncio.to_thread(other.call_tool, "speaker_music", args))
+                while True:
+                    m = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                    if m["type"] == "call":
+                        break
+                assert m["tool"] == "alexa_music"
+                calls.append(m["args"])
+                await ws.send(json.dumps({"type": "result", "id": m["id"], "ok": True, "result": "Playing."}))
+                assert await asyncio.wait_for(task, 10) == "Playing."
+            assert "What should I play" in await asyncio.to_thread(other.call_tool, "speaker_music", {"where": "kitchen"})
+    asyncio.run(run())
+    assert calls[0]["room"] == "Kitchen" and calls[0]["query"] == "Powderfinger"
+    assert calls[1]["speaker"] == "notify.zoey_echo_announce"
+    assert calls[2]["group"] == "Downstairs"
+    assert calls[3] == {"action": "pause", "query": "", "group": "Everywhere"}
+
+
+def test_ha_component_music_command_and_echo_choice():
+    import importlib.util, sys, types
+    for name in ("homeassistant", "homeassistant.config_entries", "homeassistant.const", "homeassistant.core",
+                 "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+    sys.modules["homeassistant.config_entries"].ConfigEntry = object
+    sys.modules["homeassistant.const"].Platform = types.SimpleNamespace(CONVERSATION="conversation")
+    sys.modules["homeassistant.core"].HomeAssistant = object
+    for sub in ("area_registry", "device_registry", "entity_registry"):
+        setattr(sys.modules["homeassistant.helpers"], sub, types.ModuleType(sub))
+    sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = None
+    root = Path(__file__).resolve().parents[1] / "homeassistant" / "custom_components" / "ghost"
+    const = types.ModuleType("ghostcomp.const"); const.CONF_KEY, const.CONF_URL, const.DOMAIN = "key", "url", "ghost"
+    sys.modules["ghostcomp.const"] = const
+    spec = importlib.util.spec_from_file_location("ghostcomp", root / "__init__.py", submodule_search_locations=[str(root)])
+    mod = importlib.util.module_from_spec(spec); sys.modules["ghostcomp"] = mod; spec.loader.exec_module(mod)
+    assert mod.music_command("play", "Powderfinger") == "play Powderfinger on Spotify"
+    assert mod.music_command("play", "jazz", "Downstairs") == "play jazz on Spotify on Downstairs"
+    assert mod.music_command("next", group="Everywhere") == "next on Everywhere"
+    found = [("satellite", "assist_satellite.kitchen", "Kitchen"), ("alexa", "notify.k", "Kitchen"),
+             ("alexa_media", "media_player.b", "Bedroom")]
+    assert mod.pick_echo(found, room="kitchen") == ("alexa", "notify.k")
+    assert mod.pick_echo(found, near={"bedroom"}) == ("alexa_media", "media_player.b")
+    assert mod.pick_echo(found, room="Office") is None
+    assert mod.pick_echo(found) == ("alexa", "notify.k")
