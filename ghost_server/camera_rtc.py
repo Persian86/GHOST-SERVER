@@ -110,7 +110,9 @@ async def answer(cam, offer, quality='preview', client_factory=None):
     lock = _locks.setdefault(loop, asyncio.Lock())
     factory = client_factory or httpx.AsyncClient
     try:
-        async with asyncio.timeout(10), factory(timeout=httpx.Timeout(10, connect=3), trust_env=False, follow_redirects=False) as client:
+        # Battery and solar cameras sleep between events and take ~10 s to wake,
+        # so give the relay long enough to bring them up before giving up.
+        async with asyncio.timeout(25), factory(timeout=httpx.Timeout(22, connect=3), trust_env=False, follow_redirects=False) as client:
             async with lock:
                 check = await client.get(base + '/api/streams', params={'src': name})
                 if check.status_code == 404:
