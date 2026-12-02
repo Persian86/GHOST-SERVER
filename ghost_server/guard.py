@@ -1,6 +1,7 @@
 """Security Guard mode — Ghost watches every camera for people who aren't family.
 
     "Ghost, guard mode on"  ·  the Guard button on a phone or tablet  ·  automatically when everyone leaves
+    ·  automatically overnight (the night guard: chosen hours, chosen cameras, while the family is home)
 
 WHAT IT DOES
     Every camera is checked every couple of seconds. A cheap pixel comparison (the same
@@ -16,6 +17,14 @@ WHAT IT DOES
     phones away from home). When that same person turns up on another camera, Ghost says so:
     "the same person is now at the Backyard camera — first seen at the Driveway 10:02 pm".
 
+    The same detector also sees vehicles (car, motorbike, truck, bus). A vehicle that pulls up
+    and stays still is reported once ("a car has pulled up at the Driveway camera: a white ute").
+    Vehicles already parked when Guard starts, and traffic driving past, are not reported.
+
+    Every guard alert sent to a phone says whether that phone is a Break-in controller, so the
+    phone can offer a "Break-in response" button. The button only OPENS the Break-in screen:
+    the person still reviews and confirms a plan there (breakin.py). Guard never starts it.
+
     Everything here runs on the AI PC. The optional one-line description ("a man in a dark
     hoodie") comes from the brain — Claude, or the local model when Ghost is unplugged.
 
@@ -28,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -46,6 +56,13 @@ TRACK_FORGET = 15 * 60      # a track not seen for this long is closed
 CONFIRM_HITS = 2            # frames a stranger must be seen in before an alert (no one-frame ghosts)
 REALERT_SAME_CAMERA = 10 * 60
 AUTO_CHECK_SECONDS = 60
+VEHICLE_SCORE = 0.50        # YOLOX vehicle confidence
+MIN_VEHICLE_PX = 40         # ignore vehicles shorter than this
+VEHICLE_KINDS = {2: "car", 3: "motorbike", 5: "bus", 7: "truck"}     # COCO classes
+VEHICLE_SAME = 0.30         # box overlap (IoU) for "the same vehicle" between looks
+VEHICLE_STILL = 0.85        # overlap above this means it hasn't moved
+VEHICLE_SETTLE = 8          # s a new vehicle must stand still before it's reported (traffic drives past)
+VEHICLE_FORGET = 20 * 60    # a vehicle not seen for this long has gone
 
 MODELS = {
     "people": ("object_detection_yolox_2022nov.onnx",
@@ -96,11 +113,15 @@ class Engine:
 
     def people(self, jpeg: bytes) -> list[dict]:
         """[{box: [x, y, w, h], score, emb: [768 floats, unit length], crop: jpeg bytes}]"""
+        return self.detect(jpeg)["people"]
+
+    def detect(self, jpeg: bytes) -> dict:
+        """One detector pass → {"people": [as people()], "vehicles": [{box, score, kind, crop}]}"""
         import cv2
         import numpy as np
         img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if img is None:
-            return []
+            return {"people": [], "vehicles": []}
         with self._lock:
             self._load()
             h, w = img.shape[:2]
@@ -112,16 +133,28 @@ class Engine:
             grid, stride = self._grid
             xy = (o[:, :2] + grid) * stride
             wh = np.exp(o[:, 2:4]) * stride
-            score = o[:, 4] * o[:, 5]                     # objectness × "person" (COCO class 0)
-            keep = score > PERSON_SCORE
-            boxes = (np.concatenate([xy - wh / 2, wh], 1)[keep] / r)
-            scores = score[keep]
-            idx = cv2.dnn.NMSBoxes(boxes.tolist(), scores.tolist(), PERSON_SCORE, 0.45)
-            out = []
-            for i in np.array(idx).flatten()[:8]:
-                x, y, bw, bh = [int(v) for v in boxes[i]]
-                x, y = max(0, x), max(0, y)
-                bw, bh = min(bw, w - x), min(bh, h - y)
+            all_boxes = np.concatenate([xy - wh / 2, wh], 1) / r
+
+            def pick(score, threshold, limit):
+                keep = score > threshold
+                boxes, scores, rows = all_boxes[keep], score[keep], np.flatnonzero(keep)
+                if not len(rows):
+                    return []
+                idx = cv2.dnn.NMSBoxes(boxes.tolist(), scores.tolist(), threshold, 0.45)
+                found = []
+                for i in np.array(idx).flatten()[:limit]:
+                    x, y, bw, bh = [int(v) for v in boxes[i]]
+                    x, y = max(0, x), max(0, y)
+                    bw, bh = min(bw, w - x), min(bh, h - y)
+                    found.append((x, y, bw, bh, float(scores[i]), int(rows[i])))
+                return found
+
+            def jpg(crop) -> bytes:
+                ok, enc = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                return enc.tobytes() if ok else b""
+
+            people = []
+            for x, y, bw, bh, sc, _ in pick(o[:, 4] * o[:, 5], PERSON_SCORE, 8):   # objectness × person (class 0)
                 if bh < MIN_PERSON_PX or bw < 8:
                     continue
                 crop = img[y:y + bh, x:x + bw]
@@ -131,10 +164,18 @@ class Engine:
                 self._reid.setInput(blob.astype(np.float32))
                 v = self._reid.forward().flatten()
                 v = v / (np.linalg.norm(v) or 1.0)
-                ok, enc = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                out.append({"box": [x, y, bw, bh], "score": float(scores[i]), "emb": v.tolist(),
-                            "crop": enc.tobytes() if ok else b""})
-            return out
+                people.append({"box": [x, y, bw, bh], "score": sc, "emb": v.tolist(), "crop": jpg(crop)})
+
+            classes = list(VEHICLE_KINDS)
+            vcls = o[:, [5 + c for c in classes]]               # the vehicle columns, best one per box
+            vehicles = []
+            for x, y, bw, bh, sc, row in pick(o[:, 4] * vcls.max(1), VEHICLE_SCORE, 12):
+                if bh < MIN_VEHICLE_PX or bw < MIN_VEHICLE_PX or bw * bh < 0.004 * w * h:
+                    continue
+                vehicles.append({"box": [x, y, bw, bh], "score": sc,
+                                 "kind": VEHICLE_KINDS[classes[int(vcls[row].argmax())]],
+                                 "crop": jpg(img[y:y + bh, x:x + bw])})
+            return {"people": people, "vehicles": vehicles}
 
 
 engine = Engine()
@@ -214,8 +255,88 @@ class Tracks:
 tracks = Tracks()
 
 
+def _iou(a: list, b: list) -> float:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+@dataclass
+class Vehicle:
+    id: int
+    cam: str
+    kind: str
+    box: list
+    first_seen: float
+    last_seen: float
+    still_since: float                  # when it last moved; parked once this is VEHICLE_SETTLE old
+    hits: int = 1
+    baseline: bool = False              # already there when Guard started looking at this camera
+    reported: bool = False
+    description: str = ""
+
+
+class Vehicles:
+    """Vehicles per camera. Only one that arrives, then stands still, is news."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.items: list[Vehicle] = []
+        self.looked: set[str] = set()   # cameras that have had their first look since Guard started
+        self._next = 1
+
+    def clear(self) -> None:
+        with self._lock:
+            self.items.clear()
+            self.looked.clear()
+            self._next = 1
+
+    def see(self, cam: str, found: list[dict], now: float) -> list[tuple[Vehicle, dict]]:
+        """Match this look's vehicles to known ones → the (vehicle, detection) pairs now worth reporting."""
+        with self._lock:
+            first_look = cam not in self.looked
+            self.looked.add(cam)
+            self.items = [v for v in self.items if now - v.last_seen < VEHICLE_FORGET]
+            mine = [v for v in self.items if v.cam == cam]
+            used: set[int] = set()
+            news = []
+            for d in found:
+                best, best_iou = None, VEHICLE_SAME
+                for v in mine:
+                    if v.id in used:
+                        continue
+                    o = _iou(v.box, d["box"])
+                    if o >= best_iou:
+                        best, best_iou = v, o
+                if best is None:
+                    best = Vehicle(self._next, cam, d.get("kind", "vehicle"), list(d["box"]), now, now, now,
+                                   baseline=first_look)
+                    self._next += 1
+                    self.items.append(best)
+                else:
+                    if best_iou < VEHICLE_STILL:           # still moving (pulling in, or driving past)
+                        best.still_since = now
+                    best.box, best.last_seen, best.hits = list(d["box"]), now, best.hits + 1
+                used.add(best.id)
+                if (not best.baseline and not best.reported and best.hits >= 2
+                        and now - best.still_since >= VEHICLE_SETTLE):
+                    best.reported = True
+                    news.append((best, d))
+            return news
+
+
+vehicles = Vehicles()
+
+
 # ── settings & state ─────────────────────────────────────────────────────────
-DEFAULTS = {"auto_away": True, "cameras": [], "describe": True, "ha_notify": []}
+DEFAULTS = {"auto_away": True, "cameras": [], "describe": True, "ha_notify": [],
+            "night": False, "night_start": "23:00", "night_end": "06:00", "night_cameras": [],
+            "vehicles": True, "vehicle_cameras": []}
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def settings() -> dict:
@@ -225,24 +346,52 @@ def settings() -> dict:
     return {**DEFAULTS, **{k: v for k, v in s.items() if k in DEFAULTS}}
 
 
+def _names(values) -> list[str]:
+    return [str(c)[:80] for c in (values or [])][:32]
+
+
 def save_settings(changes: dict) -> dict:
     s = settings()
-    if "auto_away" in changes:
-        s["auto_away"] = bool(changes["auto_away"])
-    if "describe" in changes:
-        s["describe"] = bool(changes["describe"])
-    if "cameras" in changes:
-        s["cameras"] = [str(c)[:80] for c in (changes["cameras"] or [])][:32]
+    for key in ("auto_away", "describe", "night", "vehicles"):
+        if key in changes:
+            s[key] = bool(changes[key])
+    for key in ("cameras", "night_cameras", "vehicle_cameras"):
+        if key in changes:
+            s[key] = _names(changes[key])
+    for key in ("night_start", "night_end"):
+        if key in changes:
+            value = str(changes[key] or "").strip()
+            if len(value) == 4 and value[1] == ":":
+                value = "0" + value                        # 6:00 → 06:00
+            if not _HHMM.match(value):
+                raise ValueError(f"{key.replace('_', ' ')} must be a time like 23:00")
+            s[key] = value
+    if s["night_start"] == s["night_end"]:
+        raise ValueError("The night guard's start and end times can't be the same")
     if "ha_notify" in changes:
         s["ha_notify"] = [str(c)[:80] for c in (changes["ha_notify"] or []) if str(c).startswith("mobile_app_")][:8]
     store.put("guard_settings", s)
     return s
 
 
+def _minutes(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def in_night(now: float | None = None, s: dict | None = None) -> bool:
+    """Is it inside the night guard's hours (local time; 23:00 → 06:00 runs across midnight)?"""
+    s = s or settings()
+    t = time.localtime(now if now is not None else time.time())
+    m, a, b = t.tm_hour * 60 + t.tm_min, _minutes(s["night_start"]), _minutes(s["night_end"])
+    return a <= m < b if a < b else (m >= a or m < b)
+
+
 _state_lock = threading.Lock()
 _stop = threading.Event()
 _threads: list[threading.Thread] = []
-_status: dict = {"on": False, "since": 0.0, "by": "", "auto": False, "cameras": [], "errors": {}, "sightings": 0}
+_status: dict = {"on": False, "since": 0.0, "by": "", "auto": False, "reason": "", "cameras": [], "errors": {},
+                 "sightings": 0}
 
 
 def state() -> dict:
@@ -251,49 +400,63 @@ def state() -> dict:
     out["people"] = [{"id": t.id, "family": t.family, "first_seen": t.first_seen, "last_seen": t.last_seen,
                       "route": [c for _, c in t.route], "description": t.description}
                      for t in tracks.items if not t.family and t.hits >= CONFIRM_HITS]
+    out["vehicles"] = [{"id": v.id, "camera": v.cam, "kind": v.kind, "first_seen": v.first_seen,
+                        "last_seen": v.last_seen, "description": v.description}
+                       for v in vehicles.items if v.reported]
     return out
 
 
-def _cams() -> list[cameras.Cam]:
-    want = [c.lower() for c in settings()["cameras"]]
-    cams = cameras.all_cameras()
-    if want:
-        cams = [c for c in cams if c.name.lower() in want or c.id.lower() in want]
-    return [c for c in cams if "map" not in (c.name + " " + c.id).lower()]
+def _pick(cams: list[cameras.Cam], names: list[str]) -> list[cameras.Cam]:
+    want = [c.lower() for c in names]
+    return [c for c in cams if c.name.lower() in want or c.id.lower() in want] if want else cams
 
 
-def start(by: str = "", auto: bool = False) -> dict:
-    """Turn Guard mode on (idempotent). Returns the state."""
+def _cams(reason: str = "") -> list[cameras.Cam]:
+    s = settings()
+    cams = [c for c in cameras.all_cameras() if "map" not in (c.name + " " + c.id).lower()]
+    if reason == "night" and s["night_cameras"]:
+        return _pick(cams, s["night_cameras"])
+    return _pick(cams, s["cameras"])
+
+
+def start(by: str = "", auto: bool = False, reason: str = "") -> dict:
+    """Turn Guard mode on (idempotent). reason: manual | away | night. Returns the state."""
+    reason = reason or ("away" if auto else "manual")
+    global _stop
     with _state_lock:
         if _status["on"]:
             return dict(_status)
-        cams = _cams()
-        _stop.clear()
+        cams = _cams(reason)
+        _stop = threading.Event()                 # this run's own flag: threads of an earlier run stay stopped
         tracks.clear()
-        _status.update(on=True, since=time.time(), by=by, auto=auto, cameras=[c.name for c in cams], errors={},
-                       sightings=0, sources={})
-        store.put("guard_on", {"by": by, "auto": auto, "since": _status["since"]})
+        vehicles.clear()
+        _status.update(on=True, since=time.time(), by=by, auto=auto, reason=reason, cameras=[c.name for c in cams],
+                       errors={}, sightings=0, sources={})
+        store.put("guard_on", {"by": by, "auto": auto, "reason": reason, "since": _status["since"]})
         _threads.clear()
         for c in cams:
-            t = threading.Thread(target=_watch, args=(c,), daemon=True, name=f"guard-{c.id}")
+            t = threading.Thread(target=_watch, args=(c, _stop), daemon=True, name=f"guard-{c.id}")
             _threads.append(t)
             t.start()
     from . import modes
     modes.broadcast()                                    # Ghost puts on the guard's cap
-    _announce(f"Guard mode is on. I'm watching {len(cams)} camera{'s' if len(cams) != 1 else ''} "
-              "and I'll tell you about anyone I don't recognise.", quiet=auto)
+    n = f"{len(cams)} camera{'s' if len(cams) != 1 else ''}"
+    if reason == "night":
+        _announce(f"Night guard is on until {settings()['night_end']}. I'm watching {n}.", quiet=True)
+    else:
+        _announce(f"Guard mode is on. I'm watching {n} and I'll tell you about anyone I don't recognise.", quiet=auto)
     return state()
 
 
-def stop(by: str = "") -> dict:
+def stop(by: str = "", announce: bool = True) -> dict:
     with _state_lock:
         was = _status["on"]
         _stop.set()
-        _status.update(on=False, auto=False)
+        _status.update(on=False, auto=False, reason="")
         store.put("guard_on", None)
     from . import modes
     modes.broadcast()
-    if was:
+    if was and announce:
         n = _status.get("sightings", 0)
         _announce("Guard mode is off." + (f" I reported {n} sighting{'s' if n != 1 else ''} while it was on." if n else
                                           " Nobody I didn't recognise came by."), quiet=True)
@@ -304,7 +467,7 @@ def restore() -> None:
     """After a restart: Guard comes back on if it was on."""
     saved = store.get("guard_on")
     if isinstance(saved, dict):
-        start(saved.get("by", ""), bool(saved.get("auto")))
+        start(saved.get("by", ""), bool(saved.get("auto")), str(saved.get("reason") or ""))
 
 
 # ── telling the household ────────────────────────────────────────────────────
@@ -314,13 +477,26 @@ def _devices() -> list[str]:
             and hub.is_online(d["id"])]
 
 
+def breakin_controllers() -> set[str]:
+    """Phones allowed to start a Break-in response (empty while Break-in mode is off)."""
+    try:
+        from . import breakin
+        s = breakin.settings()
+        return set(s.get("initiators") or []) if s.get("enabled") else set()
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def _announce(text: str, quiet: bool = False, extra: dict | None = None) -> None:
     from .hub import hub
     msg = {"type": "notify" if quiet else "say", "from": "Ghost guard", "title": "Ghost guard", "text": text,
            "at": time.time(), **(extra or {})}
+    ctrl = breakin_controllers() if msg.get("guard") else set()
     for d in _devices():
         try:
-            hub.send_sync(d, msg)
+            # A sighting tells each phone whether it may offer the "Break-in response" button.
+            # The button only opens the Break-in screen; that screen still needs a reviewed, confirmed plan.
+            hub.send_sync(d, {**msg, "breakin": d in ctrl} if msg.get("guard") else msg)
         except Exception:  # noqa: BLE001
             pass
 
@@ -341,8 +517,16 @@ def _ha_notify(title: str, text: str) -> None:
         pass
 
 
-def describe(jpeg: bytes) -> str:
-    """One short line about the person ('a man in a dark hoodie carrying a bag'), or ''."""
+PERSON_PROMPT = ("Describe the person in this security-camera picture in at most 12 words "
+                 "(clothing, build, anything they carry). No names, no guesses about who it is. "
+                 "Reply with the description only.")
+VEHICLE_PROMPT = ("Describe the vehicle in this security-camera picture in at most 8 words "
+                  "(colour and type, e.g. 'a white ute' or 'a dark hatchback'). No guesses about whose it is. "
+                  "Reply with the description only.")
+
+
+def describe(jpeg: bytes, prompt: str = PERSON_PROMPT) -> str:
+    """One short line about the person ('a man in a dark hoodie carrying a bag') or vehicle, or ''."""
     if not settings()["describe"]:
         return ""
     try:
@@ -350,9 +534,7 @@ def describe(jpeg: bytes) -> str:
         from .tools.brain import claude
         img = base64.b64encode(jpeg).decode()
         text, _ = claude(fast=True).complete([{"role": "user", "content": [
-            {"type": "text", "text": "Describe the person in this security-camera picture in at most 12 words "
-                                     "(clothing, build, anything they carry). No names, no guesses about who it is. "
-                                     "Reply with the description only."},
+            {"type": "text", "text": prompt},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]}], max_tokens=60)
         return " ".join((text or "").split())[:120].rstrip(".")
     except Exception:  # noqa: BLE001
@@ -372,15 +554,27 @@ def report(t: Track, cam: cameras.Cam, frame: bytes, crop: bytes, moved: bool, n
                 f"camera at {_when(t.first_seen)}. {who[0].upper() + who[1:]}.")
     else:
         text = f"Someone I don't recognise is at the {cam.name} camera: {who}."
-    picture = watcher.save_picture(cam.name, frame, "", prefix="guard")
     t.alerted_at[cam.id] = now
+    _alert(cam, frame, text, "guard_sighting", {"track": t.id, "route": [c for _, c in t.route]})
+
+
+def report_vehicle(v: Vehicle, cam: cameras.Cam, frame: bytes, crop: bytes) -> None:
+    if not v.description:
+        v.description = describe(crop or frame, VEHICLE_PROMPT)
+    what = v.description or f"a {v.kind}"
+    text = f"A vehicle has pulled up at the {cam.name} camera: {what}."
+    _alert(cam, frame, text, "guard_vehicle", {"vehicle": v.id, "kind": v.kind})
+
+
+def _alert(cam: cameras.Cam, frame: bytes, text: str, event: str, data: dict) -> None:
+    """Tell the household about one guard sighting: picture, event log, phones, tablets' live view."""
+    picture = watcher.save_picture(cam.name, frame, "", prefix="guard")
     with _state_lock:
         _status["sightings"] = _status.get("sightings", 0) + 1
-    store.add_event("", "guard_sighting", {"camera": cam.name, "text": text, "picture": picture, "track": t.id,
-                                           "route": [c for _, c in t.route]})
+    store.add_event("", event, {"camera": cam.name, "text": text, "picture": picture, **data})
     live_path = "/cam/" + cameras.issue([cam])
     _announce(text, extra={"camera": cam.name, "picture": picture, "urgent": False, "guard": True,
-                           "track": t.id, "live": live_path})
+                           "live": live_path, **data})
     _ha_notify("Ghost guard", text)
     from .hub import hub
     for d in _devices():
@@ -393,11 +587,22 @@ def report(t: Track, cam: cameras.Cam, frame: bytes, crop: bytes, moved: bool, n
                 pass
 
 
+def _watch_vehicles(cam: cameras.Cam) -> bool:
+    s = settings()
+    if not s["vehicles"]:
+        return False
+    return not s["vehicle_cameras"] or bool(_pick([cam], s["vehicle_cameras"]))
+
+
 def consider(cam: cameras.Cam, frame: bytes, now: float | None = None) -> list[Track]:
     """Look for people in one frame; report strangers. Returns the tracks touched (for tests)."""
     now = now or time.time()
     touched = []
-    for p in engine.people(frame):
+    found = engine.detect(frame)
+    if _watch_vehicles(cam):
+        for v, d in vehicles.see(cam.name, found.get("vehicles", []), now):
+            report_vehicle(v, cam, frame, d.get("crop", b""))
+    for p in found.get("people", []):
         t, new, moved = tracks.see(cam.name, p["emb"], now)
         touched.append(t)
         if not t.family:
@@ -425,8 +630,9 @@ class Feed:
     out about one picture a second for the whole house — so guard mode got old or no pictures. The direct
     stream is the same live video the tablets show, and doesn't queue behind the other cameras."""
 
-    def __init__(self, url: str, opener=None):
+    def __init__(self, url: str, opener=None, stop: threading.Event | None = None):
         self.url, self.frame, self.at, self.proc = url, b"", 0.0, None
+        self.stop = stop or _stop
         self._opener = opener or self._ffmpeg
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -441,11 +647,11 @@ class Feed:
 
     def _run(self) -> None:
         from .camera_live import Jpegs
-        while not _stop.is_set():
+        while not self.stop.is_set():
             try:
                 self.proc = self._opener()
                 parse = Jpegs()
-                while not _stop.is_set():
+                while not self.stop.is_set():
                     chunk = self.proc.stdout.read1(65536) if hasattr(self.proc.stdout, "read1") else self.proc.stdout.read(65536)
                     if not chunk:
                         break
@@ -456,7 +662,7 @@ class Feed:
                 pass
             finally:
                 self.close()
-            _stop.wait(5)                                   # the stream dropped: try again shortly
+            self.stop.wait(5)                               # the stream dropped: try again shortly
 
     def start(self) -> "Feed":
         self._thread = threading.Thread(target=self._run, daemon=True, name="guard-feed")
@@ -486,21 +692,23 @@ def _direct_url(cam: cameras.Cam) -> str:
         return ""
 
 
-def _watch(cam: cameras.Cam) -> None:
+def _watch(cam: cameras.Cam, stop: threading.Event | None = None) -> None:
+    stop = stop or _stop
     background, last_look, fails = None, 0.0, 0
     url = _direct_url(cam)
-    feed = Feed(url).start() if url else None
+    feed = Feed(url, stop=stop).start() if url else None
     with _state_lock:
         _status.setdefault("sources", {})[cam.name] = "live video" if feed else "snapshots"
     try:
-        _watch_loop(cam, feed, background, last_look, fails)
+        _watch_loop(cam, feed, background, last_look, fails, stop)
     finally:
         if feed:
             feed.close()
 
 
-def _watch_loop(cam, feed, background, last_look, fails) -> None:
-    while not _stop.is_set():
+def _watch_loop(cam, feed, background, last_look, fails, stop: threading.Event | None = None) -> None:
+    stop = stop or _stop
+    while not stop.is_set():
         try:
             frame = feed.latest() if feed else cameras.snapshot(cam, timeout=12)
             cur = watcher.tiny(frame)
@@ -517,7 +725,7 @@ def _watch_loop(cam, feed, background, last_look, fails) -> None:
             fails += 1
             with _state_lock:
                 _status["errors"][cam.name] = cameras.redact(str(e))[:160]
-        _stop.wait(POLL_SECONDS if fails == 0 else min(60, POLL_SECONDS * (fails + 1)))
+        stop.wait(POLL_SECONDS if fails == 0 else min(60, POLL_SECONDS * (fails + 1)))
 
 
 # ── on by itself when everyone leaves ────────────────────────────────────────
@@ -534,21 +742,35 @@ def everyone_away(states: list[dict] | None = None) -> bool | None:
     return all(p.get("state") != "home" for p in known)
 
 
-def auto_tick(states: list[dict] | None = None) -> str:
-    """One check of the 'everyone left' rule. Returns what it did ('' for nothing)."""
-    if not settings()["auto_away"]:
+def auto_tick(states: list[dict] | None = None, now: float | None = None) -> str:
+    """One check of the automatic rules: 'everyone left' and the night guard's hours.
+
+    Everyone away wins (every guard camera); otherwise inside the night hours the night guard runs
+    (its own cameras, so indoor cameras can stay off while the family sleeps). A guard someone turned
+    on by hand is never changed or switched off here. Returns 'on', 'off', 'switch' or '' (nothing)."""
+    s = settings()
+    on, auto, reason = _status["on"], _status.get("auto"), _status.get("reason") or ("away" if _status.get("auto") else "")
+    if on and not auto:
         return ""
-    away = everyone_away(states)
-    if away is None:
+    away = everyone_away(states) if s["auto_away"] else False
+    if away is None:                                   # locations unknown right now
+        if on and reason == "away":
+            return ""                                  # keep guarding until we know someone's back
+        away = False
+    want = "away" if away else "night" if s["night"] and in_night(now, s) else ""
+    if on and want == reason:
         return ""
-    if away and not _status["on"]:
-        start("Everyone left home", auto=True)
+    if not want:
+        if on:
+            stop("Someone came home" if reason == "away" else "Night guard finished")
+            return "off"
+        return ""
+    if on:
+        stop("Switching guard", announce=False)          # e.g. home at 1am: from every camera to the night cameras
+    start("Everyone left home" if want == "away" else "Night guard", auto=True, reason=want)
+    if want == "away":
         _ha_notify("Ghost guard", "Everyone's left home, so Guard mode is on.")
-        return "on"
-    if not away and _status["on"] and _status.get("auto"):
-        stop("Someone came home")
-        return "off"
-    return ""
+    return "switch" if on else "on"
 
 
 def _auto_loop() -> None:
