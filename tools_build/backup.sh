@@ -93,6 +93,8 @@ gzip -c "$work.tar" > "$out.part"; rm -f "$work.tar"
 mv "$out.part" "$out"
 tar -tzf "$out" >/dev/null                       # readable end to end
 echo "Saved $(du -h "$out" | cut -f1) to $out"
+# Ghost's daily health check reads this to know the backups are running.
+date +%s > "$GHOST_DIR/ghost-server/last_backup" 2>/dev/null || true
 
 # Keep the newest $KEEP.
 ls -1t "$BACKUP_DIR"/ghost-*.tar.gz | tail -n +$((KEEP + 1)) | xargs -r rm -f
