@@ -323,6 +323,12 @@
           <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
           <div id="healthList" style="margin-top:8px"></div>
           <div class="status" id="healthStatus"></div>
+        <div class="card" id="wateringCard"><h3>Garden watering</h3>
+          <div class="muted">Water the garden on a schedule with the irrigation timer. Each run turns itself off after its minutes. You can also say "water the garden every morning at 6 for 20 minutes".</div>
+          <div id="wateringList" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:8px"><select id="wTap"><option>sprinklers</option><option>hose</option></select> at <input type="time" id="wTime" value="06:00" style="width:110px"> for <input type="number" id="wMin" value="15" min="1" max="180" style="width:70px"> min, <select id="wDays"><option value="every day">every day</option><option value="every other day">every other day</option><option value="weekdays">weekdays</option><option value="weekends">weekends</option></select> <button class="b" onclick="wateringAdd(this)">Add</button></div>
+          <label style="margin-top:8px"><input type="checkbox" id="wRain" onchange="wateringSave()"> Skip watering when it has rained or rain is likely today</label>
+          <div class="status" id="wateringStatus"></div>
         </div>
         <div class="card" id="morningCard"><h3>Morning routine</h3>
           <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
@@ -557,6 +563,20 @@ async function healthSave(btn) {
   try { await api("/admin/api/health", {method: "PUT", body: JSON.stringify({on: $("#healthOn").checked, time: $("#healthTime").value})}); $("#healthStatus").textContent = "✓ Saved"; }
   catch (e) { $("#healthStatus").textContent = e.message; }
 }
+let wateringItems = [];
+const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function wateringDraw() {
+  $("#wateringList").innerHTML = wateringItems.length ? wateringItems.map((w, i) => `<div>💧 <b>${esc(w.tap)}</b> at ${esc(w.time)} for ${w.minutes} min, ${w.days.length === 7 ? "every day" : w.days.map(d => DAYS[d]).join(" ")} <button class="b" onclick="wateringRemove(${i})">Remove</button></div>`).join("") : '<div class="muted">No watering times yet.</div>';
+}
+async function wateringLoad() {
+  try { const r = await api("/admin/api/watering", {passive: true}); wateringItems = r.schedule; $("#wRain").checked = r.rain_skip; wateringDraw(); } catch (e) {}
+}
+async function wateringSave() {
+  try { await api("/admin/api/watering", {method: "PUT", body: JSON.stringify({schedule: wateringItems, rain_skip: $("#wRain").checked})}); $("#wateringStatus").textContent = "✓ Saved"; await wateringLoad(); }
+  catch (e) { $("#wateringStatus").textContent = e.message; }
+}
+function wateringAdd() { wateringItems.push({tap: $("#wTap").value, time: $("#wTime").value, minutes: +$("#wMin").value, days: $("#wDays").value}); wateringSave(); }
+function wateringRemove(i) { wateringItems.splice(i, 1); wateringSave(); }
 async function morningLoad() {
   try {
     const r = await api("/admin/api/morning", {passive: true});
@@ -644,7 +664,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);

@@ -377,6 +377,28 @@ def admin_health_set(body: dict, _: bool = Depends(admin_auth)):
         if not _re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
             raise HTTPException(400, "Time must be HH:MM")
         store.put("health_time", t)
+@app.get("/admin/api/watering")
+def admin_watering(_: bool = Depends(admin_auth)):
+    from . import watering
+    return {"schedule": watering.schedule(), "rain_skip": store.get("watering_rain_skip") is not False}
+
+
+@app.put("/admin/api/watering")
+def admin_watering_set(body: dict, _: bool = Depends(admin_auth)):
+    import re as _re
+    import uuid as _uuid
+    from . import watering
+    if "rain_skip" in body:
+        store.put("watering_rain_skip", bool(body["rain_skip"]))
+    if "schedule" in body:
+        out = []
+        for w in body.get("schedule") or []:
+            t = str(w.get("time") or "")
+            if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+                raise HTTPException(400, f"Bad time: {t}")
+            out.append({"id": str(w.get("id") or _uuid.uuid4().hex[:8])[:12], "tap": str(w.get("tap") or "sprinklers")[:40],
+                        "time": t, "minutes": watering.minutes(w.get("minutes")), "days": watering.parse_days(w.get("days"))})
+        store.put(watering.SCHEDULE, out)
     return {"ok": True}
 
 

@@ -381,3 +381,56 @@ Accepted or uncertain results are not completion; never repeat a write automatic
 def home_assistant(args: dict, ctx: Ctx) -> str:
     return _run(args, ctx)
 
+
+
+@tool("watering_schedule", """The garden watering schedule (the irrigation timer's hose and sprinklers). Watering
+      is skipped automatically when it has rained or rain is likely today. Actions: show ('when do the
+      sprinklers come on?'), add ('water the garden every morning at 6 for 20 minutes', 'sprinklers Monday,
+      Wednesday and Friday at 7pm'), remove ('stop the morning watering', 'clear the watering schedule'),
+      rain ('will it skip watering today?'), skip_rain on/off.""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "show (default) | add | remove | rain | skip_rain"},
+          "tap": {"type": "STRING", "description": "sprinklers (default) or hose"},
+          "time": {"type": "STRING", "description": "24-hour HH:MM, e.g. 06:00 or 19:00"},
+          "minutes": {"type": "INTEGER", "description": "How long to water (default 15, max 180)"},
+          "days": {"type": "STRING", "description": "'every day' (default), 'weekdays', 'weekends', 'mon wed fri', 'every other day'"},
+          "on": {"type": "BOOLEAN", "description": "For skip_rain"}}})
+def watering_schedule(args: dict, ctx: Ctx) -> str:
+    import re
+    import uuid
+    from .. import watering
+    action = str(args.get("action") or "show").strip().lower()
+    items = watering.schedule()
+
+    def describe(w):
+        days = w.get("days") or list(range(7))
+        when = ("every day" if len(days) == 7 else "weekdays" if days == [0, 1, 2, 3, 4] else
+                "weekends" if days == [5, 6] else ", ".join(watering.DAY_NAMES[d].title() for d in days))
+        return f"the {w['tap']} at {w['time']} for {watering.minutes(w.get('minutes'))} minutes, {when}"
+    if action == "add":
+        t = str(args.get("time") or "").strip()
+        m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?", t)
+        if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+            return "What time should it water? Say it like 6:00 or 19:30."
+        entry = {"id": uuid.uuid4().hex[:8], "tap": str(args.get("tap") or "sprinklers").strip().lower(),
+                 "time": f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}",
+                 "minutes": watering.minutes(args.get("minutes")), "days": watering.parse_days(args.get("days"))}
+        store.put(watering.SCHEDULE, items + [entry])
+        return f"Done: {describe(entry)}. I'll skip it if it's rained or rain is likely."
+    if action == "remove":
+        tap, t = str(args.get("tap") or "").lower(), str(args.get("time") or "").strip()
+        keep = [w for w in items if not ((not tap or tap in w["tap"]) and (not t or w["time"].lstrip("0") == t.lstrip("0")))]
+        store.put(watering.SCHEDULE, keep)
+        gone = len(items) - len(keep)
+        return f"Removed {gone} watering time{'s' if gone != 1 else ''}." if gone else "Nothing on the schedule matched."
+    if action == "rain":
+        why = watering.rain_check()
+        return f"Today's watering would be skipped: {why}." if why else "No rain to speak of, so watering goes ahead."
+    if action == "skip_rain":
+        on = args.get("on") is not False
+        store.put("watering_rain_skip", on)
+        return "Watering will be skipped when it rains." if on else "Watering will run even when it rains."
+    if not items:
+        return "There's no watering schedule yet."
+    return "Watering: " + "; ".join(describe(w) for w in items) + "." + (
+        "" if store.get("watering_rain_skip") is not False else " Rain skip is off.")
