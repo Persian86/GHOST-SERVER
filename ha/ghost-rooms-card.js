@@ -24,12 +24,13 @@
  * down from Ghost Server's turn-off time (sensor.ghost_watering, via the Ghost integration's
  * ghost.water service); without the integration they just open and close.
  */
-const GRC_VERSION = "3.0.1";
+const GRC_VERSION = "3.0.2";
 
 const CSS = `
 :host{display:block;--bg:#f3f1ec;--panel:#fbfaf7;--line:#e4e0d6;--line2:#ece8de;--ink:#1d1c1a;--mute:#6b675f;--soft:#e9e5db;
   --amber:#f2b84b;--amberInk:#2a1d00;--water:#6cc4ef;--waterInk:#052231;--waterSoft:#a8dcf5;--bad:#fbeaec;--badLine:#efc4c9;--badInk:#a11d2a;--off:#d8d3c7}
 ha-card{display:block;background:var(--bg);color:var(--ink);border:0;border-radius:0;padding:22px 24px 26px;font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;min-height:calc(100vh - 56px);box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ha-card.kiosk{height:100dvh!important;min-height:0!important;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline:3px solid #3b5bdb;outline-offset:2px}
 ha-icon{--mdc-icon-size:24px;display:inline-flex}
@@ -399,7 +400,14 @@ class GhostRoomsCard extends HTMLElement {
     this._night = !this._edit && this._nightNow();
     const body = this._edit ? (room === ov ? this._editFavs() : room ? this._editRoom(room) : this._editGrid(rooms))
       : this._night ? this._nightView(rooms) : this._focusView(rooms, sel);
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="${this._night ? "night" : ""}">${body}</ha-card>`;
+    // The Ghost hub and tablet apps show this dashboard full screen in a box exactly the screen's height
+    // that doesn't scroll (they add a style here to say so). Then the card scrolls itself.
+    const kiosk = this.shadowRoot.getElementById("ghost-floorplan-fullscreen");
+    if (kiosk) this._kiosk = kiosk.textContent;
+    const top = this._kiosk ? (this.shadowRoot.querySelector("ha-card") || {}).scrollTop || 0 : 0;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style>${this._kiosk ? `<style id="ghost-floorplan-fullscreen">${this._kiosk}</style>` : ""}` +
+      `<ha-card class="${this._night ? "night" : ""} ${this._kiosk ? "kiosk" : ""}">${body}</ha-card>`;
+    if (top) this.shadowRoot.querySelector("ha-card").scrollTop = top;
     if (this._edit) { if (room === ov) this._wireFavs(); else this._wireEdit(rooms, room); }
     else { this._wire(rooms, sel); if (!this._night) this._wireFocus(rooms, sel); }
   }
@@ -693,7 +701,8 @@ class GhostRoomsCard extends HTMLElement {
     root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {
       this._room = b.dataset.pick; try { localStorage.setItem("ghost-rooms-room", this._room); } catch (e) { /* ignore */ }
       this._sig = null; this._render();
-      const main = this.shadowRoot.querySelector(".main"); if (main && main.getBoundingClientRect().top < 0) main.scrollIntoView({ block: "start" });
+      const box = this.shadowRoot.querySelector("ha-card.kiosk"); if (box) box.scrollTop = 0;
+      const main = this.shadowRoot.querySelector(".main"); if (!box && main && main.getBoundingClientRect().top < 0) main.scrollIntoView({ block: "start" });
     }));
     root.querySelectorAll("[data-act='edit-all']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._room = null; this._startEdit(); }));
     root.querySelectorAll("[data-act='edit-room']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._startEdit(); }));
