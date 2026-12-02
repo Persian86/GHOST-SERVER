@@ -399,6 +399,25 @@ def admin_watering_set(body: dict, _: bool = Depends(admin_auth)):
             out.append({"id": str(w.get("id") or _uuid.uuid4().hex[:8])[:12], "tap": str(w.get("tap") or "sprinklers")[:40],
                         "time": t, "minutes": watering.minutes(w.get("minutes")), "days": watering.parse_days(w.get("days"))})
         store.put(watering.SCHEDULE, out)
+@app.get("/admin/api/update")
+def admin_update_status(_: bool = Depends(admin_auth)):
+    """The one-tap updater's progress (tools_build/updater.sh writes it on the AI PC)."""
+    path = config.DATA_DIR / "update_status.json"
+    try:
+        st = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {"installed": False, "state": "", "message": "", "version": ""}
+    return {"installed": True, "pending": (config.DATA_DIR / "update_request").exists(), **st}
+
+
+@app.post("/admin/api/update")
+def admin_update(_: bool = Depends(admin_auth)):
+    """Ask the AI PC to update Ghost. Only a fixed request file: the host script decides what runs."""
+    if not (config.DATA_DIR / "update_status.json").exists():
+        raise HTTPException(409, "One-tap update isn't set up yet. On the AI PC run once: "
+                                 "sudo bash /opt/ghost/src/tools_build/updater.sh install")
+    (config.DATA_DIR / "update_request").write_text(str(time.time()))
+    store.add_security_event("update requested from the admin page", level="ok")
     return {"ok": True}
 
 
