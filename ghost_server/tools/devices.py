@@ -253,6 +253,29 @@ def speaker_music(args: dict, ctx: Ctx) -> str:
     return "Couldn't reach the Echo: " + str(res.get("error") or "no answer from Home Assistant")
 
 
+@tool("music_follow", """Move Spotify music between rooms with the person. 'move the music here',
+'bring the music in here', 'music, follow me' (on: whenever they talk to Ghost in another room, the music moves
+there), 'stop following me' (off). `room` only when they name a room ('move the music to the kitchen').""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "here (default) | on | off"},
+          "room": {"type": "STRING", "description": "A room they named; empty for where they are now"}}})
+def music_follow(args: dict, ctx: Ctx) -> str:
+    from .. import follow, rooms
+    action = str(args.get("action") or "here").lower()
+    if action in ("on", "off"):
+        store.put("music_follow", action == "on")
+        return ("Music will follow you from room to room when you talk to me." if action == "on"
+                else "Okay, the music stays where it is now.")
+    room = str(args.get("room") or "").strip()
+    if not room:
+        d = store.device(ctx.device_id)
+        room = (rooms.device_room(dict(d)) if d is not None else "") or rooms.where_now()["room"]
+    try:
+        return follow.move_to_room(room)
+    except Exception as e:  # noqa: BLE001
+        return f"Couldn't move the music: {e}"
+
+
 @tool("device_events", "Recent things devices reported: phone notifications, battery levels, alerts.",
       {"type": "OBJECT", "properties": {"type": {"type": "STRING", "description": "Optional: notification | battery | alert"}}})
 def device_events(args: dict, ctx: Ctx) -> str:

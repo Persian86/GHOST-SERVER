@@ -364,7 +364,37 @@ def admin_rooms(_: bool = Depends(admin_auth)):
     devs = [{"id": d["id"], "name": d["name"], "kind": d["kind"], "room": rooms.device_room(d),
              "set": d["id"] in chosen, "guess": rooms.guess(d["name"], known)}
             for d in store.devices() if d["kind"] not in ("phone", "homeassistant")]
-    return {"devices": devs, "rooms": known, "now": rooms.where_now()}
+    speakers, names = {}, []
+    try:
+        from . import follow, spotify
+        if spotify.connected():
+            found = spotify.devices()
+            names = [d["name"] for d in found]
+            for r in sorted({d["room"] for d in devs if d["room"]} | set(known)):
+                hit = follow.speaker_for(r, found)
+                speakers[r] = hit["name"] if hit else ""
+    except Exception:  # noqa: BLE001 — Spotify unreachable: rooms still work
+        pass
+    return {"devices": devs, "rooms": known, "now": rooms.where_now(), "speakers": speakers,
+            "speaker_names": names, "follow": bool(store.get("music_follow"))}
+
+
+@app.put("/admin/api/room-speaker")
+def admin_room_speaker(body: dict, _: bool = Depends(admin_auth)):
+    room, name = " ".join(str(body.get("room") or "").split())[:60], " ".join(str(body.get("speaker") or "").split())[:80]
+    if "follow" in body:
+        store.put("music_follow", bool(body["follow"]))
+        if not room:
+            return {"ok": True}
+    if not room:
+        raise HTTPException(400, "Which room?")
+    chosen = dict(store.get("room_speakers") or {})
+    if name:
+        chosen[room] = name
+    else:
+        chosen.pop(room, None)
+    store.put("room_speakers", chosen)
+    return {"ok": True}
 
 
 @app.put("/admin/api/rooms")
@@ -1429,6 +1459,9 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                         await ws.send_json({"type": "wake_result", "id": m.get("id"), "go": go})
                     except Exception:  # noqa: BLE001 — the device fails open if this is lost
                         pass
+                    if go:                      # music follows you, when that's turned on
+                        from . import follow
+                        await asyncio.to_thread(follow.on_wake, did)
                 asyncio.create_task(_answer())
             elif kind == "ping":
                 store.touch_device(row["id"])
