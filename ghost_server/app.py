@@ -428,7 +428,10 @@ async def modes_get(dev: dict = Depends(device_auth)):
     """The two household modes, for the switches on phones and tablets."""
     from . import guard
     st = guard.state()
-    return {"guard": st["on"], "guard_auto": guard.settings()["auto_away"], "guard_since": st["since"],
+    gs = guard.settings()
+    return {"guard": st["on"], "guard_auto": gs["auto_away"], "guard_night": gs["night"],
+            "guard_night_hours": f"{gs['night_start']}–{gs['night_end']}", "guard_reason": st.get("reason", ""),
+            "guard_since": st["since"],
             "guard_people": len(st["people"]), "unplugged": bool(store.get("unplugged")),
             "unplugged_hat": str(store.get("unplugged_hat") or "plug_beanie"),
             "brain": cloudlog.status(), "brain_summary": cloudlog.summary()}
@@ -436,11 +439,11 @@ async def modes_get(dev: dict = Depends(device_auth)):
 
 @app.post("/api/v1/modes")
 async def modes_set(body: dict, dev: dict = Depends(device_auth)):
-    """{guard?: bool, guard_auto?: bool, unplugged?: bool} — whole-household switches, not for restricted devices."""
+    """{guard?: bool, guard_auto?: bool, guard_night?: bool, unplugged?: bool} — whole-household switches, not for restricted devices."""
     from . import guard
     if access.limited(dev["id"]):
         raise HTTPException(403, "This device can't change household modes")
-    for k in ("guard", "guard_auto", "unplugged"):
+    for k in ("guard", "guard_auto", "guard_night", "unplugged"):
         if k in body and type(body[k]) is not bool:
             raise HTTPException(400, f"{k} must be true or false")
     if "unplugged" in body:
@@ -452,6 +455,8 @@ async def modes_set(body: dict, dev: dict = Depends(device_auth)):
         modes.broadcast()
     if "guard_auto" in body:
         guard.save_settings({"auto_away": body["guard_auto"]})
+    if "guard_night" in body:
+        guard.save_settings({"night": body["guard_night"]})
     if "guard" in body:
         await asyncio.to_thread(guard.start if body["guard"] else guard.stop, dev["name"])
     return await modes_get(dev)
@@ -471,10 +476,14 @@ def admin_guard_get(_: bool = Depends(admin_auth)):
 
 @app.post("/admin/api/guard")
 def admin_guard_set(body: dict, _: bool = Depends(admin_auth)):
-    """{on?: bool, settings?: {auto_away, cameras, describe, ha_notify}}"""
+    """{on?: bool, settings?: {auto_away, cameras, describe, ha_notify, night, night_start, night_end,
+    night_cameras, vehicles, vehicle_cameras}}"""
     from . import guard
     if isinstance(body.get("settings"), dict):
-        guard.save_settings(body["settings"])
+        try:
+            guard.save_settings(body["settings"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if "on" in body:
         guard.start("Admin page") if body["on"] else guard.stop("Admin page")
     return {**guard.state(), "settings": guard.settings()}

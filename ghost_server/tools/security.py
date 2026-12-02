@@ -125,15 +125,25 @@ def watch_camera(args: dict, ctx: Ctx) -> str:
 @tool("guard_mode", """Security Guard mode: Ghost watches every camera and reports anyone who isn't family,
 following the same person from camera to camera. 'guard mode on', 'turn on the security guard', 'stand guard',
 'guard mode off', 'is guard mode on?', 'who have you seen?'. It also turns on by itself when everyone leaves home
-(Home Assistant locations) and off again when someone comes back.""",
+(Home Assistant locations) and off again when someone comes back. The night guard turns it on every night for the
+chosen hours and cameras ('guard the outside every night from 11 till 6'). It also reports vehicles that pull up.""",
       {"type": "OBJECT", "properties": {
-          "action": {"type": "STRING", "description": "on | off | status"},
-          "auto_away": {"type": "BOOLEAN", "description": "Optional: turn the 'on when everyone leaves' rule on or off"}},
+          "action": {"type": "STRING", "description": "on | off | status | settings (only change the options below)"},
+          "auto_away": {"type": "BOOLEAN", "description": "Optional: turn the 'on when everyone leaves' rule on or off"},
+          "night": {"type": "BOOLEAN", "description": "Optional: turn the nightly guard on or off"},
+          "night_start": {"type": "STRING", "description": "Optional: night guard start time, 24-hour HH:MM"},
+          "night_end": {"type": "STRING", "description": "Optional: night guard end time, 24-hour HH:MM"},
+          "vehicles": {"type": "BOOLEAN", "description": "Optional: report vehicles that pull up, on or off"}},
        "required": ["action"]})
 def guard_mode(args: dict, ctx: Ctx) -> str:
     from .. import guard
-    if "auto_away" in args and args["auto_away"] is not None:
-        guard.save_settings({"auto_away": bool(args["auto_away"])})
+    changes = {k: args[k] for k in ("auto_away", "night", "night_start", "night_end", "vehicles")
+               if args.get(k) is not None}
+    if changes:
+        try:
+            guard.save_settings(changes)
+        except ValueError as e:
+            return f"I couldn't change that: {e}."
     act = str(args.get("action") or "status").lower()
     who = (store.device(ctx.device_id)["name"] if ctx.device_id and store.device(ctx.device_id) else "voice")
     if act in ("on", "start", "enable"):
@@ -146,13 +156,20 @@ def guard_mode(args: dict, ctx: Ctx) -> str:
         guard.stop(who)
         return "Guard mode is off."
     st = guard.state()
-    auto = "on" if guard.settings()["auto_away"] else "off"
+    s = guard.settings()
+    auto = "on" if s["auto_away"] else "off"
+    night = f"every night {s['night_start']} to {s['night_end']}" if s["night"] else "off"
+    rules = (f"Turning on by itself when everyone leaves: {auto}. Night guard: {night}. "
+             f"Vehicle alerts: {'on' if s['vehicles'] else 'off'}.")
     if not st["on"]:
-        return f"Guard mode is off. (Turning on by itself when everyone leaves: {auto}.)"
+        return f"Guard mode is off. ({rules})"
     since = time.strftime("%I:%M %p", time.localtime(st["since"])).lstrip("0")
     seen = "; ".join(f"{p['description'] or 'someone unrecognised'} — " + " then ".join(p["route"]) for p in st["people"])
-    return (f"Guard mode has been on since {since}" + (" (everyone left)" if st["auto"] else "") +
-            f", watching {len(st['cameras'])} cameras. " + (f"Seen: {seen}." if seen else "Nobody unrecognised so far."))
+    cars = "; ".join(f"{v['description'] or 'a ' + v['kind']} at the {v['camera']}" for v in st.get("vehicles", []))
+    why = {"away": " (everyone left)", "night": " (night guard)"}.get(st.get("reason", ""), "")
+    return (f"Guard mode has been on since {since}{why}, watching {len(st['cameras'])} cameras. "
+            + (f"Seen: {seen}. " if seen else "Nobody unrecognised so far. ")
+            + (f"Vehicles: {cars}. " if cars else "") + rules)
 
 
 @tool("stop_watching", "Stop watching a camera (or 'all').",

@@ -197,6 +197,15 @@
         <div class="card"><h3>Security Guard mode</h3>
           <div class="status" id="guardState">Ghost watches every camera and reports anyone who isn't family, following them from camera to camera.</div>
           <label><input type="checkbox" id="guardAuto" style="width:auto" onchange="guard({settings:{auto_away:this.checked}})"> Turn on by itself when everyone leaves home (Home Assistant locations)</label>
+          <label><input type="checkbox" id="guardNight" style="width:auto" onchange="guard({settings:{night:this.checked}})"> Night guard: turn on by itself every night, even with the family home</label>
+          <div class="row"><input id="guardNightStart" type="time" style="width:auto"> to <input id="guardNightEnd" type="time" style="width:auto"></div>
+          <label>Night guard cameras (comma-separated; empty = the same cameras as Guard mode). Outdoor cameras only is best: family walking around inside at night can't always be recognised.</label>
+          <input id="guardNightCams" placeholder="e.g. Driveway, Backyard, Front door">
+          <label><input type="checkbox" id="guardVehicles" style="width:auto" onchange="guard({settings:{vehicles:this.checked}})"> Report vehicles that pull up and stop (not ones already parked, not passing traffic)</label>
+          <label>Vehicle cameras (comma-separated; empty = every guard camera). Leave out cameras facing a busy street.</label>
+          <input id="guardVehicleCams" placeholder="e.g. Driveway">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="saveGuardSchedule(this)">Save night guard &amp; vehicles</button></div>
+          <div class="status" id="guardSaveState"></div>
           <div class="row" style="margin-top:10px"><button class="b" onclick="guard({on:true})">Guard on</button> <button class="b" onclick="guard({on:false})">Guard off</button></div>
         </div>
         <div class="card"><h3>Gemini Live — device voices</h3>
@@ -807,13 +816,31 @@ async function brainProof() {
   const r = await api("/admin/api/brain-status");
   if (r && r.summary) $("#brainProof").textContent = (r.unplugged ? "🔌 " : "☁️ ") + r.summary;
 }
+function guardList(v) { return v.split(",").map(x => x.trim()).filter(Boolean); }
+async function saveGuardSchedule(btn) {
+  const st = $("#guardSaveState");
+  st.textContent = "Saving…"; st.className = "status";
+  try {
+    await guard({settings: {night_start: $("#guardNightStart").value, night_end: $("#guardNightEnd").value,
+                            night_cameras: guardList($("#guardNightCams").value),
+                            vehicle_cameras: guardList($("#guardVehicleCams").value)}});
+    st.textContent = "Saved."; st.className = "status ok";
+  } catch (e) { st.textContent = String(e.message || e); st.className = "status bad"; }
+}
 async function guard(change) {
   const r = await api("/admin/api/guard", change ? {method: "POST", body: JSON.stringify(change)} : {});
   if (!r || r.on === undefined) return;
-  $("#guardAuto").checked = !!(r.settings && r.settings.auto_away);
+  const gs = r.settings || {};
+  $("#guardAuto").checked = !!gs.auto_away;
+  $("#guardNight").checked = !!gs.night;
+  $("#guardVehicles").checked = !!gs.vehicles;
+  if (gs.night_start) $("#guardNightStart").value = gs.night_start;
+  if (gs.night_end) $("#guardNightEnd").value = gs.night_end;
+  $("#guardNightCams").value = (gs.night_cameras || []).join(", ");
+  $("#guardVehicleCams").value = (gs.vehicle_cameras || []).join(", ");
   const seen = (r.people || []).map(p => (p.description || "someone unrecognised") + " — " + p.route.join(" → ")).join("; ");
   $("#guardState").textContent = r.on
-    ? "On" + (r.auto ? " (everyone left)" : "") + " — watching " + r.cameras.length + " cameras. " + (seen ? "Seen: " + seen : "Nobody unrecognised so far.")
+    ? "On" + (r.reason === "night" ? " (night guard)" : r.auto ? " (everyone left)" : "") + " — watching " + r.cameras.length + " cameras. " + (seen ? "Seen: " + seen : "Nobody unrecognised so far.")
     : "Off. Ghost watches every camera and reports anyone who isn't family, following them from camera to camera.";
 }
 async function test(what, btn) {
