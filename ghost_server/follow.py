@@ -65,7 +65,8 @@ def move_to_room(room: str) -> str:
 def on_wake(device_id: str) -> None:
     """A device just answered 'Hey Ghost'. With follow-me on, bring the music to that room."""
     from . import spotify
-    if not store.get("music_follow") or not spotify.connected():
+    following = store.get("music_follow") or time.time() < float(store.get("music_follow_until") or 0)
+    if not following or not spotify.connected():
         return
     d = store.device(device_id)
     room = rooms.device_room(dict(d)) if d is not None else ""

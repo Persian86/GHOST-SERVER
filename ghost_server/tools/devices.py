@@ -276,6 +276,15 @@ def music_follow(args: dict, ctx: Ctx) -> str:
         return f"Couldn't move the music: {e}"
 
 
+@tool("morning_routine", """Start the morning routine now (music fading in on the bedroom speaker, then a
+good-morning briefing): 'start my morning', 'run the morning routine'. Not for a plain 'good morning' (use briefing).""")
+def morning_routine(args: dict, ctx: Ctx) -> str:
+    import threading
+    from .. import morning
+    threading.Thread(target=morning.run, daemon=True).start()
+    return "Starting your morning routine."
+
+
 @tool("device_events", "Recent things devices reported: phone notifications, battery levels, alerts.",
       {"type": "OBJECT", "properties": {"type": {"type": "STRING", "description": "Optional: notification | battery | alert"}}})
 def device_events(args: dict, ctx: Ctx) -> str:

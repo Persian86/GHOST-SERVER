@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch
+    from . import routines, breakin, checkins, testcalls, firewatch, morning
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -88,7 +88,8 @@ async def _lifespan(_app):
           asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
-          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop())]
+          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
+          asyncio.create_task(morning.morning_loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -353,6 +354,29 @@ async def music_control(body: dict, dev: dict = Depends(device_auth)):
                                    str(body.get("device_id") or ""), int(vol) if vol is not None else None,
                                    int(pos) if pos is not None else None)
     return {"ok": True, "said": said, "state": await asyncio.to_thread(_spotify, spotify.state, None, True)}
+
+
+@app.get("/admin/api/morning")
+def admin_morning(_: bool = Depends(admin_auth)):
+    from . import morning
+    devs = [{"id": d["id"], "name": d["name"]} for d in store.devices() if d["kind"] not in ("phone", "homeassistant")]
+    return {"settings": morning.settings(), "devices": devs}
+
+
+@app.put("/admin/api/morning")
+def admin_morning_set(body: dict, _: bool = Depends(admin_auth)):
+    from . import morning
+    try:
+        return {"settings": morning.save(body)}
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Times are like 06:45; volumes 0-100.")
+
+
+@app.post("/admin/api/morning/run")
+async def admin_morning_run(_: bool = Depends(admin_auth)):
+    from . import morning
+    asyncio.get_running_loop().run_in_executor(None, morning.run)
+    return {"ok": True, "said": "Starting the morning routine now."}
 
 
 @app.get("/admin/api/rooms")

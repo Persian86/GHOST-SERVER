@@ -309,6 +309,21 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('marquee', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="morningCard"><h3>Morning routine</h3>
+          <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
+          <label><input type="checkbox" data-m="enabled"> On</label>
+          <label>Weekdays</label><input type="time" data-m="weekday">
+          <label>Weekends</label><input type="time" data-m="weekend">
+          <label>Bedroom Ghost device</label><select data-m="device_id"></select>
+          <label>Playlist (name as in Spotify)</label><input data-m="playlist" placeholder="e.g. Morning Acoustic">
+          <label>Volume: start → end (0-100)</label>
+          <div class="row"><input type="number" data-m="volume_start" min="0" max="100" style="width:6em"> <input type="number" data-m="volume_end" min="0" max="100" style="width:6em"></div>
+          <label>Fade-in minutes</label><input type="number" data-m="ramp_minutes" min="0" max="30">
+          <label><input type="checkbox" data-m="briefing"> Say good morning with the briefing</label>
+          <label>Music follows me for (minutes)</label><input type="number" data-m="follow_minutes" min="0" max="240">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="morningSave(this)">Save</button> <button class="b" onclick="morningRun(this)">Try it now</button></div>
+          <div class="status" id="morningStatus"></div>
+        </div>
         <div class="card" id="roomsCard"><h3>Rooms</h3>
           <div class="muted">Which room each tablet, hub and PC is in. Ghost uses it for "turn off the lights" with no room named, and to move music with you. Phones go where you go, so they aren't listed. Leave a box empty for no room.</div>
           <div id="roomsList" style="margin-top:8px"></div>
@@ -514,6 +529,28 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function morningLoad() {
+  try {
+    const r = await api("/admin/api/morning", {passive: true});
+    const sel = document.querySelector('[data-m="device_id"]');
+    sel.innerHTML = '<option value="">Choose…</option>' + r.devices.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
+    document.querySelectorAll("[data-m]").forEach(i => {
+      const v = r.settings[i.dataset.m];
+      if (i.type === "checkbox") i.checked = !!v; else i.value = v ?? "";
+    });
+  } catch (e) {}
+}
+async function morningSave(btn) {
+  const body = {};
+  document.querySelectorAll("[data-m]").forEach(i => body[i.dataset.m] = i.type === "checkbox" ? i.checked : (i.type === "number" ? Number(i.value) : i.value));
+  try { await api("/admin/api/morning", {method: "PUT", body: JSON.stringify(body)}); $("#morningStatus").textContent = "✓ Saved"; }
+  catch (e) { $("#morningStatus").textContent = e.message; }
+}
+async function morningRun(btn) {
+  await morningSave(btn);
+  try { const r = await api("/admin/api/morning/run", {method: "POST"}); $("#morningStatus").textContent = r.said; }
+  catch (e) { $("#morningStatus").textContent = e.message; }
+}
 async function roomsLoad() {
   try {
     const r = await api("/admin/api/rooms", {passive: true});
@@ -575,7 +612,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);
