@@ -163,3 +163,16 @@ def test_voice_uses_spotify_connect_and_falls_back(monkeypatch):
         raise spotify.SpotifyError("No speaker is playing Spotify right now — pick one to play on.")
     monkeypatch.setattr(spotify, "control", nothing_active)
     assert "No Echo speakers are linked" in devices.speaker_music({"query": "jazz"}, ctx)
+
+
+def test_backup_sign_in_by_pasting_the_address():
+    fake = FakeSpotify()
+    store.put("spotify_client_id", "abc123")
+    url = spotify.login_url(spotify.PASTE_REDIRECT)
+    state = parse_qs(urlparse(url).query)["state"][0]
+    with pytest.raises(spotify.SpotifyError, match="whole address"):
+        spotify.finish_from_address("http://127.0.0.1:8888/callback", http=fake)
+    spotify.finish_from_address(f"http://127.0.0.1:8888/callback?code=c0de&state={state}", http=fake)
+    assert spotify.connected() and fake.tokens[0]["redirect_uri"] == spotify.PASTE_REDIRECT
+    with pytest.raises(spotify.SpotifyError, match="cancelled"):
+        spotify.finish_from_address("http://127.0.0.1:8888/callback?error=access_denied")

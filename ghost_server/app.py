@@ -359,7 +359,7 @@ async def music_control(body: dict, dev: dict = Depends(device_auth)):
 def admin_spotify(request: Request, _: bool = Depends(admin_auth)):
     from . import spotify
     return {"client_id": spotify.client_id(), "connected": spotify.connected(),
-            "redirect_uri": spotify.redirect_uri(request.url.hostname or "")}
+            "redirect_uri": spotify.redirect_uri(request.url.hostname or ""), "paste_redirect": spotify.PASTE_REDIRECT}
 
 
 @app.post("/admin/api/spotify/login")
@@ -371,11 +371,25 @@ def admin_spotify_login(body: dict, request: Request, _: bool = Depends(admin_au
             raise HTTPException(400, "That doesn't look like a Spotify Client ID.")
         store.put("spotify_client_id", cid)
     try:
-        url = spotify.login_url(spotify.redirect_uri(request.url.hostname or ""))
+        url = spotify.login_url(spotify.PASTE_REDIRECT if body.get("paste") else spotify.redirect_uri(request.url.hostname or ""))
     except spotify.SpotifyError as e:
         raise HTTPException(400, str(e))
     security.log("Spotify sign-in started", _ip(request), "ok")
     return {"url": url}
+
+
+@app.post("/admin/api/spotify/finish")
+def admin_spotify_finish(body: dict, request: Request, _: bool = Depends(admin_auth)):
+    """Backup sign-in: the 127.0.0.1 address from the browser, pasted on the admin page."""
+    from . import spotify
+    try:
+        spotify.finish_from_address(str(body.get("address") or ""))
+    except spotify.SpotifyError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Spotify ({type(e).__name__}).")
+    security.log("Spotify connected", _ip(request), "ok")
+    return {"ok": True}
 
 
 @app.post("/admin/api/spotify/disconnect")

@@ -319,6 +319,12 @@
           <label>Client ID</label><input id="spotifyClient" autocomplete="off" spellcheck="false">
           <div class="row" style="margin-top:10px"><button class="b" onclick="spotifyConnect(this)">Connect Spotify</button>
             <button class="b" id="spotifyOff" onclick="spotifyDisconnect(this)">Disconnect</button></div>
+          <details style="margin-top:10px"><summary class="muted">If Spotify won't accept that Redirect URI</summary>
+            <div class="muted" style="margin-top:6px">Add <code id="spotifyPaste">http://127.0.0.1:8888/callback</code> as the Redirect URI instead and press <b>Connect (paste method)</b>. After you agree, the browser shows a "can't reach this page" error — that's expected. Copy the whole address from the address bar and paste it here.</div>
+            <div class="row" style="margin-top:8px"><button class="b" onclick="spotifyConnect(this, true)">Connect (paste method)</button></div>
+            <label>Address from the browser</label><input id="spotifyAddress" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8888/callback?code=…">
+            <div class="row" style="margin-top:8px"><button class="b" onclick="spotifyFinish(this)">Finish</button></div>
+          </details>
           <div class="status" id="spotifyStatus"></div>
         </div>
         <div class="card"><h3>Calendar</h3>
@@ -504,15 +510,23 @@ async function spotifyLoad() {
   try {
     const sp = await api("/admin/api/spotify", {passive: true});
     $("#spotifyRedirect").textContent = sp.redirect_uri;
+    if (sp.paste_redirect) $("#spotifyPaste").textContent = sp.paste_redirect;
     if (sp.client_id && !$("#spotifyClient").value) $("#spotifyClient").value = sp.client_id;
     $("#spotifyStatus").textContent = sp.connected ? "✓ Connected" : "Not connected";
     $("#spotifyOff").classList.toggle("hidden", !sp.connected);
   } catch (e) {}
 }
-async function spotifyConnect(btn) {
+async function spotifyConnect(btn, paste) {
   try {
-    const r = await api("/admin/api/spotify/login", {method: "POST", body: JSON.stringify({client_id: $("#spotifyClient").value.trim()})});
-    location.href = r.url;
+    const r = await api("/admin/api/spotify/login", {method: "POST", body: JSON.stringify({client_id: $("#spotifyClient").value.trim(), paste: !!paste})});
+    if (paste) { window.open(r.url, "_blank", "noopener"); $("#spotifyStatus").textContent = "Sign in on the Spotify tab, then paste the address here."; }
+    else location.href = r.url;
+  } catch (e) { $("#spotifyStatus").textContent = e.message; }
+}
+async function spotifyFinish(btn) {
+  try {
+    await api("/admin/api/spotify/finish", {method: "POST", body: JSON.stringify({address: $("#spotifyAddress").value.trim()})});
+    $("#spotifyAddress").value = ""; spotifyLoad();
   } catch (e) { $("#spotifyStatus").textContent = e.message; }
 }
 async function spotifyDisconnect(btn) {

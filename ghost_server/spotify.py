@@ -53,6 +53,20 @@ def redirect_uri(host: str, https_port: int = 8781) -> str:
     return f"https://{host}:{https_port}{CALLBACK}"
 
 
+PASTE_REDIRECT = "http://127.0.0.1:8888/callback"   # backup sign-in: works from any browser, address pasted back
+
+
+def finish_from_address(address: str, http=None) -> None:
+    """The backup sign-in: the person pastes the 127.0.0.1 address Spotify sent their browser to."""
+    from urllib.parse import parse_qs, urlparse
+    q = parse_qs(urlparse(str(address or "").strip()).query)
+    if q.get("error"):
+        raise SpotifyError(f"Spotify sign-in was cancelled ({q['error'][0]}).")
+    if not q.get("code") or not q.get("state"):
+        raise SpotifyError("That isn't the address Spotify sent you to. Copy the whole address from the browser's address bar.")
+    finish_login(q["code"][0], q["state"][0], http)
+
+
 def login_url(redirect: str) -> str:
     cid = client_id()
     if not cid:
