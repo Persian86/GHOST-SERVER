@@ -1466,14 +1466,15 @@ def test_ha_component_music_command_and_echo_choice():
     assert mod.pick_echo(found) == ("alexa", "notify.k")
 
 
-def test_ha_component_loads_certificate_off_the_event_loop():
+def test_ha_component_loads_certificate_off_the_event_loop(monkeypatch):
     """tls.context is built once in a worker thread; ssl_for then only hands out the cached one."""
     import importlib.util, ssl as _ssl
     root = Path(__file__).resolve().parents[1] / "homeassistant" / "custom_components" / "ghost"
     spec = importlib.util.spec_from_file_location("ghost_tls_test", root / "tls.py")
     tls = importlib.util.module_from_spec(spec); spec.loader.exec_module(tls)
     built = []
-    tls.ssl.create_default_context = lambda cadata=None: built.append(cadata) or _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT)
+    monkeypatch.setattr(tls.ssl, "create_default_context",          # restored after the test: ssl is shared
+                        lambda cadata=None: built.append(cadata) or _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT))
 
     class Hass:
         async def async_add_executor_job(self, fn, *a):
