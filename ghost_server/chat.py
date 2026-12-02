@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import store, tools
+from . import music_handoff, store, tools
 from .hub import hub
 from .prompt import build
 
@@ -55,6 +55,7 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
     history.append({"role": "user", "content": text})
     llm = claude(fast=route(history) == "fast")
     used = []
+    music_started = False
     for _ in range(MAX_ROUNDS):
         answer, calls = llm.complete(history, tools=tools.to_claude(decls), timeout=120, max_tokens=3000)
         if not calls:
@@ -75,9 +76,11 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
             else:
                 result = tools.run(c.name, c.args, tools.Ctx(device["id"], device["name"], "chat",
                                                              {"room": device.get("room", "")}))
+            if music_handoff.starts_music(c.name, c.args, result):
+                music_started = True
             history.append({"role": "tool", "tool_call_id": c.id, "content": result[:6000]})
     else:
         answer = "I got stuck in a loop of tool calls — try rephrasing."
     store.add_turn(device["id"], "assistant", answer)
-    return {"text": answer, "tools": used}
+    return {"text": answer, "tools": used, "music_started": music_started}
 

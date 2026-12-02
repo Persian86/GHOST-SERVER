@@ -460,3 +460,49 @@ def test_weather_tool_sends_a_card_to_continuous_screens(monkeypatch):
 
 def test_screens_are_told_they_can_show_the_weather():
     assert "weather tool" in voice.SCREEN_NOTE and "audio-only" in voice.SCREEN_NOTE
+
+
+@pytest.mark.parametrize("result, follow_up", [
+    ("Playing Kind of Blue on Kitchen Echo.", False),       # music started: stop listening
+    ("Nothing is playing Spotify right now. Which speaker should it play on?", True)])
+def test_screen_stops_listening_once_music_starts(monkeypatch, result, follow_up):
+    """After 'play jazz on the kitchen Echo' the screen mustn't open the mic to the song."""
+    row, _ = setup(monkeypatch)
+    monkeypatch.setattr(voice.store, "add_turn", lambda *args: None)
+    monkeypatch.setattr(voice.tools, "declarations", lambda *args: [{"name": "speaker_music"}])
+    monkeypatch.setattr(voice.tools, "run", lambda name, args, ctx: result)
+    monkeypatch.setattr(voice.cards, "for_tool", lambda *a: None)
+
+    class MusicCloud(ConversationCloud):
+        async def receive(self):
+            await self.ends.get()
+            yield NS(data=None, tool_call=NS(function_calls=[NS(id="m1", name="speaker_music",
+                     args={"query": "jazz", "where": "kitchen"})]), server_content=None)
+            yield NS(data=bytes(960), tool_call=None, server_content=None)
+            yield NS(data=None, tool_call=None, server_content=NS(
+                input_transcription=NS(text="Play jazz on the kitchen Echo"),
+                output_transcription=NS(text="Playing jazz"), turn_complete=True))
+        async def send_tool_response(self, **kwargs):
+            pass
+
+    async def run():
+        ws = Socket(); cloud = MusicCloud(ws)
+        original_send = ws.send_json
+        async def send(message):
+            await original_send(message)
+            if message["type"] == "done" and message.get("follow_up"):
+                await ws.queue.put({"type": "websocket.receive", "text": '{"type":"cancel"}'})
+        ws.send_json = send
+        await voice.serve(ws, row, lambda row: None, client_factory=lambda **kwargs: cloud, continuous=True)
+        done = [m for m in ws.messages if isinstance(m, dict) and m["type"] == "done"]
+        assert done[0] == {"type": "done", "follow_up": follow_up}
+    asyncio.run(run())
+
+
+def test_music_rule_matches_the_apps():
+    from ghost_server.music_handoff import starts_music
+    assert starts_music("speaker_music", {"action": "resume"}, "Resumed.")
+    assert starts_music("music_follow", {}, "Moved the music to the Kitchen Echo.")
+    assert not starts_music("speaker_music", {"action": "pause"}, "Paused.")
+    assert not starts_music("spotify_control", {"action": "play"}, "status=failed connect Spotify first")
+    assert not starts_music("weather", {}, "Sunny.")

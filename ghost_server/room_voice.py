@@ -12,7 +12,7 @@ import time
 import numpy as np
 from fastapi import WebSocketDisconnect
 
-from . import access, cards, prompt, store, tools
+from . import music_handoff, access, cards, prompt, store, tools
 
 # Screens running the continuous protocol show cards. Without this the model
 # believes it is a speaker and answers "show me the weather" with "I'm audio only".
@@ -187,6 +187,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                 turns = 0
                 resampler = PCM16k()
                 heard, said = [], []
+                music_started = False
 
                 async def input_audio():
                     total = 0
@@ -247,7 +248,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                         print(f"[room-voice] card for {name} skipped: {type(exc).__name__}", flush=True)
 
                 async def output_audio():
-                    nonlocal phase, waiting_since, resampler
+                    nonlocal phase, waiting_since, resampler, music_started
                     speaking = False
                     output_bytes = 0
                     while True:
@@ -279,6 +280,8 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                                     current()
                                     responses.append(types.FunctionResponse(id=fc.id, name=fc.name,
                                         response={"result": result}))
+                                    if music_handoff.starts_music(fc.name, dict(fc.args or {}), result):
+                                        music_started = True
                                     if continuous:   # only screens that speak the newer protocol get cards
                                         card_tasks.append(asyncio.create_task(send_card(fc.name, dict(fc.args or {}))))
                                 await session.send_tool_response(function_responses=responses)
@@ -304,7 +307,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                                 for role, parts in (("user", heard), ("assistant", said)):
                                     if parts:
                                         store.add_turn(did, role, "".join(parts))
-                                if (not continuous or turns >= MAX_CONVERSATION_TURNS
+                                if (not continuous or turns >= MAX_CONVERSATION_TURNS or music_started
                                         or conversation_over("".join(heard))):
                                     await event("done", **({"follow_up": False} if continuous else {}))
                                     return

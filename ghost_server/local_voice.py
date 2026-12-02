@@ -206,8 +206,10 @@ async def serve(ws, row, current, event, send_lock, *, continuous=False, limits=
             device = dict(row)
             result = await asyncio.wait_for(asyncio.to_thread(chat.reply, device, heard, True), 120)
             answer = str(result.get("text") or "").strip()
+            music_started = bool(result.get("music_started"))
         else:
             answer = ""
+            music_started = False
         current()
         if answer:
             speaking = False
@@ -218,7 +220,7 @@ async def serve(ws, row, current, event, send_lock, *, continuous=False, limits=
                 for offset in range(0, len(chunk), 2048):
                     async with send_lock:
                         await asyncio.wait_for(ws.send_bytes(chunk[offset:offset + 2048]), 5)
-        if not continuous or turns >= max_turns or conversation_over(heard):
+        if not continuous or turns >= max_turns or music_started or conversation_over(heard):
             await event("done", **({"follow_up": False} if continuous else {}))
             return
         await event("done", follow_up=True)
