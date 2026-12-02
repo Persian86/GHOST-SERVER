@@ -1584,3 +1584,19 @@ def test_admin_room_speakers_and_follow_switch(server, admin):
     assert st.get("room_speakers") == {} and admin.put("/admin/api/room-speaker", json={}).status_code == 400
     assert admin.get("/admin/api/rooms").json()["follow"] is True
     admin.put("/admin/api/room-speaker", json={"follow": False})
+
+
+def test_update_button_only_drops_a_request_file(server, admin):
+    """The admin page asks the AI PC to update by writing one fixed file; the host script does the rest."""
+    from ghost_server import config
+    status, req = config.DATA_DIR / "update_status.json", config.DATA_DIR / "update_request"
+    status.unlink(missing_ok=True); req.unlink(missing_ok=True)
+    assert admin.get("/admin/api/update").json()["installed"] is False
+    r = admin.post("/admin/api/update")
+    assert r.status_code == 409 and "updater.sh install" in r.json()["detail"] and not req.exists()
+    status.write_text('{"state":"idle","message":"Update button ready","version":"abc1234","at":1}')
+    assert admin.post("/admin/api/update").status_code == 200 and req.exists()
+    st = admin.get("/admin/api/update").json()
+    assert st["installed"] and st["pending"] and st["version"] == "abc1234"
+    assert httpx.post(server + "/admin/api/update").status_code == 401        # not without the admin login
+    req.unlink(); status.unlink()
