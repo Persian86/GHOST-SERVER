@@ -37,3 +37,25 @@ jobs:
           export NODE="$(command -v node)"
           export CHROME="$(node -p "require('playwright-core').chromium.executablePath()")"
           python tests/rtc_smoke.py
+  image:
+    # The real container: builds, starts, hands its data folder to the ghost user and answers.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t ghost-check .
+      - name: Start it with a data folder owned by root (like the AI PC today)
+        run: |
+          mkdir -p "$RUNNER_TEMP/data/files"
+          echo old | sudo tee "$RUNNER_TEMP/data/files/old.txt" >/dev/null
+          sudo chown -R root:root "$RUNNER_TEMP/data"
+          docker run -d --name ghost -p 8780:8780 -v "$RUNNER_TEMP/data:/data" ghost-check
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8780/api/v1/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:8780/api/v1/health
+      - name: Runs as ghost and owns its data
+        run: |
+          docker exec ghost grep -E '^Uid:\s+1000\s' /proc/1/status
+          test "$(sudo stat -c %u "$RUNNER_TEMP/data/files/old.txt")" = 1000
+          test "$(sudo stat -c %u "$RUNNER_TEMP/data/ghost.db")" = 1000
+      - if: failure()
+        run: docker logs ghost || true
