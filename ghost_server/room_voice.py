@@ -172,17 +172,30 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
             input_audio_transcription=_transcription(types), output_audio_transcription={},
             realtime_input_config={"automatic_activity_detection": {"disabled": True}},
         )
+        async def ready():
+            extra = {"continuous": True} if continuous else {}
+            await event("ready", input_rate=16000, output_rate=16000,
+                        max_seconds=MAX_INPUT_SECONDS, **extra)
+
+        # Faster start: tell the device to start listening now and hold what it sends while
+        # the AI session opens (often a second or more), instead of making you wait for it.
+        early: asyncio.Queue = asyncio.Queue()
+
+        async def pump():
+            while True:
+                message = await ws.receive()
+                await early.put(message)
+                if message["type"] == "websocket.disconnect":
+                    return
+        pump_task = asyncio.create_task(pump())
+        tasks = [pump_task]                 # cancelled in `finally` even if the AI session never opens
+        await ready()
+        began_early = time.monotonic()
         async with asyncio.timeout(MAX_CONVERSATION_SECONDS if continuous else MAX_SESSION_SECONDS):
             async with client.aio.live.connect(model=model, config=cfg) as session:
                 await session.send_realtime_input(activity_start=types.ActivityStart())
-                async def ready():
-                    extra = {"continuous": True} if continuous else {}
-                    await event("ready", input_rate=16000, output_rate=16000,
-                                max_seconds=MAX_INPUT_SECONDS, **extra)
-
-                await ready()
                 phase = "recording"
-                began = time.monotonic()
+                began = began_early
                 waiting_since = began
                 turns = 0
                 resampler = PCM16k()
@@ -196,7 +209,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                         wait = (MAX_INPUT_SECONDS + 5 if phase == "recording"
                                 else REPLY_WAIT_SECONDS if phase == "reply"
                                 else BETWEEN_TURNS_WAIT_SECONDS)
-                        message = await asyncio.wait_for(ws.receive(), wait)
+                        message = await asyncio.wait_for(early.get(), wait)
                         current()
                         if message["type"] == "websocket.disconnect":
                             raise WebSocketDisconnect()
@@ -331,8 +344,9 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
                         if phase == "await_start" and time.monotonic() - waiting_since > BETWEEN_TURNS_WAIT_SECONDS:
                             raise TimeoutError("follow-up timed out")
 
-                tasks = [asyncio.create_task(fn()) for fn in (input_audio, output_audio, watch_access)]
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                tasks = [pump_task] + [asyncio.create_task(fn()) for fn in (input_audio, output_audio, watch_access)]
+                done, pending = await asyncio.wait(tasks[1:], return_when=asyncio.FIRST_COMPLETED)
+                pending = {*pending, pump_task}
                 for task in [*pending, *card_tasks]:
                     task.cancel()
                 await asyncio.gather(*pending, *card_tasks, return_exceptions=True)

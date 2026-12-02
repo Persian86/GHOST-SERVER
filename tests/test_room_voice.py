@@ -506,3 +506,28 @@ def test_music_rule_matches_the_apps():
     assert not starts_music("speaker_music", {"action": "pause"}, "Paused.")
     assert not starts_music("spotify_control", {"action": "play"}, "status=failed connect Spotify first")
     assert not starts_music("weather", {}, "Sunny.")
+
+
+def test_screen_can_start_talking_before_the_ai_session_is_open(monkeypatch):
+    """'ready' goes out before the (slow) AI connect; audio sent meanwhile is held, not lost."""
+    row, _ = setup(monkeypatch)
+    monkeypatch.setattr(voice.store, "add_turn", lambda *args: None)
+    order = []
+
+    class SlowCloud(ConversationCloud):
+        async def __aenter__(self):
+            order.append("connected")
+            return await super().__aenter__()
+
+    async def run():
+        ws = Socket(); cloud = SlowCloud(ws)
+        original_send = ws.send_json
+        async def send(message):
+            order.append(message["type"])
+            await original_send(message)
+            if message["type"] == "done":
+                await ws.queue.put({"type": "websocket.receive", "text": '{"type":"cancel"}'})
+        ws.send_json = send
+        await voice.serve(ws, row, lambda row: None, client_factory=lambda **kwargs: cloud, continuous=True)
+        assert order.index("ready") < order.index("connected")
+    asyncio.run(run())
