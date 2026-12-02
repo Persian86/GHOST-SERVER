@@ -24,7 +24,7 @@
  * down from Ghost Server's turn-off time (sensor.ghost_watering, via the Ghost integration's
  * ghost.water service); without the integration they just open and close.
  */
-const GRC_VERSION = "3.0.0";
+const GRC_VERSION = "3.0.1";
 
 const CSS = `
 :host{display:block;--bg:#f3f1ec;--panel:#fbfaf7;--line:#e4e0d6;--line2:#ece8de;--ink:#1d1c1a;--mute:#6b675f;--soft:#e9e5db;
@@ -199,6 +199,10 @@ ha-card.night{background:#0d0c0b;color:#c9bfae;display:flex;flex-direction:colum
 `;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** A picture address for a style attribute: only http(s) or same-site paths, with nothing that could end url(...). */
+const bg = (u) => { const t = String(u || "");
+  if (!/^(https?:\/\/|\/(?!\/))/i.test(t)) return "";
+  return `background-image:url("${t.replace(/["'()\\\s<>]/g, (c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"))}")`; };
 const UNPLACED = "_not_in_a_room";
 const OVERVIEW = "_overview";
 const FAV_DOMAINS = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "remote", "alarm_control_panel", "camera", "sensor", "binary_sensor", "weather"];
@@ -539,7 +543,7 @@ class GhostRoomsCard extends HTMLElement {
     const a = s.attributes, playing = s.state === "playing";
     const what = [a.media_title, a.media_artist].filter(Boolean).join(" · ") || "Playing";
     return `<section class="np" aria-label="Now playing">
-      <div class="art" style="${a.entity_picture ? `background-image:url('${esc(a.entity_picture)}')` : ""}" aria-hidden="true"></div>
+      <div class="art" style="${esc(bg(a.entity_picture))}" aria-hidden="true"></div>
       <div class="t"><b>${esc(what)}</b><small>${esc(this._name(s, room))}</small></div>
       <button class="play" data-svc="media_player.media_play_pause|${esc(s.entity_id)}" aria-label="${playing ? "Pause" : "Play"}"><ha-icon icon="${playing ? "mdi:pause" : "mdi:play"}"></ha-icon></button>
       <button class="iconbtn" data-svc="media_player.media_next_track|${esc(s.entity_id)}" aria-label="Next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
@@ -618,7 +622,7 @@ class GhostRoomsCard extends HTMLElement {
     const a = s.attributes, playing = s.state === "playing";
     const what = a.media_title ? [a.media_title, a.media_artist].filter(Boolean).join(" · ") : { off: "Off", idle: "Idle", paused: "Paused", standby: "Standby", unavailable: "Offline" }[s.state] || s.state;
     return `<div class="card media ${s.state === "unavailable" ? "gone" : ""}">
-      <div class="art" style="${a.entity_picture ? `background-image:url('${esc(a.entity_picture)}')` : ""}" aria-hidden="true"></div>
+      <div class="art" style="${esc(bg(a.entity_picture))}" aria-hidden="true"></div>
       <div class="body">
         <div class="hd">${esc(this._name(s, room))}</div>
         <div class="big">${esc(what)}</div>
