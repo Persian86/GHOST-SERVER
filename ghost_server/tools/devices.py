@@ -253,6 +253,29 @@ def speaker_music(args: dict, ctx: Ctx) -> str:
     return "Couldn't reach the Echo: " + str(res.get("error") or "no answer from Home Assistant")
 
 
+@tool("spotify_extra", """Do something with the song playing on Spotify: 'like this song' / 'save this'
+(like), 'add this to my Chill playlist' (add, with playlist), 'play more like this' (more: more from this artist).""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "like | add | more"},
+          "playlist": {"type": "STRING", "description": "Playlist name for 'add'"}},
+       "required": ["action"]})
+def spotify_extra(args: dict, ctx: Ctx) -> str:
+    from .. import spotify
+    action = str(args.get("action") or "").lower()
+    try:
+        if action == "like":
+            return spotify.like_current()
+        if action == "add":
+            return spotify.add_current_to(str(args.get("playlist") or ""))
+        if action == "more":
+            return spotify.more_like_current()
+        return "I can like this song, add it to a playlist, or play more like it."
+    except spotify.SpotifyError as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"Couldn't reach Spotify ({type(e).__name__})."
+
+
 @tool("music_follow", """Move Spotify music between rooms with the person. 'move the music here',
 'bring the music in here', 'music, follow me' (on: whenever they talk to Ghost in another room, the music moves
 there), 'stop following me' (off). `room` only when they name a room ('move the music to the kitchen').""",

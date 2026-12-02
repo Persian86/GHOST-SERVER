@@ -581,7 +581,8 @@ async function spotifyLoad() {
     $("#spotifyRedirect").textContent = sp.redirect_uri;
     if (sp.paste_redirect) $("#spotifyPaste").textContent = sp.paste_redirect;
     if (sp.client_id && !$("#spotifyClient").value) $("#spotifyClient").value = sp.client_id;
-    $("#spotifyStatus").textContent = sp.connected ? "✓ Connected" : "Not connected";
+    $("#spotifyStatus").textContent = sp.connected ? (sp.can_save ? "✓ Connected" :
+      "✓ Connected — press Connect Spotify once more so Ghost can also like songs and add them to playlists") : "Not connected";
     $("#spotifyOff").classList.toggle("hidden", !sp.connected);
   } catch (e) {}
 }

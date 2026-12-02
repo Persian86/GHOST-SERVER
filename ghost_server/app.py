@@ -434,7 +434,7 @@ def admin_rooms_set(body: dict, _: bool = Depends(admin_auth)):
 @app.get("/admin/api/spotify")
 def admin_spotify(request: Request, _: bool = Depends(admin_auth)):
     from . import spotify
-    return {"client_id": spotify.client_id(), "connected": spotify.connected(),
+    return {"client_id": spotify.client_id(), "connected": spotify.connected(), "can_save": spotify.can_save(),
             "redirect_uri": spotify.redirect_uri(request.url.hostname or ""), "paste_redirect": spotify.PASTE_REDIRECT}
 
 
