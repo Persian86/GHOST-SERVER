@@ -1282,6 +1282,15 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                 hub.resolve(msg, row["id"])
             elif kind == "event":
                 store.add_event(row["id"], str(msg.get("event", "event")), msg.get("data") or {})
+            elif kind == "wake_claim":
+                async def _answer(m=msg, ws=ws, did=row["id"]):
+                    from .wake import arbiter
+                    go = await arbiter.claim(did, m.get("score") or 0)
+                    try:
+                        await ws.send_json({"type": "wake_result", "id": m.get("id"), "go": go})
+                    except Exception:  # noqa: BLE001 — the device fails open if this is lost
+                        pass
+                asyncio.create_task(_answer())
             elif kind == "ping":
                 store.touch_device(row["id"])
                 await ws.send_json({"type": "pong", "t": time.time()})
