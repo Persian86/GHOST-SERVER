@@ -530,4 +530,19 @@ def test_screen_can_start_talking_before_the_ai_session_is_open(monkeypatch):
         ws.send_json = send
         await voice.serve(ws, row, lambda row: None, client_factory=lambda **kwargs: cloud, continuous=True)
         assert order.index("ready") < order.index("connected")
+
+
+def test_screen_stands_down_when_another_device_already_answered(monkeypatch):
+    """One answer per 'Hey Ghost': a screen whose claim loses gets 'done' with stand_down."""
+    row, _ = setup(monkeypatch)
+    from ghost_server import wake
+
+    async def run():
+        wake.arbiter.__init__()
+        assert await wake.arbiter.claim("phone-1", 30, window=0.01)       # the phone heard it first
+        ws = Socket()
+        await voice.serve(ws, row, lambda row: None, client_factory=lambda **kw: (_ for _ in ()).throw(AssertionError("no AI session")),
+                          continuous=True, wake=12)
+        msgs = [m for m in ws.messages if isinstance(m, dict)]
+        assert msgs == [{"type": "done", "follow_up": False, "stand_down": True}]
     asyncio.run(run())

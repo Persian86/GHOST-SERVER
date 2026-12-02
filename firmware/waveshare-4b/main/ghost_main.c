@@ -683,6 +683,8 @@ static void websocket_event(void *arg,esp_event_base_t base,int32_t event_id,voi
         else if(!strcmp(type->valuestring,"speaking")) state=SPEAKING;
         else if(!strcmp(type->valuestring,"done")) {
             remote_follow_up=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"follow_up"));
+            if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"stand_down")))
+                ESP_LOGW("ghost_voice","Another Ghost device is answering this \"Hey Ghost\"");
             remote_done=true;
         }
         else if(!strcmp(type->valuestring,"card")) take_card(json);
@@ -793,6 +795,8 @@ static void voice_task(void *arg)
     int64_t wake_after=0;
     bool idle_monitoring=false;
     float noise_floor=60;
+    float recent_peak=0;      // loudest recent speech, for how clearly "Hey Ghost" was heard
+    float wake_score=0;
     while(true) {
         bool wake_turn=false;
         if(xQueueReceive(commands,&command,0)!=pdTRUE) {
@@ -821,10 +825,14 @@ static void voice_task(void *arg)
             if(n<=0) continue;
             float rms=sqrtf((float)energy/n);
             if(rms<noise_floor*2) noise_floor=noise_floor*0.995f+rms*0.005f;
+            recent_peak=fmaxf(rms,recent_peak*0.97f);   // ~1 s memory at 20 ms chunks
             if(!ghost_wake_feed(samples,n)) continue;
             // Setup or a saved toggle may have changed during inference.
             if(!ghost_wake_enabled() || ghost_wifi_ui_visible()) continue;
             command=1;wake_turn=true;
+            // dB above this microphone's own background noise: quiet and loud mics compare fairly.
+            wake_score=20.0f*log10f(fmaxf(recent_peak,1.0f)/fmaxf(noise_floor,1.0f));
+            recent_peak=0;
         }
         if(command!=1) continue;
         mic_capture(false);ghost_wake_reset();idle_monitoring=false;
@@ -842,11 +850,15 @@ static void voice_task(void *arg)
         connect_secure=ghost_server_pin(voice_pin,sizeof(voice_pin),&tls_port);
         if(connect_secure) {
             char https[160];
-            if(!ghost_https_url(config.server,tls_port,"/api/v1/room-voice?continuous=1",https,sizeof(https))) {
+            char path[64];
+            if(wake_turn) snprintf(path,sizeof(path),"/api/v1/room-voice?continuous=1&wake=%.1f",wake_score);
+            else strlcpy(path,"/api/v1/room-voice?continuous=1",sizeof(path));
+            if(!ghost_https_url(config.server,tls_port,path,https,sizeof(https))) {
                 fail("Ghost Server address is too long.");continue;
             }
             snprintf(uri,sizeof(uri),"wss://%.150s",https+8);
-        } else snprintf(uri,sizeof(uri),"ws://%.88s/api/v1/room-voice?continuous=1",config.server+7);
+        } else if(wake_turn) snprintf(uri,sizeof(uri),"ws://%.88s/api/v1/room-voice?continuous=1&wake=%.1f",config.server+7,wake_score);
+        else snprintf(uri,sizeof(uri),"ws://%.88s/api/v1/room-voice?continuous=1",config.server+7);
         snprintf(headers,sizeof(headers),"Authorization: Bearer %.159s\r\n",config.key);
         esp_websocket_client_config_t ws={.uri=uri,.headers=headers,.disable_auto_reconnect=true,
             .network_timeout_ms=12000,.buffer_size=4096,.task_stack=connect_secure?8192:6144,
