@@ -38,6 +38,8 @@ def test_signed_file_links_work_without_the_device_key(tmp_path, monkeypatch):
     sig_far = hmac.new(kh.encode(), f"{fid}|{far}".encode(), hashlib.sha256).hexdigest()
     assert client.get(f"/files/{fid}?d={did}&e={far}&s={sig_far}").status_code == 401
     assert client.get(f"/files/{fid}?d={did}&e={exp}&s={'0' * 64}").status_code == 401
+    # the device key in the address no longer opens anything
+    assert client.get(f"/files/{fid}?k={key}").status_code == 401
     store.x("UPDATE devices SET revoked = 1 WHERE id = ?", (did,))
     assert client.get(f"/files/{fid}?d={did}&e={exp}&s={sig}").status_code == 401
 
