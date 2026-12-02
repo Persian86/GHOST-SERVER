@@ -116,7 +116,7 @@ def _transcription(types):
     return {}
 
 
-async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
+async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, wake=None):
     """An explicit voice session, optionally retaining context for bounded follow-ups."""
     did = row["id"]
     if did in _active or len(_active) >= 4:
@@ -141,6 +141,16 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False):
 
     try:
         policy(row)
+        if wake is not None:
+            # A room screen woken by "Hey Ghost" (wake = how clearly it heard it, dB above its
+            # noise): one answer per "Hey Ghost", the same arbitration the apps use.
+            from .wake import arbiter
+            if not await arbiter.claim(did, wake):
+                print(f"[room-voice] {row.get('name') or did}: another device is answering", flush=True)
+                await event("done", follow_up=False, stand_down=True)
+                return
+            from . import follow
+            asyncio.get_running_loop().run_in_executor(None, follow.on_wake, did)
         original_role = access.role(did)
         original_access = bool(store.get("household_access"))
         from . import local_voice
