@@ -33,6 +33,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_URL: got[0], tls.CONF_TLS_PEM: got[1]})
             _LOGGER.info("Ghost: now using HTTPS (%s)", got[0])
+    await tls.async_prepare(hass, entry.data.get(tls.CONF_TLS_PEM, ""))
     link = GhostLink(hass, entry.data[CONF_URL], entry.data[CONF_KEY], entry.data.get(tls.CONF_TLS_PEM, ""))
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = link
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

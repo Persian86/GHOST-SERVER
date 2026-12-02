@@ -15,12 +15,24 @@ import aiohttp
 CONF_TLS_PEM = "tls_pem"
 
 
+_CONTEXTS: dict[str, ssl.SSLContext] = {}
+
+
 def context(pem: str) -> ssl.SSLContext | None:
     if not pem:
         return None
-    ctx = ssl.create_default_context(cadata=pem)
-    ctx.check_hostname = False          # the certificate is the pin, whatever address the NAS has
-    return ctx
+    if pem not in _CONTEXTS:
+        ctx = ssl.create_default_context(cadata=pem)
+        ctx.check_hostname = False      # the certificate is the pin, whatever address the NAS has
+        _CONTEXTS[pem] = ctx
+    return _CONTEXTS[pem]
+
+
+async def async_prepare(hass, pem: str) -> None:
+    """Load the pinned certificate off the event loop (loading it reads files and blocks),
+    so ssl_for below only ever hands out the ready-made context."""
+    if pem and pem not in _CONTEXTS:
+        await hass.async_add_executor_job(context, pem)
 
 
 def ssl_for(url: str, pem: str):

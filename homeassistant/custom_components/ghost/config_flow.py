@@ -22,6 +22,7 @@ class GhostConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             got = await tls.upgrade(async_get_clientsession(self.hass), url)   # pair over HTTPS when offered
             if got:
                 url, pem = got
+                await tls.async_prepare(self.hass, pem)
             try:
                 async with async_get_clientsession(self.hass).post(
                     f"{url}/api/v1/pair",
