@@ -1483,3 +1483,28 @@ def test_ha_component_loads_certificate_off_the_event_loop():
     first = tls.ssl_for("https://x:8781", "PEM")
     assert tls.ssl_for("https://x:8781", "PEM") is first and built == ["PEM"], "no second (blocking) load"
     assert tls.ssl_for("http://x:8780", "PEM") is True
+
+
+def test_wake_claims_over_the_live_link(server, admin, tmp_path):
+    """Two devices hear one 'Hey Ghost': only the one that heard it more clearly is told to answer."""
+    hub_dev = _agent(server, admin, "Bedroom Hub", "tablet", tmp_path)
+    phone = _agent(server, admin, "Adam Phone", "phone", tmp_path)
+
+    async def claim(key, score, out):
+        import websockets
+        async with websockets.connect(server.replace("http", "ws") + f"/api/v1/agent?key={key}") as ws:
+            await ws.send(json.dumps({"type": "hello", "capabilities": []}))
+            while json.loads(await asyncio.wait_for(ws.recv(), 5))["type"] != "ready":
+                pass
+            await ws.send(json.dumps({"type": "wake_claim", "id": "w1", "score": score}))
+            while True:
+                m = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                if m["type"] == "wake_result":
+                    out.append((score, m["go"], m["id"]))
+                    return
+
+    async def run():
+        out = []
+        await asyncio.gather(claim(hub_dev.key, 24, out), claim(phone.key, 11, out))
+        return sorted(out)
+    assert asyncio.run(run()) == [(11, False, "w1"), (24, True, "w1")]
