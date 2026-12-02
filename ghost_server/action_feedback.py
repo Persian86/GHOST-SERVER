@@ -30,7 +30,7 @@ def home_matches(item: dict, before: dict, after: dict | None) -> bool:
     if domain in ("scene", "script", "homeassistant") or any(k in data for k in ("color_name", "color_temp_kelvin")):
         return False
     expected = {"turn_on": "on", "turn_off": "off", "lock": "locked", "unlock": "unlocked",
-                "open_cover": "open", "close_cover": "closed"}.get(service)
+                "open_cover": "open", "close_cover": "closed", "open_valve": "open", "close_valve": "closed"}.get(service)
     if service == "toggle":
         expected = {"on": "off", "off": "on"}.get(before.get("state")) if domain != "cover" else None
     if service == "set_temperature":

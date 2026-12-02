@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch, morning
+    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -89,7 +89,8 @@ async def _lifespan(_app):
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
-          asyncio.create_task(morning.morning_loop())]
+          asyncio.create_task(morning.morning_loop()),
+          asyncio.create_task(watering.valve_loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
