@@ -284,6 +284,9 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                     service = "unlock" if act in ("off", "unlock", "open") else "lock"
                 elif dom == "cover":
                     service = "open_cover" if act in ("on", "open") else "close_cover" if act in ("off", "close") else "toggle"
+                elif dom == "valve":            # garden hose, sprinklers
+                    service = ("open_valve" if act in ("on", "open") else "close_valve" if act in ("off", "close")
+                               else "close_valve" if s.get("state") == "open" else "open_valve")
                 elif dom in ("scene", "script"):
                     service = "turn_on"
                 else:
@@ -308,10 +311,15 @@ def _run(parameters: dict, ctx: Ctx) -> str:
             # could otherwise toggle an early entity again on a later retry.
             denial = access.authorize_action(ctx.device_id,"home_service",{"services":plan})
             if denial: return denial_result(denial)
+            from .. import watering
             for item in plan:
                 sent = True
                 _send(item["domain"],item["service"],item["data"])
                 accepted += 1
+                if item["service"] == "open_valve":
+                    watering.opened(item["data"]["entity_id"], watering.minutes(parameters.get("minutes")))
+                elif item["service"] == "close_valve":
+                    watering.closed(item["data"]["entity_id"])
             # A 2xx service response is acceptance, not proof of the device's new state.
             # Lights and plugs take a moment to report back (Zigbee, Wi-Fi, cloud), so read
             # the state again for a few seconds before calling it unconfirmed.
@@ -325,11 +333,14 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                 if verified:
                     break
             seen = "; ".join(_describe(after[s["entity_id"]]) for s in hits if s["entity_id"] in after)
+            off_in = ""
+            if any(item["service"] == "open_valve" for item in plan):
+                off_in = f" It turns itself off in {watering.minutes(parameters.get('minutes'))} minutes."
             if verified and plan:
                 feedback("confirmed", "Home Assistant's reported state matches the requested change.")
-                return f"Confirmed by Home Assistant state: {seen}."
+                return f"Confirmed by Home Assistant state: {seen}.{off_in}"
             feedback("unconfirmed", "Request accepted; the requested change is not yet confirmed. Check device status before trying again.")
-            return f"Request accepted, but the requested change is not confirmed. Observed: {seen or 'no current state'}. Don't retry automatically; check status first."
+            return f"Request accepted, but the requested change is not confirmed. Observed: {seen or 'no current state'}.{off_in} Don't retry automatically; check status first."
         feedback("failed", "Unknown action. No request was sent.")
         return _failed("home_assistant", f"unknown action '{act}'")
     except HomeCallRejected as e:
@@ -348,7 +359,9 @@ def _run(parameters: dict, ctx: Ctx) -> str:
 (target = device or room, e.g. 'lounge lights'), 'set' (brightness 0-100, temperature, colour), 'status'
 (a device, or 'summary' for what's on/open), 'scene' / 'script' by name, 'list' a domain, or 'ask' to
 pass any sentence to Home Assistant's own assistant. To SEE a camera ('show me the doorbell', 'pull up the
-driveway') use show_camera, never this tool. Unlocking/opening security devices needs the
+driveway') use show_camera, never this tool. The garden hose and sprinklers are taps: 'on'/'off' (target 'hose'
+or 'sprinklers'), with minutes for how long ('water the garden for 20 minutes'); they turn themselves off after
+15 minutes when no time is given. Unlocking/opening security devices needs the
 user's spoken confirmation first. Say a change is confirmed only when state read-back confirms it.
 Accepted or uncertain results are not completion; never repeat a write automatically after uncertainty.""", {
         "type": "OBJECT",
@@ -361,6 +374,7 @@ Accepted or uncertain results are not completion; never repeat a write automatic
             "text": {"type": "STRING", "description": "Full sentence for 'ask'"},
             "domain": {"type": "STRING", "description": "For list: light, switch, climate, cover, lock, sensor"},
             "confirmed": {"type": "BOOLEAN", "description": "Only true after the user said yes to a security action"},
+            "minutes": {"type": "INTEGER", "description": "For the hose or sprinklers: how long to run before turning off (default 15, max 180)"},
         },
         "required": ["action"],
     })
