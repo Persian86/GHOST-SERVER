@@ -20,7 +20,7 @@
  * nothing to list by hand. Lights, switches, fans, climate, covers, media, locks,
  * vacuums and scenes in a room get controls; temperature/humidity sensors fill the header.
  */
-const GRC_VERSION = "2.4.0";
+const GRC_VERSION = "2.5.0";
 
 const CSS = `
 :host{display:block}
@@ -139,12 +139,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const UNPLACED = "_not_in_a_room";
 const OVERVIEW = "_overview";
-const FAV_DOMAINS = ["light", "switch", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "remote", "alarm_control_panel", "camera", "sensor", "binary_sensor", "weather"];
-const UNPLACED_DOMAINS = ["light", "switch", "fan", "climate", "cover", "media_player", "lock", "vacuum", "remote", "alarm_control_panel"];
-const DOMAINS = ["light", "switch", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "sensor", "binary_sensor", "camera", "remote", "alarm_control_panel"];
+const FAV_DOMAINS = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "remote", "alarm_control_panel", "camera", "sensor", "binary_sensor", "weather"];
+const UNPLACED_DOMAINS = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "remote", "alarm_control_panel"];
+const DOMAINS = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "sensor", "binary_sensor", "camera", "remote", "alarm_control_panel"];
 const MOTION = ["motion", "occupancy", "presence"];
 // Anything that can be added to a room by hand in edit mode.
-const ADDABLE = ["light", "switch", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "sensor", "remote", "alarm_control_panel"];
+const ADDABLE = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "sensor", "remote", "alarm_control_panel"];
 const ON = new Set(["on", "open", "opening", "playing", "cleaning", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "unlocked"]);
 const MODES = ["off", "cool", "heat", "heat_cool", "auto", "dry", "fan_only"];
 const MODE_WORD = { off: "Off", cool: "Cool", heat: "Heat", heat_cool: "Auto", auto: "Auto", dry: "Dry", fan_only: "Fan" };
@@ -259,6 +259,8 @@ class GhostRoomsCard extends HTMLElement {
     if (ac) bits.push(`${MODE_WORD[ac.state] || ac.state} ${ac.attributes.temperature ?? ""}°`.trim());
     const sw = this._of(room, "switch").filter((s) => s.state === "on").length + this._of(room, "fan").filter((s) => s.state === "on").length;
     if (sw) bits.push(`${sw} switch${sw > 1 ? "es" : ""} on`);
+    const water = this._of(room, "valve").filter((s) => s.state === "open");
+    if (water.length) bits.push(water.length > 1 ? "Water on" : `${this._name(water[0], room)} on`);
     const open = this._of(room, "cover").find((s) => s.state === "open");
     if (open) bits.push(`${this._name(open, room)} open`);
     const unlocked = this._of(room, "lock").find((s) => s.state === "unlocked");
@@ -274,6 +276,7 @@ class GhostRoomsCard extends HTMLElement {
     if (d === "alarm_control_panel") { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true })); return; }
     if (d === "lock") return this._call("lock", st.state === "locked" ? "unlock" : "lock", { entity_id: id });
     if (d === "cover") return this._call("cover", "toggle", { entity_id: id });
+    if (d === "valve") return this._call("valve", ["open", "opening"].includes(st.state) ? "close_valve" : "open_valve", { entity_id: id });
     if (d === "vacuum") return this._call("vacuum", st.state === "cleaning" ? "return_to_base" : "start", { entity_id: id });
     if (d === "media_player") return this._call("media_player", "media_play_pause", { entity_id: id });
     if (d === "script") return this._call("script", "turn_on", { entity_id: id });
@@ -350,7 +353,7 @@ class GhostRoomsCard extends HTMLElement {
     const hello = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
     const all = rooms.flatMap((r) => r.items.map((s) => ({ s, r })));
     const lightsOn = all.filter(({ s }) => s.entity_id.startsWith("light.") && s.state === "on");
-    const switchesOn = all.filter(({ s }) => /^(switch|fan|remote)\./.test(s.entity_id) && s.state === "on");
+    const switchesOn = all.filter(({ s }) => (/^(switch|fan|remote)\./.test(s.entity_id) && s.state === "on") || (s.entity_id.startsWith("valve.") && s.state === "open"));
     const playing = all.filter(({ s }) => s.entity_id.startsWith("media_player.") && s.state === "playing");
     const w = Object.values(h.states).find((x) => x.entity_id.startsWith("weather."));
     const cond = w ? (w.state || "").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : "";
@@ -363,7 +366,7 @@ class GhostRoomsCard extends HTMLElement {
     favs.forEach((s) => {
       const d = s.entity_id.split(".")[0], r = this._homeOf(s.entity_id, rooms);
       if (d === "light") bars.push(this._lightBar(s, r));
-      else if (["switch", "remote", "fan", "input_boolean", "script", "button", "automation"].includes(d)) bars.push(this._toggleBar(s, r));
+      else if (["switch", "valve", "remote", "fan", "input_boolean", "script", "button", "automation"].includes(d)) bars.push(this._toggleBar(s, r));
       else if (d === "scene") bars.push(`<div class="bar" role="button" tabindex="0" data-toggle="${esc(s.entity_id)}" aria-label="${esc(this._name(s, r))}, run scene"><span class="txt"><ha-icon icon="${esc(s.attributes.icon || "mdi:palette-outline")}"></ha-icon><span class="nm">${esc(this._name(s, r))}</span><span class="pct">Run</span></span></div>`);
       else if (d === "media_player") cards.push(this._mediaCard(s, r));
       else if (d === "climate") cards.push(this._climateTile(s, r).replace('class="tile wide climate"', 'class="card climate"'));
@@ -449,6 +452,7 @@ class GhostRoomsCard extends HTMLElement {
     const moved = this._motion(room);
     const meta = [c.temp, c.humidity, moved ? "movement now" : ""].filter(Boolean).join(" · ");
     const lights = this._of(room, "light"), anyOn = lights.some((s) => s.state === "on");
+    const water = this._of(room, "valve");
     const toggles = ["switch", "remote", "input_boolean", "fan", "script", "button", "automation"].flatMap((d) => this._of(room, d));
     const scenes = this._of(room, "scene");
     const cards = [
@@ -465,9 +469,10 @@ class GhostRoomsCard extends HTMLElement {
         ${scenes.length ? `<div class="scenes">${scenes.map((s) => `<button data-scene="${esc(s.entity_id)}">${esc(this._name(s, room))}</button>`).join("")}</div>` : ""}
       </div></section>
       ${lights.length ? `<div class="lbl">Lights · tap to switch, drag across to dim</div><div class="bars">${lights.map((s) => this._lightBar(s, room)).join("")}</div>` : ""}
+      ${water.length ? `<div class="lbl">Water · turns itself off after 15 minutes</div><div class="bars">${water.map((s) => this._toggleBar(s, room)).join("")}</div>` : ""}
       ${toggles.length ? `<div class="lbl">Switches</div><div class="bars">${toggles.map((s) => this._toggleBar(s, room)).join("")}</div>` : ""}
       ${cards.length ? `<div class="cards">${cards.join("")}</div>` : ""}
-      ${!lights.length && !toggles.length && !cards.length ? `<div class="empty">Nothing to control in this room yet.</div>` : ""}`;
+      ${!lights.length && !toggles.length && !water.length && !cards.length ? `<div class="empty">Nothing to control in this room yet.</div>` : ""}`;
   }
   _lightBar(s, room) {
     const name = this._name(s, room);
@@ -483,9 +488,9 @@ class GhostRoomsCard extends HTMLElement {
     </div>`;
   }
   _toggleBar(s, room) {
-    const name = this._name(s, room), d = s.entity_id.split(".")[0], on = s.state === "on";
+    const name = this._name(s, room), d = s.entity_id.split(".")[0], on = s.state === "on" || (d === "valve" && ["open", "opening"].includes(s.state));
     if (s.state === "unavailable") return `<div class="bar gone"><span class="txt"><ha-icon icon="mdi:power-plug-off-outline"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">Offline</span></span></div>`;
-    const icon = s.attributes.icon || { fan: "mdi:fan", script: "mdi:play-circle-outline", button: "mdi:gesture-tap-button", automation: "mdi:robot", remote: "mdi:remote-tv", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || (on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline");
+    const icon = s.attributes.icon || { fan: "mdi:fan", script: "mdi:play-circle-outline", button: "mdi:gesture-tap-button", automation: "mdi:robot", remote: "mdi:remote-tv", valve: /sprinkl/i.test(s.entity_id + " " + (s.attributes.friendly_name || "")) ? "mdi:sprinkler-variant" : "mdi:water-pump", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || (on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline");
     const word = d === "script" || d === "button" ? "Run" : on ? "On" : "Off";
     return `<div class="bar ${on ? "lit full" : ""}" role="button" tabindex="0" data-toggle="${esc(s.entity_id)}" aria-label="${esc(name)}, ${esc(word)}">
       ${on ? `<span class="fill"></span>` : ""}<span class="txt"><ha-icon icon="${esc(icon)}"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">${esc(word)}</span></span></div>`;
@@ -580,7 +585,7 @@ class GhostRoomsCard extends HTMLElement {
     lights.forEach((s) => tiles.push(this._lightTile(s, room)));
     this._of(room, "climate").forEach((s) => tiles.push(this._climateTile(s, room)));
     this._of(room, "media_player").forEach((s) => tiles.push(this._mediaTile(s, room)));
-    ["switch", "input_boolean", "fan", "cover", "lock", "vacuum", "script", "button", "automation"].forEach((d) => this._of(room, d).forEach((s) => tiles.push(this._simpleTile(s, room))));
+    ["switch", "valve", "input_boolean", "fan", "cover", "lock", "vacuum", "script", "button", "automation"].forEach((d) => this._of(room, d).forEach((s) => tiles.push(this._simpleTile(s, room))));
     const scenes = this._of(room, "scene");
     return `
       <div class="top">
@@ -612,7 +617,7 @@ class GhostRoomsCard extends HTMLElement {
     const d = s.entity_id.split(".")[0], on = ON.has(s.state);
     const icon = s.attributes.icon || { switch: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", fan: "mdi:fan", cover: on ? "mdi:blinds-open" : "mdi:blinds",
       lock: s.state === "locked" ? "mdi:lock" : "mdi:lock-open-variant", vacuum: "mdi:robot-vacuum", script: "mdi:play-circle-outline",
-      button: "mdi:gesture-tap-button", input_boolean: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", automation: "mdi:robot", remote: "mdi:remote-tv", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || "mdi:gesture-tap";
+      button: "mdi:gesture-tap-button", input_boolean: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", automation: "mdi:robot", remote: "mdi:remote-tv", valve: /sprinkl/i.test(s.entity_id + " " + (s.attributes.friendly_name || "")) ? "mdi:sprinkler-variant" : "mdi:water-pump", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || "mdi:gesture-tap";
     const word = { locked: "Locked", unlocked: "Unlocked", open: "Open", closed: "Closed", cleaning: "Cleaning", docked: "Docked", returning: "Returning",
       on: "On", off: "Off", unavailable: "Unavailable", disarmed: "Disarmed", armed_home: "Armed home", armed_away: "Armed away", armed_night: "Armed night", triggered: "Triggered!", arming: "Arming" }[s.state] || s.state;
     const extra = d === "vacuum" ? `<span class="ctl">
