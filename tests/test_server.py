@@ -1509,3 +1509,29 @@ def test_wake_claims_over_the_live_link(server, admin, tmp_path):
         await asyncio.gather(claim(hub_dev.key, 24, out), claim(phone.key, 11, out))
         return sorted(out)
     assert asyncio.run(run()) == [(11, False, "w1"), (24, True, "w1")]
+
+
+def test_music_endpoints_and_spotify_connect_flow(server, admin, tmp_path, monkeypatch):
+    """Devices see 'not connected' until the admin connects Spotify; controls go through the server."""
+    from ghost_server import spotify
+    dev = _agent(server, admin, "Kitchen Tablet", "tablet", tmp_path)
+    h = {"Authorization": f"Bearer {dev.key}"}
+    assert httpx.get(server + "/api/v1/music", headers=h).json() == {"connected": False}
+    assert httpx.get(server + "/api/v1/music").status_code == 401
+    r = admin.get("/admin/api/spotify").json()
+    assert r["connected"] is False and r["redirect_uri"].startswith("https://") and r["redirect_uri"].endswith("/spotify/callback")
+    assert admin.post("/admin/api/spotify/login", json={"client_id": "bad id!"}).status_code == 400
+    url = admin.post("/admin/api/spotify/login", json={"client_id": "abc123"}).json()["url"]
+    assert url.startswith("https://accounts.spotify.com/authorize?") and "code_challenge=" in url
+    page = httpx.get(server + "/spotify/callback?code=x&state=forged").text
+    assert "expired" in page and not spotify.connected()
+    seen = []
+    monkeypatch.setattr(spotify, "control", lambda *a: seen.append(a) or "Paused.")
+    monkeypatch.setattr(spotify, "state", lambda *a, **k: {"connected": True, "playing": False})
+    r = httpx.post(server + "/api/v1/music", headers=h, json={"action": "pause", "device_id": "e1"}).json()
+    assert r["said"] == "Paused." and seen[0][:3] == ("pause", "", "e1")
+    def refuse(*a):
+        raise spotify.SpotifyError("No speaker is playing Spotify right now — pick one to play on.")
+    monkeypatch.setattr(spotify, "control", refuse)
+    r = httpx.post(server + "/api/v1/music", headers=h, json={"action": "resume"})
+    assert r.status_code == 409 and "pick one" in r.json()["detail"]

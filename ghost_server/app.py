@@ -306,6 +306,109 @@ async def guard_set(body: dict, dev: dict = Depends(device_auth)):
     return await asyncio.to_thread(guard.stop, dev["name"])
 
 
+# ── Music (Spotify Connect) ─────────────────────────────────────────────────
+def _spotify(fn, *a, **kw):
+    from . import spotify
+    try:
+        return fn(*a, **kw)
+    except spotify.SpotifyError as e:
+        raise HTTPException(409, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — network trouble reaching Spotify
+        raise HTTPException(502, f"Couldn't reach Spotify ({type(e).__name__}).")
+
+
+@app.get("/api/v1/music")
+async def music_state(dev: dict = Depends(device_auth)):
+    """What's playing, for the Now Playing bar. Cheap to poll: several screens share one Spotify call."""
+    from . import spotify
+    return await asyncio.to_thread(_spotify, spotify.state)
+
+
+@app.get("/api/v1/music/devices")
+async def music_devices(dev: dict = Depends(device_auth)):
+    from . import spotify
+    return {"devices": await asyncio.to_thread(_spotify, spotify.devices)}
+
+
+@app.get("/api/v1/music/search")
+async def music_search(q: str = "", dev: dict = Depends(device_auth)):
+    from . import spotify
+    return await asyncio.to_thread(_spotify, spotify.search, q)
+
+
+@app.get("/api/v1/music/playlists")
+async def music_playlists(dev: dict = Depends(device_auth)):
+    from . import spotify
+    return {"items": await asyncio.to_thread(_spotify, spotify.playlists)}
+
+
+@app.post("/api/v1/music")
+async def music_control(body: dict, dev: dict = Depends(device_auth)):
+    """{"action": play|resume|pause|next|previous|volume|seek|shuffle|transfer, "uri", "device_id", "volume", "position_ms"}"""
+    from . import spotify
+    vol, pos = body.get("volume"), body.get("position_ms")
+    said = await asyncio.to_thread(_spotify, spotify.control, str(body.get("action") or ""), str(body.get("uri") or ""),
+                                   str(body.get("device_id") or ""), int(vol) if vol is not None else None,
+                                   int(pos) if pos is not None else None)
+    return {"ok": True, "said": said, "state": await asyncio.to_thread(_spotify, spotify.state, None, True)}
+
+
+@app.get("/admin/api/spotify")
+def admin_spotify(request: Request, _: bool = Depends(admin_auth)):
+    from . import spotify
+    return {"client_id": spotify.client_id(), "connected": spotify.connected(),
+            "redirect_uri": spotify.redirect_uri(request.url.hostname or "")}
+
+
+@app.post("/admin/api/spotify/login")
+def admin_spotify_login(body: dict, request: Request, _: bool = Depends(admin_auth)):
+    from . import spotify
+    cid = str(body.get("client_id") or "").strip()
+    if cid:
+        if not cid.isalnum() or len(cid) > 64:
+            raise HTTPException(400, "That doesn't look like a Spotify Client ID.")
+        store.put("spotify_client_id", cid)
+    try:
+        url = spotify.login_url(spotify.redirect_uri(request.url.hostname or ""))
+    except spotify.SpotifyError as e:
+        raise HTTPException(400, str(e))
+    security.log("Spotify sign-in started", _ip(request), "ok")
+    return {"url": url}
+
+
+@app.post("/admin/api/spotify/disconnect")
+def admin_spotify_disconnect(request: Request, _: bool = Depends(admin_auth)):
+    from . import spotify
+    spotify.disconnect()
+    security.log("Spotify disconnected", _ip(request), "ok")
+    return {"ok": True}
+
+
+@app.get("/spotify/callback", response_class=HTMLResponse)
+def spotify_callback(code: str = "", state: str = "", error: str = ""):
+    """Spotify sends the browser back here. The one-time `state` from the admin's own sign-in
+    proves it's genuine (the admin cookie is strict, so it isn't sent on this redirect)."""
+    from . import spotify
+    import html as _html
+    if error:
+        msg, ok = f"Spotify sign-in was cancelled ({error}).", False
+    else:
+        try:
+            spotify.finish_login(code, state)
+            msg, ok = "Spotify is connected. Ghost can play music on your speakers now.", True
+        except spotify.SpotifyError as e:
+            msg, ok = str(e), False
+        except Exception as e:  # noqa: BLE001
+            msg, ok = f"Couldn't reach Spotify ({type(e).__name__}). Try again.", False
+    return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            "<title>Ghost · Spotify</title><body style='font:16px system-ui;background:#110924;color:#eee;"
+            "display:grid;place-items:center;min-height:90vh'><div style='max-width:28em;text-align:center'>"
+            f"<h2>{'✓' if ok else '✗'} {_html.escape(msg)}</h2><p><a style='color:#c9a8ff' href='/'>Back to the admin page</a>"
+            "</p></div>")
+
+
 @app.get("/api/v1/modes")
 async def modes_get(dev: dict = Depends(device_auth)):
     """The two household modes, for the switches on phones and tablets."""

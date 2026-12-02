@@ -309,6 +309,18 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('marquee', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="spotifyCard"><h3>Music — Spotify</h3>
+          <div class="muted">Lets every Ghost show what's playing, search, play and move music between your speakers (Echos, Alexa groups, phones, tablets, PCs) without the Spotify app opening. Needs Spotify Premium.</div>
+          <ol class="muted" style="margin:8px 0 0 18px;padding:0">
+            <li>On <b>developer.spotify.com/dashboard</b> (your Spotify login) press <b>Create app</b>. Any name; tick <b>Web API</b>.</li>
+            <li>Add this <b>Redirect URI</b> exactly: <code id="spotifyRedirect">…</code></li>
+            <li>Copy the app's <b>Client ID</b> here, then press Connect. Open this admin page over <b>https://…:8781</b> for the sign-in to come back.</li>
+          </ol>
+          <label>Client ID</label><input id="spotifyClient" autocomplete="off" spellcheck="false">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="spotifyConnect(this)">Connect Spotify</button>
+            <button class="b" id="spotifyOff" onclick="spotifyDisconnect(this)">Disconnect</button></div>
+          <div class="status" id="spotifyStatus"></div>
+        </div>
         <div class="card"><h3>Calendar</h3>
           <label>iCal links (separate with ;)</label><input data-k="calendars" type="password">
           <div class="muted" style="margin-top:6px">Google Calendar → Settings → your calendar → Secret address in iCal format.</div>
@@ -488,6 +500,25 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function spotifyLoad() {
+  try {
+    const sp = await api("/admin/api/spotify", {passive: true});
+    $("#spotifyRedirect").textContent = sp.redirect_uri;
+    if (sp.client_id && !$("#spotifyClient").value) $("#spotifyClient").value = sp.client_id;
+    $("#spotifyStatus").textContent = sp.connected ? "✓ Connected" : "Not connected";
+    $("#spotifyOff").classList.toggle("hidden", !sp.connected);
+  } catch (e) {}
+}
+async function spotifyConnect(btn) {
+  try {
+    const r = await api("/admin/api/spotify/login", {method: "POST", body: JSON.stringify({client_id: $("#spotifyClient").value.trim()})});
+    location.href = r.url;
+  } catch (e) { $("#spotifyStatus").textContent = e.message; }
+}
+async function spotifyDisconnect(btn) {
+  try { await api("/admin/api/spotify/disconnect", {method: "POST"}); } catch (e) {}
+  spotifyLoad();
+}
 function show(which) { $("#login").classList.toggle("hidden", which !== "login"); $("#app").classList.toggle("hidden", which !== "app"); }
 async function boot() {
   const s = await api("/admin/state");
@@ -498,6 +529,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
+  setTimeout(spotifyLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);

@@ -170,11 +170,47 @@ def _alexa_hubs() -> list[str]:
     return [did for did in list(hub.conns) if any(sp.get("kind") in ALEXA_KINDS for sp in _speakers(did))]
 
 
-@tool("speaker_music", """Play music from Spotify on the Alexa / Echo speakers, or control it. Use for
+EVERYWHERE = ("everywhere", "all", "every room", "the house", "whole house", "all speakers")
+
+
+def _spotify_connect(action: str, query: str, where: str) -> str:
+    """Through Spotify Connect when Spotify is connected on the admin page: the speaker by its
+    Spotify name ('Kitchen Echo', 'Everywhere'), else whatever is playing now. '' = use the Alexa route."""
+    from .. import spotify
+    if not spotify.connected():
+        return ""
+    try:
+        target = None
+        if where:
+            target = spotify.find_device("everywhere" if where.lower() in EVERYWHERE else where)
+            if target is None:
+                return ""                    # a room name Spotify doesn't know: the Echo in that room
+        dev = target["id"] if target else ""
+        verb = {"stop": "pause"}.get(action, action)
+        if verb != "play":
+            spotify.control(verb, device_id=dev)
+            return {"pause": "Paused", "resume": "Playing", "next": "Skipped", "previous": "Back one"}.get(verb, "Done") + \
+                (f" on {target['name']}." if target else ".")
+        item = spotify.best(query)
+        if not item:
+            return f"I couldn't find {query} on Spotify."
+        spotify.control("play", item["uri"], dev)
+        what = item["title"] + (f" by {item['subtitle']}" if item["kind"] in ("track", "album") and item["subtitle"] else "")
+        return f"Playing {what}" + (f" on {target['name']}." if target else ".")
+    except spotify.SpotifyError as e:
+        if "pick one" in str(e):
+            return ""                        # nothing playing anywhere yet: the Echo where you are
+        return str(e)
+    except Exception:  # noqa: BLE001 — Spotify unreachable: the Alexa route still works
+        return ""
+
+
+@tool("speaker_music", """Play music from Spotify on the house speakers (Echos, Alexa groups and any Spotify
+speaker), or control what's playing. Use for
 'play Powderfinger in the kitchen', 'play some jazz on Zoey's Echo', 'play the Wiggles everywhere',
 'play ACDC on Downstairs', 'pause the music in the lounge', 'next song everywhere'. `where` is an Echo's
 name, a room, or an Alexa speaker group (groups made in the Alexa app, e.g. 'Everywhere', 'Downstairs');
-leave it empty for the room the user is in. Not for music on this device itself (that's play_music).""",
+leave it empty for the room the user is in (or, with Spotify connected, whatever is playing now: 'pause the music', 'next song'). Not for music on this device itself (that's play_music).""",
       {"type": "OBJECT", "properties": {
           "action": {"type": "STRING", "description": "play (default) | pause | resume | stop | next | previous"},
           "query": {"type": "STRING", "description": "What to play: song, artist, album, playlist or genre"},
@@ -187,6 +223,9 @@ def speaker_music(args: dict, ctx: Ctx) -> str:
         action = "play"
     if action == "play" and not query:
         return "What should I play?"
+    said = _spotify_connect(action, query, where)
+    if said:
+        return said
     hubs = _alexa_hubs()
     if not hubs:
         return ("No Echo speakers are linked. Add Home Assistant's Alexa Devices integration "
@@ -194,7 +233,7 @@ def speaker_music(args: dict, ctx: Ctx) -> str:
     call = {"action": action, "query": query}
     did = hubs[0]
     n = where.lower()
-    if n in ("everywhere", "all", "every room", "the house", "whole house", "all speakers"):
+    if n in EVERYWHERE:
         call["group"] = "Everywhere"
     elif where:
         sp = find_speaker(where)
