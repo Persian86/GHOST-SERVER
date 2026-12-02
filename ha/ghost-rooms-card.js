@@ -1,6 +1,7 @@
 /*
- * Ghost Rooms card — Home Assistant rooms as big buttons, then everything in a room.
- * Black + amber, matching the Ghost hub tablet (approved on the canvas 24 Nov 2026).
+ * Ghost Rooms card — Home Assistant rooms on a calm, light wall-tablet panel.
+ * Design "Option B" (chosen 3 Dec 2026): warm paper background, big round-cornered buttons,
+ * amber = lights on, blue = water running, pink = something needs a look.
  *
  *   type: custom:ghost-rooms-card
  *   title: Rooms                       # optional
@@ -10,133 +11,198 @@
  *   hidden: [office, switch.y]
  *   order:  [kitchen, living_room]
  *   extra:  {garden: [switch.pump, script.water]}  # devices added to a room in edit mode
+ *   favourites: [light.x, camera.y]    # shown on the Home screen
+ *   night: true                        # optional: dim clock 10 pm–6 am after 2 idle minutes
+ *   night: {start: 22, end: 6, idle: 120}
  *
- * Layout (design R2, chosen 27 Nov 2026): rooms listed down the left with what's on and a
- * movement dot; the chosen room fills the right — photo header (the Area's picture), scenes,
- * lights you drag across to dim, then speakers, aircon, blinds and a camera snapshot.
- * On a phone the room list becomes a row of chips across the top.
+ * Screens: a room rail down the left (clock on top), then either Home (clock, scenes, every
+ * room as a coloured tile, favourites, what's playing) or one room (scenes, garden taps with a
+ * countdown ring, lights and switches as big square buttons, then speakers, aircon, cameras).
+ * On a phone the rail becomes a row of chips and the rooms a list.
  *
- * Rooms come from Home Assistant Areas (entity area, or its device's area), so there's
- * nothing to list by hand. Lights, switches, fans, climate, covers, media, locks,
- * vacuums and scenes in a room get controls; temperature/humidity sensors fill the header.
+ * Rooms come from Home Assistant Areas (entity area, or its device's area). Garden taps count
+ * down from Ghost Server's turn-off time (sensor.ghost_watering, via the Ghost integration's
+ * ghost.water service); without the integration they just open and close.
  */
-const GRC_VERSION = "2.5.0";
+const GRC_VERSION = "3.0.1";
 
 const CSS = `
-:host{display:block}
-ha-card{background:#000;color:#f2f2f5;border:0;border-radius:0;padding:14px 16px 20px;font-family:Inter,Roboto,system-ui,sans-serif;min-height:calc(100vh - 56px);box-sizing:border-box}
+:host{display:block;--bg:#f3f1ec;--panel:#fbfaf7;--line:#e4e0d6;--line2:#ece8de;--ink:#1d1c1a;--mute:#6b675f;--soft:#e9e5db;
+  --amber:#f2b84b;--amberInk:#2a1d00;--water:#6cc4ef;--waterInk:#052231;--waterSoft:#a8dcf5;--bad:#fbeaec;--badLine:#efc4c9;--badInk:#a11d2a;--off:#d8d3c7}
+ha-card{display:block;background:var(--bg);color:var(--ink);border:0;border-radius:0;padding:22px 24px 26px;font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;min-height:calc(100vh - 56px);box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;cursor:pointer}
-.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 4px 14px}
-.title{font-size:26px;font-weight:600;margin-right:4px}
-.sub{flex:1;min-width:160px;color:#a8a8b3;font-size:15px}
-.pill{height:46px;padding:0 18px;border-radius:23px;border:1px solid #26262d;background:#0e0e11;font-size:15px;font-weight:500;display:inline-flex;align-items:center;gap:8px}
-.pill.amber{background:#ffb347;color:#000;border-color:#ffb347}
-.back{padding:0 18px 0 10px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
-.room{min-height:170px;border-radius:24px;border:1px solid #1f1f25;background:#0e0e11;padding:16px;display:flex;flex-direction:column;text-align:left}
-.room.on{background:#2b1e0c;border-color:rgba(255,179,71,.55)}
-.room .row{display:flex;justify-content:space-between;align-items:flex-start;width:100%}
-.badge{width:52px;height:52px;border-radius:17px;background:#17171c;color:#a8a8b3;display:flex;align-items:center;justify-content:center}
-.room.on .badge{background:#ffb347;color:#000}
-.badge ha-icon{--mdc-icon-size:28px}
-.temp{font-size:22px;font-weight:300}
-.room .name{margin-top:auto;font-size:20px;font-weight:600}
-.room .what{font-size:14px;color:#a8a8b3;margin-top:4px}
-.room.on .what{color:#ffc77a}
-.section{margin:22px 4px 10px;color:#a8a8b3;font-size:14px;letter-spacing:.06em;text-transform:uppercase}
-.chips{display:flex;flex-wrap:wrap;gap:10px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
-.tile{min-height:132px;border-radius:24px;border:1px solid #1f1f25;background:#0e0e11;padding:16px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;gap:10px}
-.tile.off-line{opacity:.45}
-.tile.on{background:linear-gradient(160deg,#ffc77a,#ffb347);border-color:#ffb347;color:#2a1b00}
-.tile.edit select{width:100%;height:40px;border-radius:12px;border:1px solid #33333b;background:#0e0e11;color:#f2f2f5;font:inherit;padding:0 10px}
-.tile .row{display:flex;justify-content:space-between;align-items:center;width:100%}
-.tile .label{font-size:17px;font-weight:600;line-height:1.25}
-.tile .state{font-size:14px;color:#a8a8b3}
-.tile.on .state{color:#2a1b00;opacity:.8}
-.tile ha-icon{--mdc-icon-size:28px}
-.tile input[type=range]{width:100%;accent-color:#2a1b00;height:28px;margin:0}
-.wide{grid-column:span 2}
-@media(max-width:520px){.wide{grid-column:span 1}}
+button:focus-visible,[tabindex]:focus-visible,a:focus-visible{outline:3px solid #3b5bdb;outline-offset:2px}
+ha-icon{--mdc-icon-size:24px;display:inline-flex}
+.wrap{display:grid;grid-template-columns:268px minmax(0,1fr);gap:24px;align-items:start}
+.wrap.solo{grid-template-columns:1fr}
+/* rail */
+.rail{position:sticky;top:12px;display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 80px);overflow:auto;padding-bottom:6px}
+.clock{padding:4px 8px 14px}.clock b{display:block;font-size:52px;font-weight:700;letter-spacing:-.03em;line-height:1}.clock span{display:block;color:var(--mute);font-size:15px;margin-top:6px}
+.ritem{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;min-height:56px;flex:none;padding:0 16px;border-radius:18px;box-sizing:border-box}
+.ritem:hover{background:var(--soft)}.ritem:focus-visible{outline:3px solid #3b5bdb}
+.ritem .dot{width:10px;height:10px;border-radius:50%;background:var(--off);flex:none}
+.ritem .dot.home{background:var(--ink);border-radius:3px}.ritem.sel .dot.home{background:var(--panel)}
+.ritem .dot.on{background:var(--amber)}.ritem .dot.water{background:var(--water)}.ritem .dot.bad{background:#d6455a}
+.ritem .nm{flex:1;min-width:0}.ritem b{display:block;font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ritem small{display:block;color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ritem small.bad{color:var(--badInk);font-weight:600}
+.ritem.sel{background:var(--ink);color:var(--panel)}.ritem.sel small{color:#c9c4b8}.ritem.sel small.bad{color:#ffb3bd}
+.ritem .mv{font-size:11px;font-weight:700;color:#2f7d4f;background:#e3f1e8;border-radius:99px;padding:3px 8px}
+.ritem.sel .mv{background:#2f3d33;color:#bfe6cc}
+.rfoot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 4px 0}
+/* shared */
+.pill{height:48px;padding:0 18px;border-radius:99px;border:1px solid var(--off);background:var(--panel);font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pill.dark,.pill.amber{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.pill ha-icon{--mdc-icon-size:20px}
+.iconbtn{width:48px;height:48px;border-radius:50%;border:1px solid var(--off);background:var(--panel);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.lbl{margin:26px 0 12px;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.lbl small{text-transform:none;letter-spacing:0;font-weight:500;margin-left:8px}
+.empty{color:var(--mute);padding:28px 4px}
+.main{min-width:0}
+/* home */
+.hhead{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.hhead .hl{flex:1;min-width:220px}.hhead .big{font-size:64px;font-weight:700;letter-spacing:-.03em;line-height:1}
+.hhead .sub{color:var(--mute);font-size:18px;margin-top:8px}
+.info{display:flex;gap:12px;flex-wrap:wrap}
+.infoc{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:14px 20px;min-width:140px}
+.infoc small{display:block;color:var(--mute);font-size:13px}.infoc b{display:block;font-size:26px;font-weight:700;line-height:1.25}.infoc span{display:block;color:var(--mute);font-size:13px}
+.scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-top:22px}
+.scene{height:80px;border-radius:24px;border:1px solid var(--line);background:var(--panel);font-weight:700;font-size:17px;padding:0 14px;display:flex;align-items:center;justify-content:center;gap:10px;text-align:center}
+.scene.last{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.chiprow{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.chip{height:48px;padding:0 20px;border-radius:99px;border:1px solid var(--line);background:var(--panel);font-weight:600}
+.chip.last{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.rtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.rtile{all:unset;cursor:pointer;box-sizing:border-box;height:128px;border-radius:24px;background:var(--panel);border:1px solid var(--line);padding:18px;display:flex;flex-direction:column;justify-content:space-between}
+.rtile:focus-visible{outline:3px solid #3b5bdb}
+.rtile b{font-weight:700;font-size:19px;display:flex;align-items:center;gap:10px}.rtile b ha-icon{--mdc-icon-size:22px;opacity:.75}
+.rtile span{font-size:14px;color:var(--mute)}
+.rtile.on{background:var(--amber);border-color:var(--amber);color:var(--amberInk)}.rtile.on span{color:var(--amberInk)}
+.rtile.water{background:var(--water);border-color:var(--water);color:var(--waterInk)}.rtile.water span{color:var(--waterInk)}
+.rtile.bad{background:var(--bad);border-color:var(--badLine)}.rtile.bad span{color:var(--badInk);font-weight:600}
+.rtile .mv{font-size:12px;font-weight:700;color:#2f7d4f}
+.np{margin-top:26px;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:14px 18px;display:flex;align-items:center;gap:16px}
+.np .art{width:56px;height:56px;border-radius:14px;background:var(--off) center/cover;flex:none}
+.np .t{flex:1;min-width:0}.np .t b{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.np .t small{color:var(--mute);font-size:14px}
+.play{width:56px;height:56px;border-radius:50%;border:0;background:var(--ink);color:var(--panel);display:inline-flex;align-items:center;justify-content:center;flex:none}
+/* room */
+.rhead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.rhead .hl{flex:1;min-width:200px}.rhead h2{margin:0;font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1.05}
+.rhead .meta{color:var(--mute);font-size:17px;margin-top:6px}
+.squares{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px}
+.sq{position:relative;min-height:168px;border-radius:28px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+.sq .hit{all:unset;cursor:pointer;flex:1;box-sizing:border-box;padding:18px;display:flex;flex-direction:column;gap:6px}
+.sq .hit:focus-visible{outline:3px solid #3b5bdb;outline-offset:-3px;border-radius:28px}
+.sq .ic{width:48px;height:48px;border-radius:50%;background:var(--soft);display:flex;align-items:center;justify-content:center;margin-bottom:auto}
+.sq .nm{font-weight:700;font-size:17px;line-height:1.2;margin-top:14px}
+.sq .st{font-size:14px;color:var(--mute)}
+.sq.lit{background:var(--amber);border-color:var(--amber);color:var(--amberInk)}.sq.lit .st{color:var(--amberInk)}.sq.lit .ic{background:rgba(255,255,255,.45)}
+.sq.gone{opacity:.55}.sq.gone .hit{cursor:default}
+.sq input[type=range]{margin:0 16px 16px;width:calc(100% - 32px);accent-color:var(--amberInk);height:28px}
+.waters{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.tap{border-radius:28px;background:var(--panel);border:1px solid var(--line);padding:20px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.tap .tx{flex:1;min-width:150px}.tap .tx b{display:block;font-size:20px;font-weight:700}.tap .tx small{display:block;font-size:14px;color:var(--mute);margin-top:2px}
+.tap .acts{display:flex;gap:8px;flex-wrap:wrap}
+.tap .acts button{height:52px;min-width:64px;padding:0 18px;border-radius:99px;border:1px solid var(--off);background:var(--panel);font-weight:700}
+.tap .tapic{width:64px;height:64px;border-radius:50%;background:#e3f2fa;color:#1d6f96;display:flex;align-items:center;justify-content:center;flex:none}.tap .tapic ha-icon{--mdc-icon-size:30px}
+.tap.on{background:var(--water);border-color:var(--water);color:var(--waterInk)}.tap.on .tx small{color:var(--waterInk)}
+.tap.on .acts button{background:rgba(255,255,255,.5);border-color:transparent;color:var(--waterInk)}
+.tap.on .acts button.dark{background:var(--waterInk);color:#e8f6fd}
+.tap.bad{background:var(--bad);border-color:var(--badLine)}.tap.bad .tx small{color:var(--badInk);font-weight:600}.tap.bad .tapic{background:#f6d5da;color:var(--badInk)}
+.ring{width:84px;height:84px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.ring>div{width:66px;height:66px;border-radius:50%;background:var(--water);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+.ring b{font-size:24px;font-weight:700}.ring small{font-size:11px;font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.card{border-radius:26px;background:var(--panel);border:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card .hd{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.card .big{font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.on{background:var(--amber);border-color:var(--amber);color:var(--amberInk)}.card.on .hd,.card.on small{color:var(--amberInk)}
+.card.gone{opacity:.55}
+.card .tog{all:unset;cursor:pointer;display:flex;align-items:center;gap:14px}
+.card .tog .ic{width:48px;height:48px;border-radius:50%;background:var(--soft);display:flex;align-items:center;justify-content:center;flex:none}
+.card.on .tog .ic{background:rgba(255,255,255,.45)}
+.card .tog b{display:block;font-size:17px}.card .tog small{color:var(--mute)}
+.media{flex-direction:row;align-items:center;gap:16px}
+.media .art{width:104px;height:104px;flex:none;border-radius:18px;background:var(--off) center/cover}
+.media .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
 .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.round{width:52px;height:52px;border-radius:26px;border:0;background:#17171c;display:inline-flex;align-items:center;justify-content:center;font-size:24px}
-.mode{height:48px;padding:0 16px;border-radius:24px;border:0;background:#17171c;color:#c8c8d0;font-size:15px}
-.mode.sel{background:#2b1e0c;color:#ffc77a;box-shadow:inset 0 0 0 2px #ffb347}
-.dial{font-size:46px;font-weight:200;line-height:1}
-.media input[type=range],.tile.climate input[type=range]{accent-color:#ffb347}
-.empty{color:#a8a8b3;font-size:15px;padding:24px 4px}
-.edit{border-style:dashed;border-color:#4a3415;background:#0e0e11;gap:10px;justify-content:flex-start;min-height:0}
-.edit.hid{opacity:.5}
-.edit input[type=text]{width:100%;box-sizing:border-box;height:44px;border-radius:12px;border:1px solid #33333b;background:#17171c;color:#f2f2f5;padding:0 12px;font:inherit;font-size:16px}
-.edit input[type=text]:focus{outline:2px solid #ffb347;border-color:#ffb347}
-.edit .small{height:38px;font-size:14px;color:#c8c8d0}
-.edit .ctl .mode{height:40px;padding:0 12px;font-size:14px}
-.hint{color:#a8a8b3;font-size:14px;margin:-4px 4px 14px}
-.results{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}
-.results button{all:unset;cursor:pointer;padding:10px 12px;border-radius:12px;background:#17171c;font-size:15px}
-.results button small{display:block;color:#8e8e99;font-size:12px}
-.results button:focus-visible,.results button:hover{outline:2px solid #ffb347}
-.add{grid-column:span 2}
-.grid.editing{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
-.focus{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;align-items:start}
-.focus.solo{grid-template-columns:1fr}
-.list{position:sticky;top:8px;border-radius:24px;background:#0e0e11;border:1px solid #1f1f25;padding:14px 10px;display:flex;flex-direction:column;gap:4px;max-height:calc(100vh - 90px);overflow:auto}
-.list .head{display:flex;align-items:baseline;gap:10px;padding:2px 10px 10px}
-.list .head b{font-size:24px;font-weight:600}.list .head span{font-size:13px;color:#a8a8b3}
-.ritem{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;min-height:58px;padding:0 12px;border-radius:16px;box-sizing:border-box}
-.ritem:hover{background:#141418}.ritem:focus-visible{outline:2px solid #ffb347}
-.ritem.sel{background:#2b1e0c;box-shadow:inset 3px 0 0 #ffb347}
-.ritem .ic{width:36px;height:36px;flex:none;border-radius:12px;background:#17171c;color:#a8a8b3;display:flex;align-items:center;justify-content:center}
-.ritem.on .ic{background:#2b1e0c;color:#ffb347}.ritem.sel.on .ic{background:#ffb347;color:#000}
-.ritem .ic ha-icon{--mdc-icon-size:20px}
-.ritem .nm{flex:1;min-width:0}.ritem .nm b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ritem .nm small{display:block;font-size:12px;color:#a8a8b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ritem.on .nm small{color:#ffc77a}
-.dot{width:9px;height:9px;border-radius:5px;background:#5fd39a;box-shadow:0 0 0 4px rgba(95,211,154,.22);flex:none}
-.list .foot{display:flex;gap:8px;flex-wrap:wrap;padding:10px 6px 2px}
-.panel{display:flex;flex-direction:column;gap:14px;min-width:0}
-.hero{position:relative;min-height:200px;border-radius:24px;overflow:hidden;border:1px solid #2b1e0c;background-size:cover;background-position:center}
-.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.82) 0%,rgba(0,0,0,.25) 75%)}
-.hero .in{position:relative;padding:22px 24px 18px;display:flex;flex-direction:column;gap:14px;min-height:200px;box-sizing:border-box}
-.hero .row1{display:flex;align-items:flex-start;gap:10px}
-.hero h2{margin:0;font-size:34px;font-weight:600;flex:1}.hero .meta{font-size:15px;color:#e0d6ca;margin-top:6px;font-weight:400}
-.glass{height:46px;padding:0 18px;border-radius:23px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:15px;font-weight:500;display:inline-flex;align-items:center;gap:8px}
-.glass.round{width:46px;padding:0;justify-content:center}
-.hero .mark{position:absolute;right:28px;bottom:-24px;--mdc-icon-size:190px;color:rgba(255,179,71,.10);pointer-events:none}
-.hero .scenes{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}
-.hero .scenes button{height:40px;padding:0 16px;border-radius:20px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:14px;font-weight:500}
-.sep{height:1px;background:#1f1f25;margin:6px 10px}
-.ovh{background:radial-gradient(90% 140% at 80% 0%,#5a3a1f 0%,#2b1e0c 40%,#0b0a09 100%)}
-.hero .chips{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}.hero .chips span{height:36px;padding:0 14px;border-radius:18px;background:rgba(0,0,0,.5);display:inline-flex;align-items:center;font-size:14px;color:#ffe2bd}
-.card.readout{flex-direction:row;align-items:center;gap:16px}.readout ha-icon{--mdc-icon-size:34px;color:#ffb347}.readout .big{font-size:30px;font-weight:600;line-height:1.1}.readout small{color:#a8a8b3;font-size:13px}
-.card.favempty{flex-direction:row;align-items:center;gap:16px}.favempty>ha-icon{--mdc-icon-size:34px;color:#ffb347}.favempty>div{flex:1}.favempty b{display:block;font-size:16px}.favempty small{color:#a8a8b3}
-.lbl{font-size:13px;color:#a8a8b3;letter-spacing:.06em;text-transform:uppercase;padding-left:4px}
-.bars{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
-.bar{position:relative;height:70px;border-radius:18px;background:#17171c;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:pointer}
-.bar:focus-visible{outline:2px solid #ffb347}
-.bar .fill{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#ffb347,#ffc77a)}
-.bar.full .fill{width:100%}
-.bar .txt{position:absolute;inset:0;display:flex;align-items:center;gap:12px;padding:0 16px;font-weight:600;color:#f2f2f5}
-.bar.lit .txt{color:#2a1b00}.bar.lit .txt .pct{color:inherit}
-.bar .txt .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bar .txt .pct{font-weight:600;color:#a8a8b3}
-.bar.gone{background:#0e0e11;border:1px dashed #33333b;cursor:default}.bar.gone .txt{color:#8e8e99}
-.bar ha-icon{--mdc-icon-size:22px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
-.card{border-radius:22px;background:#0e0e11;border:1px solid #1f1f25;padding:16px;display:flex;flex-direction:column;gap:10px}
-.art{width:110px;height:110px;flex:none;border-radius:16px;background:linear-gradient(135deg,#5a3a1f,#ffb347);background-size:cover;background-position:center}
-.cam{position:relative;min-height:190px;padding:0;overflow:hidden;background:#0a0d10}
+.round{width:52px;height:52px;border-radius:50%;border:1px solid var(--off);background:var(--panel);display:inline-flex;align-items:center;justify-content:center;font-size:22px;flex:none}
+.round.dark{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.mode{height:46px;padding:0 16px;border-radius:99px;border:1px solid var(--off);background:var(--panel);font-weight:600}
+.mode.sel{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.mode[disabled]{opacity:.4;cursor:default}
+.dial{font-size:46px;font-weight:700;letter-spacing:-.02em;line-height:1;margin-right:8px}
+input[type=range]{accent-color:var(--ink)}
+.cam{position:relative;min-height:200px;padding:0;overflow:hidden;background:#2b3036}
 .cam img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cam span{position:absolute;left:12px;top:12px;padding:4px 10px;border-radius:10px;background:rgba(0,0,0,.6);font-size:12px}
+.cam span{position:absolute;left:12px;bottom:12px;padding:6px 10px;border-radius:10px;background:#0009;color:#fbfaf7;font-size:14px;font-weight:600}
+.card.readout{flex-direction:row;align-items:center;gap:16px}.readout ha-icon{--mdc-icon-size:32px;color:#b07a12}.readout .big{font-size:28px}.readout small{color:var(--mute);font-size:13px}
+.card.favempty{flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}.favempty>ha-icon{--mdc-icon-size:32px;color:#b07a12}.favempty>div{flex:1;min-width:200px}.favempty b{display:block}.favempty small{color:var(--mute)}
+/* night */
+ha-card.night{background:#0d0c0b;color:#c9bfae;display:flex;flex-direction:column;cursor:pointer}
+.night{flex:1;display:flex;flex-direction:column;min-height:calc(100vh - 110px)}
+.night .nc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+.night .nc b{font-size:clamp(96px,16vw,180px);font-weight:300;letter-spacing:-.04em;line-height:1;color:#d9cdb8}
+.night .nc span{font-size:22px;color:#8f8573;text-align:center}
+.night .nchips{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.night .nchip{display:flex;align-items:center;gap:8px;border:1px solid #2c2925;border-radius:99px;padding:10px 16px;font-size:15px}
+.night .nchip i{width:8px;height:8px;border-radius:50%;background:#6f9a5a}.night .nchip i.on{background:#c9a46a}.night .nchip i.water{background:#4f8fb0}
+.night button{height:48px;padding:0 22px;border-radius:99px;border:1px solid #4a4236;background:#1a1815;color:#e0d4bf;font-weight:600}
+.night .nh{text-align:center;color:#5f584d;font-size:14px;margin-top:18px}
+/* edit mode */
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.title{font-size:30px;font-weight:700;margin-right:4px}
+.sub{flex:1;min-width:120px;color:var(--mute)}
+.hint{color:var(--mute);font-size:15px;margin:0 0 16px;max-width:780px}
+.back{padding:0 18px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.room{border-radius:24px;border:1px solid var(--line);background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:10px}
+.room .row,.tile .row{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px}
+.badge{width:48px;height:48px;border-radius:16px;background:var(--soft);display:flex;align-items:center;justify-content:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.tile{border-radius:24px;border:1px solid var(--line);background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:10px}
+.tile .label{font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
+.tile .state{font-size:14px;color:var(--mute)}
+.edit{border-style:dashed;border-color:#c9c2b2}
+.edit.hid{opacity:.5}
+.edit input[type=text],.edit select{width:100%;box-sizing:border-box;height:46px;border-radius:14px;border:1px solid var(--off);background:#fff;color:var(--ink);padding:0 12px;font:inherit}
+.edit input[type=text]:focus,.edit select:focus{outline:3px solid #3b5bdb;outline-offset:0}
+.edit .small{height:40px;font-size:14px}
+.edit .ctl .mode{height:40px;padding:0 12px;font-size:14px}
+.add{grid-column:span 2}
+.results{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}
+.results button{all:unset;cursor:pointer;padding:10px 12px;border-radius:12px;background:var(--soft);font-size:15px}
+.results button small{display:block;color:var(--mute);font-size:12px}
+.results button:focus-visible,.results button:hover{outline:2px solid var(--ink)}
+/* phone */
 @media(max-width:820px){
-  .focus{grid-template-columns:1fr}
-  .list{position:static;flex-direction:row;overflow-x:auto;max-height:none;padding:8px;gap:6px}
-  .list .head,.list .foot{display:none}
-  .ritem{min-height:48px;flex:none}.ritem .nm small{display:none}
-  .hero h2{font-size:26px}
+  ha-card{padding:14px 14px 22px}
+  .wrap{grid-template-columns:1fr;gap:14px}
+  .rail{position:static;flex-direction:row;overflow-x:auto;max-height:none;gap:6px;padding-bottom:4px}
+  .clock,.rfoot{display:none}
+  .ritem{min-height:46px;flex:none;padding:0 14px;border:1px solid var(--line);background:var(--panel)}.ritem small,.ritem .mv{display:none}
+  .ritem.sel{background:var(--ink);border-color:var(--ink)}
+  .hhead .big{font-size:34px}.hhead .sub{font-size:14px}.info{display:none}
+  .scenes{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}.scene{height:56px;border-radius:18px;font-size:15px}
+  .rtiles{grid-template-columns:1fr;gap:0;background:var(--panel);border:1px solid var(--line);border-radius:22px;overflow:hidden}
+  .rtile{height:auto;min-height:58px;border-radius:0;border:0;border-bottom:1px solid var(--line2);flex-direction:row;align-items:center;padding:0 16px;gap:12px}
+  .rtile b{flex:1;font-size:16px}.rtile b ha-icon{display:none}.rtile span{font-size:13px}
+  .rtile:before{content:"";width:10px;height:10px;border-radius:50%;background:var(--off);flex:none}
+  .rtile.on,.rtile.water,.rtile.bad{background:var(--panel);color:var(--ink);border-color:var(--line2)}.rtile.on span,.rtile.water span{color:var(--mute)}
+  .rtile.on:before{background:var(--amber)}.rtile.water:before{background:var(--water)}.rtile.bad:before{background:#d6455a}
+  .rhead h2{font-size:30px}
+  .squares{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sq{min-height:140px;border-radius:22px}
+  .waters,.cards{grid-template-columns:1fr}
+  .add{grid-column:span 1}
+  .np{border-radius:22px;padding:12px 14px}.np .iconbtn{display:none}.np .art{width:46px;height:46px}.np .play{width:48px;height:48px}
 }
 `;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** A picture address for a style attribute: only http(s) or same-site paths, with nothing that could end url(...). */
+const bg = (u) => { const t = String(u || "");
+  if (!/^(https?:\/\/|\/(?!\/))/i.test(t)) return "";
+  return `background-image:url("${t.replace(/["'()\\\s<>]/g, (c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"))}")`; };
 const UNPLACED = "_not_in_a_room";
 const OVERVIEW = "_overview";
 const FAV_DOMAINS = ["light", "switch", "valve", "fan", "climate", "cover", "media_player", "lock", "vacuum", "scene", "script", "button", "input_boolean", "automation", "remote", "alarm_control_panel", "camera", "sensor", "binary_sensor", "weather"];
@@ -156,8 +222,29 @@ class GhostRoomsCard extends HTMLElement {
     this._room = this._room || null;
     this._sig = null;
     if (this._hass) Promise.resolve().then(() => this._render());
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      // Any touch counts as someone using the screen (keeps the night clock away); a touch on the
+      // night clock itself wakes it, unless it was on a button there.
+      this.addEventListener("pointerdown", (e) => {
+        this._touched = Date.now();
+        if (this._night && !e.composedPath().some((el) => el.tagName === "BUTTON")) { this._sig = null; this._render(); }
+      }, true);
+    }
+    if (!document.querySelector("link[data-ghost-rooms-font]")) {
+      const l = document.createElement("link");
+      l.rel = "stylesheet"; l.dataset.ghostRoomsFont = "1";
+      l.href = "https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&display=swap";
+      document.head.appendChild(l);
+    }
   }
+  connectedCallback() {
+    this._touched = Date.now();
+    clearInterval(this._tick);
+    // The clock, tap countdowns and the night clock move on without Home Assistant sending anything.
+    this._tick = setInterval(() => { if (this._hass && !document.hidden) this.hass = this._hass; }, 15000);
+  }
+  disconnectedCallback() { clearInterval(this._tick); clearInterval(this._camTimer); }
   getCardSize() { return 12; }
   static getStubConfig() { return { title: "Rooms" }; }
 
@@ -220,7 +307,10 @@ class GhostRoomsCard extends HTMLElement {
   }
   _signature() {
     if (!this._hass) return "";
-    const parts = [this._room || "", new Date().getHours()];
+    const now = new Date();
+    const parts = [this._room || "", now.getHours(), now.getMinutes(), this._nightNow(), this._canWater()];
+    const w0 = this._hass.states["sensor.ghost_watering"]; if (w0) parts.push(JSON.stringify(w0.attributes.close_at || {}));
+    Object.values(this._hass.states).forEach((x) => { if (x.entity_id.startsWith("scene.") || x.entity_id.startsWith("person.") || x.entity_id.startsWith("alarm_control_panel.") || x.entity_id.startsWith("lock.")) parts.push(x.entity_id, x.state); });
     (this._config.favourites || []).forEach((id) => { const s = this._hass.states[id]; if (s) parts.push(id, s.state, s.attributes.brightness, s.attributes.temperature, s.attributes.media_title, s.attributes.volume_level, s.attributes.unit_of_measurement); });
     const w = Object.values(this._hass.states).find((x) => x.entity_id.startsWith("weather.")); if (w) parts.push(w.state, w.attributes.temperature);
     this._rooms().forEach((r) => parts.push("#" + r.id) && r.items.forEach((s) => parts.push(s.entity_id, s.state, s.attributes.brightness, s.attributes.temperature,
@@ -284,6 +374,7 @@ class GhostRoomsCard extends HTMLElement {
     return this._call(d, "toggle", { entity_id: id });
   }
 
+
   /* ── drawing ──────────────────────────────────────────────────────────── */
   _render() {
     if (!this.shadowRoot || !this._hass) return;
@@ -305,89 +396,328 @@ class GhostRoomsCard extends HTMLElement {
     const room = this._room === OVERVIEW ? ov : this._room && rooms.find((r) => r.id === this._room);
     if (this._room && !room) this._room = this._edit ? null : OVERVIEW;
     const sel = room || (this._edit ? null : ov);
+    this._night = !this._edit && this._nightNow();
     const body = this._edit ? (room === ov ? this._editFavs() : room ? this._editRoom(room) : this._editGrid(rooms))
-      : this._focusView(rooms, sel);
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${body}</ha-card>`;
+      : this._night ? this._nightView(rooms) : this._focusView(rooms, sel);
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="${this._night ? "night" : ""}">${body}</ha-card>`;
     if (this._edit) { if (room === ov) this._wireFavs(); else this._wireEdit(rooms, room); }
-    else { this._wire(rooms, sel); this._wireFocus(rooms, sel); }
+    else { this._wire(rooms, sel); if (!this._night) this._wireFocus(rooms, sel); }
   }
 
-  /* ── R2: room list + big room panel ─────────────────────────────────── */
+  /* ── little helpers for the panel ───────────────────────────────────── */
+  _clock() {
+    const d = new Date();
+    return { time: d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s*[ap]\.?m\.?$/i, ""),
+      day: d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
+      short: d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }) };
+  }
+  _hello() { const h = new Date().getHours(); return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; }
+  _weather() {
+    const w = Object.values(this._hass.states).find((x) => x.entity_id.startsWith("weather."));
+    if (!w || w.attributes.temperature == null) return null;
+    return { temp: `${Math.round(w.attributes.temperature)}°`, cond: (w.state || "").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()),
+      humidity: w.attributes.humidity != null ? `${Math.round(w.attributes.humidity)}% humidity` : "" };
+  }
+  _isOn(s) { const d = s.entity_id.split(".")[0]; return d === "valve" ? ["open", "opening"].includes(s.state) : d === "lock" ? false : ON.has(s.state); }
+  _tapName(s, room) { const n = this._name(s, room); return (this._config.names || {})[s.entity_id] ? n : n.replace(/\s+valve$/i, "") || n; }
+  _canWater() { return !!(this._hass.services && this._hass.services.ghost && this._hass.services.ghost.water); }
+  /** When Ghost will turn a tap off (ms), and how long it was set to run (minutes). */
+  _waterTimes(s) {
+    const w = this._hass.states["sensor.ghost_watering"], at = w && w.attributes.close_at && w.attributes.close_at[s.entity_id];
+    const since = Date.parse(s.last_changed) || Date.now();
+    const def = (w && w.attributes.default_minutes) || 15;
+    const close = at ? at * 1000 : since + def * 60000;
+    return { close, total: Math.max(1, (close - since) / 60000), left: Math.max(0, Math.ceil((close - Date.now()) / 60000)), known: !!at };
+  }
+  _hhmm(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+  _battery(s) {
+    const ents = this._hass.entities || {}, e = ents[s.entity_id];
+    if (!e || !e.device_id) return null;
+    const b = Object.values(ents).find((x) => x.device_id === e.device_id && x.entity_id.startsWith("sensor.") &&
+      ((this._hass.states[x.entity_id] || {}).attributes || {}).device_class === "battery");
+    const v = b && parseFloat(this._hass.states[b.entity_id].state);
+    return b && !isNaN(v) ? Math.round(v) : null;
+  }
+  /** What a room's tile and rail dot say: water running, something on, something offline, or all off. */
+  _tone(r) {
+    const water = this._of(r, "valve").filter((s) => this._isOn(s));
+    if (water.length) {
+      const t = this._waterTimes(water[0]);
+      return { cls: "water", text: `${this._tapName(water[0], r)} · ${t.left} min left` };
+    }
+    const s = this._summary(r);
+    if (s.on) return { cls: "on", text: s.text };
+    const gone = r.items.find((x) => x.state === "unavailable" && /^(camera|light|switch|valve|lock|alarm_control_panel|climate)\./.test(x.entity_id) &&
+      !/map/i.test(x.entity_id));
+    if (gone) return { cls: "bad", text: `${gone.entity_id.startsWith("camera.") ? this._camName(gone, r) : this._tapName(gone, r)} offline` };
+    const c = this._climate(r);
+    return { cls: "", text: ["All off", c.temp].filter(Boolean).join(" · ") };
+  }
+  /** The scene run most recently (a scene's state is when it last ran), if that was in the last 6 hours. */
+  _lastScene(list) {
+    let best = null, at = Date.now() - 6 * 3600e3;
+    list.forEach((s) => { const t = Date.parse(s.state); if (t > at) { at = t; best = s.entity_id; } });
+    return best;
+  }
+
+  /* ── the room rail ───────────────────────────────────────────────────── */
   _motion(room) { return this._of(room, "binary_sensor").some((s) => s.state === "on"); }
   _focusView(rooms, room) {
+    if (this._solo && room.id !== OVERVIEW) return `<div class="wrap solo"><main class="main">${this._roomPanel(room, rooms)}</main></div>`;
     const lightsOn = rooms.flatMap((r) => this._of(r, "light")).filter((s) => s.state === "on").length;
+    const c = this._clock();
     const list = rooms.map((r) => {
-      const s = this._summary(r), c = this._climate(r);
-      const line = s.on ? s.text : ["All off", c.temp].filter(Boolean).join(" · ");
-      return `<button class="ritem ${s.on ? "on" : ""} ${r.id === room.id ? "sel" : ""}" data-pick="${esc(r.id)}" aria-current="${r.id === room.id}" aria-label="${esc(r.name)}: ${esc(line)}">
-        <span class="ic"><ha-icon icon="${esc(r.icon)}"></ha-icon></span>
-        <span class="nm"><b>${esc(r.name)}</b><small>${esc(line)}</small></span>
-        ${this._motion(r) ? `<span class="dot" title="Movement now" aria-label="Movement now"></span>` : ""}</button>`;
+      const t = this._tone(r), sel = r.id === room.id;
+      return `<button class="ritem ${sel ? "sel" : ""}" data-pick="${esc(r.id)}" aria-current="${sel}" aria-label="${esc(r.name)}: ${esc(t.text)}${this._motion(r) ? ", movement now" : ""}">
+        <span class="dot ${t.cls}" aria-hidden="true"></span>
+        <span class="nm"><b>${esc(r.name)}</b><small class="${t.cls === "bad" ? "bad" : ""}">${esc(t.text)}</small></span>
+        ${this._motion(r) ? `<span class="mv" aria-hidden="true">Here</span>` : ""}</button>`;
     }).join("");
-    if (this._solo && room.id !== OVERVIEW)
-      return `<div class="focus solo"><main class="panel">${this._panel(room, rooms.indexOf(room))}</main></div>`;
-    return `<div class="focus">
-      <nav class="list" aria-label="Rooms">
-        <div class="head"><b>${esc(this._config.title)}</b><span>${lightsOn ? `${lightsOn} light${lightsOn > 1 ? "s" : ""} on` : "All lights off"}</span></div>
-        <button class="ritem ov ${room.id === OVERVIEW ? "sel" : ""}" data-pick="${OVERVIEW}" aria-current="${room.id === OVERVIEW}" aria-label="Overview: favourites and what's on">
-          <span class="ic"><ha-icon icon="mdi:view-dashboard-outline"></ha-icon></span>
-          <span class="nm"><b>Overview</b><small>${(this._config.favourites || []).length ? `${this._config.favourites.length} favourite${this._config.favourites.length > 1 ? "s" : ""}` : "Your favourites"}</small></span></button>
-        <div class="sep" role="presentation"></div>
+    return `<div class="wrap">
+      <nav class="rail" aria-label="${esc(this._config.title)}">
+        <div class="clock" aria-hidden="true"><b>${esc(c.time)}</b><span>${esc(c.short)}</span></div>
+        <button class="ritem ${room.id === OVERVIEW ? "sel" : ""}" data-pick="${OVERVIEW}" aria-current="${room.id === OVERVIEW}" aria-label="Home: the whole house">
+          <span class="dot home" aria-hidden="true"></span>
+          <span class="nm"><b>Home</b><small>${lightsOn ? `${lightsOn} light${lightsOn > 1 ? "s" : ""} on` : "Everything at a glance"}</small></span></button>
         ${list}
-        <div class="foot">
-          ${lightsOn ? `<button class="pill" data-act="all-off"><ha-icon icon="mdi:lightbulb-group-off-outline"></ha-icon>All off</button>` : ""}
+        <div class="rfoot">
+          ${lightsOn ? `<button class="pill" data-act="all-off"><ha-icon icon="mdi:lightbulb-group-off-outline"></ha-icon>All lights off</button>` : ""}
           ${this._canEdit() ? `<button class="pill" data-act="edit-all" aria-label="Edit rooms: rename, hide, reorder"><ha-icon icon="mdi:pencil"></ha-icon>Edit</button>` : ""}
         </div>
       </nav>
-      <main class="panel">${room.id === OVERVIEW ? this._overview(rooms) : this._panel(room, rooms.indexOf(room))}</main>
+      <main class="main">${room.id === OVERVIEW ? this._overview(rooms) : this._roomPanel(room, rooms)}</main>
     </div>`;
   }
+
+  /* ── Home: the whole house ───────────────────────────────────────────── */
+  _overview(rooms) {
+    const h = this._hass, c = this._clock(), w = this._weather();
+    const all = rooms.flatMap((r) => r.items.map((s) => ({ s, r })));
+    const lightsOn = all.filter(({ s }) => s.entity_id.startsWith("light.") && s.state === "on").length;
+    const alarm = Object.values(h.states).find((x) => x.entity_id.startsWith("alarm_control_panel.") && x.state !== "unavailable");
+    const people = Object.values(h.states).filter((x) => x.entity_id.startsWith("person."));
+    const home = people.filter((p) => p.state === "home").length;
+    const roomScenes = new Set(rooms.flatMap((r) => this._of(r, "scene")).map((s) => s.entity_id));
+    const favs = (this._config.favourites || []).map((id) => h.states[id]).filter(Boolean);
+    const scenes = [...favs.filter((s) => s.entity_id.startsWith("scene.")),
+      ...Object.values(h.states).filter((s) => s.entity_id.startsWith("scene.") && !roomScenes.has(s.entity_id) && !(this._config.favourites || []).includes(s.entity_id))].slice(0, 8);
+    const last = this._lastScene(scenes);
+    const taps = all.filter(({ s }) => s.entity_id.startsWith("valve.") && this._isOn(s));
+    const tiles = rooms.map((r) => { const t = this._tone(r);
+      return `<button class="rtile ${t.cls}" data-pick="${esc(r.id)}" aria-label="${esc(r.name)}: ${esc(t.text)}. Open room.">
+        <b><ha-icon icon="${esc(r.icon)}" aria-hidden="true"></ha-icon>${esc(r.name)}</b><span>${esc(t.text)}${this._motion(r) ? ` <i class="mv">· someone's here</i>` : ""}</span></button>`; }).join("");
+    const bars = [], cards = [];
+    favs.filter((s) => !s.entity_id.startsWith("scene.")).forEach((s) => {
+      const d = s.entity_id.split(".")[0], r = this._homeOf(s.entity_id, rooms);
+      if (["light", "switch", "remote", "fan", "input_boolean", "script", "button", "automation"].includes(d)) bars.push(this._square(s, r));
+      else if (d === "valve") cards.push(this._tapCard(s, r));
+      else if (d === "media_player") cards.push(this._mediaCard(s, r));
+      else if (d === "climate") cards.push(this._climateTile(s, r));
+      else if (d === "camera") cards.push(`<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(this._camName(s, r))}, latest snapshot"><span>${esc(this._camName(s, r))}</span></div>`);
+      else if (d === "sensor" || d === "binary_sensor" || d === "weather") cards.push(this._readout(s, r));
+      else cards.push(this._simpleTile(s, r));
+    });
+    const playing = all.map(({ s, r }) => ({ s, r })).find(({ s }) => s.entity_id.startsWith("media_player.") && s.state === "playing")
+      || Object.values(h.states).filter((s) => s.entity_id.startsWith("media_player.") && s.state === "playing").map((s) => ({ s, r: null }))[0];
+    return `
+      <header class="hhead">
+        <div class="hl"><div class="big">${esc(c.time)}</div><div class="sub">${esc(this._hello())} · ${esc(c.day)}</div></div>
+        <div class="info">
+          ${w ? `<div class="infoc"><small>Outside</small><b>${esc(w.temp)}</b><span>${esc([w.cond, w.humidity].filter(Boolean).join(" · "))}</span></div>` : ""}
+          <div class="infoc"><small>Home</small><b>${people.length ? (home === people.length ? (people.length > 1 ? `All ${people.length}` : "Home") : home ? `${home} of ${people.length}` : "Nobody") : lightsOn ? `${lightsOn} on` : "All off"}</b>
+            <span>${esc(alarm ? `Alarm ${({ disarmed: "off", armed_home: "on (home)", armed_away: "on (away)", armed_night: "on (night)", triggered: "going off!", arming: "arming", pending: "pending" }[alarm.state] || alarm.state)}` : lightsOn ? `${lightsOn} light${lightsOn > 1 ? "s" : ""} on` : "All lights off")}</span></div>
+          ${this._canEdit() ? `<button class="iconbtn" data-act="edit-room" aria-label="Edit favourites"><ha-icon icon="mdi:pencil"></ha-icon></button>` : ""}
+        </div>
+      </header>
+      ${scenes.length ? `<section class="scenes" aria-label="Scenes">${scenes.map((s) => `<button class="scene ${s.entity_id === last ? "last" : ""}" data-scene="${esc(s.entity_id)}">${esc(this._name(s))}</button>`).join("")}</section>` : ""}
+      ${taps.length ? `<div class="lbl">Water running</div><div class="waters">${taps.map(({ s, r }) => this._tapCard(s, r)).join("")}</div>` : ""}
+      <div class="lbl">Rooms</div>
+      ${rooms.length ? `<div class="rtiles">${tiles}</div>` : `<div class="empty">No rooms yet. Give your devices an Area in Home Assistant and they'll show up here.</div>`}
+      <div class="lbl">Favourites</div>
+      ${bars.length || cards.length ? `${bars.length ? `<div class="squares">${bars.join("")}</div>` : ""}${cards.length ? `<div class="cards" style="margin-top:14px">${cards.join("")}</div>` : ""}`
+        : `<div class="card favempty"><ha-icon icon="mdi:star-outline"></ha-icon><div><b>Pin what you use most</b><small>Lights, switches, a scene, the TV, a camera, the temperature: any device can be a favourite.</small></div>
+           ${this._canEdit() ? `<button class="pill dark" data-act="edit-room"><ha-icon icon="mdi:plus"></ha-icon>Add favourites</button>` : ""}</div>`}
+      ${playing ? this._nowPlaying(playing.s, playing.r) : ""}`;
+  }
+  _nowPlaying(s, room) {
+    const a = s.attributes, playing = s.state === "playing";
+    const what = [a.media_title, a.media_artist].filter(Boolean).join(" · ") || "Playing";
+    return `<section class="np" aria-label="Now playing">
+      <div class="art" style="${esc(bg(a.entity_picture))}" aria-hidden="true"></div>
+      <div class="t"><b>${esc(what)}</b><small>${esc(this._name(s, room))}</small></div>
+      <button class="play" data-svc="media_player.media_play_pause|${esc(s.entity_id)}" aria-label="${playing ? "Pause" : "Play"}"><ha-icon icon="${playing ? "mdi:pause" : "mdi:play"}"></ha-icon></button>
+      <button class="iconbtn" data-svc="media_player.media_next_track|${esc(s.entity_id)}" aria-label="Next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
+      <button class="iconbtn" data-pick="${esc(room ? room.id : OVERVIEW)}" aria-label="Open ${esc(room ? room.name : "player")}"><ha-icon icon="mdi:chevron-right"></ha-icon></button>
+    </section>`;
+  }
+
+  /* ── one room ────────────────────────────────────────────────────────── */
+  _roomPanel(room, rooms) {
+    const c = this._climate(room), moved = this._motion(room);
+    const meta = [c.temp, c.humidity, moved ? "someone's here" : ""].filter(Boolean).join(" · ");
+    const lights = this._of(room, "light"), anyOn = lights.some((s) => s.state === "on");
+    const taps = this._of(room, "valve");
+    const toggles = ["switch", "remote", "input_boolean", "fan", "script", "button", "automation"].flatMap((d) => this._of(room, d));
+    const scenes = this._of(room, "scene"), last = this._lastScene(scenes);
+    const cards = [
+      ...this._of(room, "media_player").map((s) => this._mediaCard(s, room)),
+      ...this._of(room, "climate").map((s) => this._climateTile(s, room)),
+      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 4).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
+      ...["alarm_control_panel", "cover", "lock", "vacuum"].flatMap((d) => this._of(room, d)).map((s) => this._simpleTile(s, room)),
+    ];
+    const offCams = this._of(room, "camera").filter((s) => s.state === "unavailable" && !/map/i.test(s.entity_id));
+    return `
+      <header class="rhead">
+        <div class="hl"><h2>${esc(room.name)}</h2>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>
+        ${anyOn ? `<button class="pill dark" data-act="room-off"><ha-icon icon="mdi:lightbulb-off-outline"></ha-icon>Lights off</button>` : ""}
+        ${this._canEdit() ? `<button class="iconbtn" data-act="edit-room" aria-label="Edit ${esc(room.name)}"><ha-icon icon="mdi:pencil"></ha-icon></button>` : ""}
+      </header>
+      ${scenes.length ? `<div class="chiprow" aria-label="Scenes">${scenes.map((s) => `<button class="chip ${s.entity_id === last ? "last" : ""}" data-scene="${esc(s.entity_id)}">${esc(this._name(s, room))}</button>`).join("")}</div>` : ""}
+      ${taps.length ? `<div class="lbl">Water<small>${this._canWater() ? "turns itself off when the time's up" : "turns itself off after 15 minutes"}</small></div><div class="waters">${taps.map((s) => this._tapCard(s, room)).join("")}</div>` : ""}
+      ${lights.length ? `<div class="lbl">Lights</div><div class="squares">${lights.map((s) => this._square(s, room)).join("")}</div>` : ""}
+      ${toggles.length ? `<div class="lbl">Switches</div><div class="squares">${toggles.map((s) => this._square(s, room)).join("")}</div>` : ""}
+      ${cards.length ? `<div class="lbl">More</div><div class="cards">${cards.join("")}</div>` : ""}
+      ${offCams.length ? `<div class="card" style="margin-top:14px;background:var(--bad);border-color:var(--badLine)"><b style="color:var(--badInk)">${offCams.map((s) => esc(this._camName(s, room))).join(", ")} offline</b><small style="color:var(--mute)">Check the camera's power and Wi-Fi.</small></div>` : ""}
+      ${!lights.length && !toggles.length && !taps.length && !cards.length ? `<div class="empty">Nothing to control in this room yet.</div>` : ""}`;
+  }
+  /** A big square button: lights, switches, fans, scripts. Lit lights that dim get a slider. */
+  _square(s, room) {
+    const d = s.entity_id.split(".")[0], name = this._name(s, room), gone = s.state === "unavailable";
+    const run = d === "script" || d === "button";
+    const on = !run && s.state === "on";
+    const dims = d === "light" && (s.attributes.supported_color_modes || []).some((m) => m !== "onoff");
+    const pct = on && d === "light" ? (s.attributes.brightness != null ? Math.max(1, Math.round(s.attributes.brightness / 2.55)) : 100) : 0;
+    const icon = s.attributes.icon || { light: on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline", fan: "mdi:fan", script: "mdi:play-circle-outline",
+      button: "mdi:gesture-tap-button", automation: "mdi:robot", remote: "mdi:remote-tv" }[d] || (on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline");
+    const word = gone ? "Offline" : run ? "Tap to run" : on ? (dims ? `${pct}%` : "On") : "Off";
+    const rgb = s.attributes.rgb_color, tint = on && rgb && s.attributes.color_mode && !["color_temp", "brightness", "onoff"].includes(s.attributes.color_mode)
+      ? `box-shadow:inset 0 -6px 0 rgb(${rgb.join(",")})` : "";
+    return `<div class="sq ${on ? "lit" : ""} ${gone ? "gone" : ""}" style="${tint}">
+      <button class="hit" ${gone ? "disabled" : `data-toggle="${esc(s.entity_id)}"`} ${run ? "" : `aria-pressed="${on}"`} aria-label="${esc(name)}, ${esc(word)}">
+        <span class="ic" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span><span class="nm">${esc(name)}</span><span class="st">${esc(word)}</span></button>
+      ${dims && on ? `<input type="range" min="1" max="100" value="${pct}" data-bright="${esc(s.entity_id)}" aria-label="${esc(name)} brightness">` : ""}
+    </div>`;
+  }
+  /** A garden tap: off (5/15/30 minutes), running (ring counting down, off, +10), or offline. */
+  _tapCard(s, room) {
+    const name = this._tapName(s, room), id = esc(s.entity_id), can = this._canWater();
+    const bat = this._battery(s), sprink = /sprinkl/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""));
+    const icon = s.attributes.icon || (sprink ? "mdi:sprinkler-variant" : "mdi:water-pump");
+    if (s.state === "unavailable")
+      return `<div class="tap bad"><div class="tapic" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></div>
+        <div class="tx"><b>${esc(name)}</b><small>Offline: check the tap timer's batteries and Wi-Fi${bat != null ? ` (battery ${bat}%)` : ""}</small></div></div>`;
+    if (this._isOn(s)) {
+      const t = this._waterTimes(s), deg = Math.round(Math.min(1, t.left / t.total) * 360);
+      return `<div class="tap on">
+        <div class="ring" role="img" aria-label="${t.left} minutes left" style="background:conic-gradient(var(--waterInk) 0 ${deg}deg, var(--waterSoft) ${deg}deg 360deg)"><div><b>${t.left}</b><small>min</small></div></div>
+        <div class="tx"><b>${esc(name)} on</b><small>Off at ${esc(this._hhmm(t.close))}${t.known ? "" : " (about)"}${bat != null ? ` · battery ${bat}%` : ""}</small></div>
+        <div class="acts"><button class="dark" data-water="${id}|0">Turn off</button>${can ? `<button data-water="${id}|10|add" aria-label="Ten more minutes">+10 min</button>` : ""}</div></div>`;
+    }
+    return `<div class="tap"><div class="tapic" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></div>
+      <div class="tx"><b>${esc(name)}</b><small>Off${bat != null ? ` · battery ${bat}%` : ""}</small></div>
+      <div class="acts">${can ? [5, 15, 30].map((m) => `<button data-water="${id}|${m}" aria-label="${esc(name)} on for ${m} minutes">${m} min</button>`).join("")
+        : `<button data-water="${id}|15" aria-label="Turn ${esc(name)} on">Turn on</button>`}</div></div>`;
+  }
+  _mediaCard(s, room) {
+    const a = s.attributes, playing = s.state === "playing";
+    const what = a.media_title ? [a.media_title, a.media_artist].filter(Boolean).join(" · ") : { off: "Off", idle: "Idle", paused: "Paused", standby: "Standby", unavailable: "Offline" }[s.state] || s.state;
+    return `<div class="card media ${s.state === "unavailable" ? "gone" : ""}">
+      <div class="art" style="${esc(bg(a.entity_picture))}" aria-hidden="true"></div>
+      <div class="body">
+        <div class="hd">${esc(this._name(s, room))}</div>
+        <div class="big">${esc(what)}</div>
+        <span class="ctl">
+          <button class="round" data-svc="media_player.media_previous_track|${esc(s.entity_id)}" aria-label="Previous"><ha-icon icon="mdi:skip-previous"></ha-icon></button>
+          <button class="round dark" data-svc="media_player.media_play_pause|${esc(s.entity_id)}" aria-label="${playing ? "Pause" : "Play"}"><ha-icon icon="${playing ? "mdi:pause" : "mdi:play"}"></ha-icon></button>
+          <button class="round" data-svc="media_player.media_next_track|${esc(s.entity_id)}" aria-label="Next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
+        </span>
+        ${a.volume_level != null ? `<input type="range" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-volume="${esc(s.entity_id)}" aria-label="${esc(this._name(s, room))} volume" style="width:100%">` : ""}
+      </div></div>`;
+  }
+  _simpleTile(s, room) {
+    const d = s.entity_id.split(".")[0], on = this._isOn(s);
+    const icon = s.attributes.icon || { switch: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", fan: "mdi:fan", cover: on ? "mdi:blinds-open" : "mdi:blinds",
+      lock: s.state === "locked" ? "mdi:lock" : "mdi:lock-open-variant", vacuum: "mdi:robot-vacuum", script: "mdi:play-circle-outline", light: "mdi:lightbulb-outline",
+      button: "mdi:gesture-tap-button", input_boolean: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", automation: "mdi:robot", remote: "mdi:remote-tv", valve: "mdi:water-pump", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || "mdi:gesture-tap";
+    const word = { locked: "Locked", unlocked: "Unlocked", open: "Open", closed: "Closed", cleaning: "Cleaning", docked: "Docked", returning: "Returning",
+      on: "On", off: "Off", unavailable: "Offline", disarmed: "Off", armed_home: "On (home)", armed_away: "On (away)", armed_night: "On (night)", triggered: "Going off!", arming: "Arming" }[s.state] || s.state;
+    const extra = d === "vacuum" ? `<span class="ctl">
+        <button class="mode" data-svc="vacuum.start|${esc(s.entity_id)}">Clean</button>
+        <button class="mode" data-svc="vacuum.return_to_base|${esc(s.entity_id)}">Dock</button></span>` : d === "cover" ? `<span class="ctl">
+        <button class="mode" data-svc="cover.open_cover|${esc(s.entity_id)}">Open</button>
+        <button class="mode" data-svc="cover.stop_cover|${esc(s.entity_id)}">Stop</button>
+        <button class="mode" data-svc="cover.close_cover|${esc(s.entity_id)}">Close</button></span>` : "";
+    const warn = d === "lock" && s.state === "unlocked" || d === "alarm_control_panel" && s.state === "triggered";
+    return `<div class="card ${on && d !== "lock" ? "on" : ""} ${s.state === "unavailable" ? "gone" : ""}" style="${warn ? "background:var(--bad);border-color:var(--badLine)" : ""}">
+      <button class="tog" data-toggle="${esc(s.entity_id)}" aria-label="${esc(this._name(s, room))}, ${esc(word)}">
+        <span class="ic" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span><span><b>${esc(this._name(s, room))}</b><small>${esc(word)}</small></span></button>${extra}</div>`;
+  }
+  _climateTile(s, room) {
+    const a = s.attributes, target = a.temperature, cur = a.current_temperature;
+    const modes = (a.hvac_modes || []).filter((m) => MODES.includes(m));
+    return `<div class="card climate ${s.state === "unavailable" ? "gone" : ""}">
+      <div class="hd">${esc(this._name(s, room))}${cur != null ? ` · room ${esc(cur)}°` : ""}${a.hvac_action ? " · " + esc(a.hvac_action) : ""}</div>
+      <span class="ctl"><span class="dial">${target != null ? esc(target) + "°" : "—"}</span>
+        ${target != null ? `<button class="round" data-temp="${esc(s.entity_id)}|-${a.target_temp_step || 0.5}" aria-label="Lower temperature">−</button>
+        <button class="round" data-temp="${esc(s.entity_id)}|${a.target_temp_step || 0.5}" aria-label="Raise temperature">+</button>` : ""}</span>
+      <span class="ctl">${modes.map((m) => `<button class="mode ${s.state === m ? "sel" : ""}" data-svc="climate.set_hvac_mode|${esc(s.entity_id)}|${m}" aria-pressed="${s.state === m}">${MODE_WORD[m]}</button>`).join("")}</span>
+    </div>`;
+  }
+
+  /* ── night: a dim clock when nobody's using the screen ──────────────── */
+  _nightCfg() { const n = this._config.night; if (!n) return null; return { start: 22, end: 6, idle: 120, ...(typeof n === "object" ? n : {}) }; }
+  _nightNow() {
+    const n = this._nightCfg(); if (!n) return false;
+    const h = new Date().getHours(), late = n.start > n.end ? h >= n.start || h < n.end : h >= n.start && h < n.end;
+    return late && Date.now() - (this._touched || 0) > n.idle * 1000;
+  }
+  _nightView(rooms) {
+    const c = this._clock(), w = this._weather();
+    const all = rooms.flatMap((r) => r.items.map((s) => ({ s, r })));
+    const lit = all.filter(({ s }) => s.entity_id.startsWith("light.") && s.state === "on");
+    const locks = Object.values(this._hass.states).filter((s) => s.entity_id.startsWith("lock."));
+    const taps = all.filter(({ s }) => s.entity_id.startsWith("valve.") && this._isOn(s));
+    const chips = [];
+    if (locks.length) chips.push(locks.every((l) => l.state === "locked") ? ["", "Doors locked"] : ["on", `${this._name(locks.find((l) => l.state !== "locked"))} unlocked`]);
+    chips.push(lit.length ? ["on", lit.length === 1 ? `${lit[0].r.name} light still on` : `${lit.length} lights still on`] : ["", "All lights off"]);
+    taps.forEach(({ s, r }) => chips.push(["water", `${this._tapName(s, r)} on · ${this._waterTimes(s).left} min`]));
+    return `<div class="night" role="button" tabindex="0" aria-label="Wake the screen">
+      <div class="nc"><b>${esc(c.time)}</b><span>${esc([new Date().toLocaleDateString(undefined, { weekday: "long" }), w ? `${w.temp} outside` : ""].filter(Boolean).join(" · "))}</span></div>
+      <div class="nchips">${chips.map(([k, t]) => `<span class="nchip"><i class="${k}"></i>${esc(t)}</span>`).join("")}
+        ${lit.length ? `<button data-act="all-off">All lights off</button>` : ""}</div>
+      <div class="nh">Touch the screen to wake it</div></div>`;
+  }
+
+  _wireFocus(rooms, room) {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {
+      this._room = b.dataset.pick; try { localStorage.setItem("ghost-rooms-room", this._room); } catch (e) { /* ignore */ }
+      this._sig = null; this._render();
+      const main = this.shadowRoot.querySelector(".main"); if (main && main.getBoundingClientRect().top < 0) main.scrollIntoView({ block: "start" });
+    }));
+    root.querySelectorAll("[data-act='edit-all']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._room = null; this._startEdit(); }));
+    root.querySelectorAll("[data-act='edit-room']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._startEdit(); }));
+    root.querySelectorAll("[data-water]").forEach((b) => b.addEventListener("click", () => {
+      const [id, m, add] = b.dataset.water.split("|"), mins = parseInt(m, 10);
+      b.disabled = true;
+      const done = this._canWater() ? this._call("ghost", "water", { entity_id: id, minutes: mins, add: add === "add" })
+        : this._call("valve", mins ? "open_valve" : "close_valve", { entity_id: id });
+      Promise.resolve(done).catch((e) => { b.disabled = false; alert("Couldn't change the tap: " + (e && e.message ? e.message : e)); });
+    }));
+    // Camera snapshot, refreshed every 10 s while shown.
+    const cams = [...root.querySelectorAll("[data-cam]")];
+    const load = () => cams.forEach((img) => { const st = this._hass.states[img.dataset.cam]; const u = st && st.attributes.entity_picture;
+      if (u) img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); });
+    cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
+    if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
+  }
+
   _overviewRoom() {
     const items = (this._config.favourites || []).map((id) => this._hass.states[id]).filter(Boolean);
     return { id: OVERVIEW, name: "Overview", haName: "Overview", icon: "mdi:view-dashboard-outline", items };
   }
   /** The room a device lives in, so its name drops the room prefix only where that still reads well. */
   _homeOf(id, rooms) { return rooms.find((r) => r.items.some((s) => s.entity_id === id)) || null; }
-  _overview(rooms) {
-    const h = this._hass, hour = new Date().getHours();
-    const hello = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-    const all = rooms.flatMap((r) => r.items.map((s) => ({ s, r })));
-    const lightsOn = all.filter(({ s }) => s.entity_id.startsWith("light.") && s.state === "on");
-    const switchesOn = all.filter(({ s }) => (/^(switch|fan|remote)\./.test(s.entity_id) && s.state === "on") || (s.entity_id.startsWith("valve.") && s.state === "open"));
-    const playing = all.filter(({ s }) => s.entity_id.startsWith("media_player.") && s.state === "playing");
-    const w = Object.values(h.states).find((x) => x.entity_id.startsWith("weather."));
-    const cond = w ? (w.state || "").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : "";
-    const outside = w && w.attributes.temperature != null ? `${Math.round(w.attributes.temperature)}° outside · ${cond}` : "";
-    const bits = [lightsOn.length ? `${lightsOn.length} light${lightsOn.length > 1 ? "s" : ""} on` : "All lights off",
-      switchesOn.length ? `${switchesOn.length} switch${switchesOn.length > 1 ? "es" : ""} on` : "", playing.length ? `${playing.length} playing` : ""].filter(Boolean);
-    const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-    const favs = (this._config.favourites || []).map((id) => h.states[id]).filter(Boolean);
-    const bars = [], cards = [];
-    favs.forEach((s) => {
-      const d = s.entity_id.split(".")[0], r = this._homeOf(s.entity_id, rooms);
-      if (d === "light") bars.push(this._lightBar(s, r));
-      else if (["switch", "valve", "remote", "fan", "input_boolean", "script", "button", "automation"].includes(d)) bars.push(this._toggleBar(s, r));
-      else if (d === "scene") bars.push(`<div class="bar" role="button" tabindex="0" data-toggle="${esc(s.entity_id)}" aria-label="${esc(this._name(s, r))}, run scene"><span class="txt"><ha-icon icon="${esc(s.attributes.icon || "mdi:palette-outline")}"></ha-icon><span class="nm">${esc(this._name(s, r))}</span><span class="pct">Run</span></span></div>`);
-      else if (d === "media_player") cards.push(this._mediaCard(s, r));
-      else if (d === "climate") cards.push(this._climateTile(s, r).replace('class="tile wide climate"', 'class="card climate"'));
-      else if (d === "camera") cards.push(`<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(this._name(s, r))}, latest snapshot"><span>${esc(this._name(s, r))}</span></div>`);
-      else if (d === "sensor" || d === "binary_sensor" || d === "weather") cards.push(this._readout(s, r));
-      else cards.push(this._simpleTile(s, r));
-    });
-    const live = [...lightsOn.map(({ s, r }) => this._lightBar(s, null)), ...switchesOn.map(({ s }) => this._toggleBar(s, null))].slice(0, 12);
-    return `
-      <section class="hero ovh" aria-label="Overview"><ha-icon class="mark" icon="mdi:home-heart" aria-hidden="true"></ha-icon><div class="in">
-        <div class="row1"><h2>${esc(hello)}<div class="meta">${esc(date)}${outside ? ` · ${esc(outside)}` : ""}</div></h2>
-          ${lightsOn.length ? `<button class="glass" data-act="all-off">All lights off</button>` : ""}
-          ${this._canEdit() ? `<button class="glass round" data-act="edit-room" aria-label="Edit favourites"><ha-icon icon="mdi:pencil"></ha-icon></button>` : ""}</div>
-        <div class="chips">${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</div>
-      </div></section>
-      <div class="lbl">Favourites</div>
-      ${favs.length ? `${bars.length ? `<div class="bars">${bars.join("")}</div>` : ""}${cards.length ? `<div class="cards">${cards.join("")}</div>` : ""}`
-        : `<div class="card favempty"><ha-icon icon="mdi:star-outline"></ha-icon><div><b>Pin what you use most</b><small>Lights, switches, the TV, a camera, the temperature: any device can be a favourite.</small></div>
-           ${this._canEdit() ? `<button class="pill amber" data-act="edit-room"><ha-icon icon="mdi:plus"></ha-icon>Add favourites</button>` : ""}</div>`}
-      ${live.length ? `<div class="lbl">On right now</div><div class="bars">${live.join("")}</div>` : ""}`;
-  }
   _readout(s, room) {
     const d = s.entity_id.split(".")[0], a = s.attributes, name = this._name(s, room);
     let big = { unavailable: "Offline", unknown: "—" }[s.state] || s.state, small = name, icon = a.icon || "mdi:gauge";
@@ -443,221 +773,6 @@ class GhostRoomsCard extends HTMLElement {
       try { await this._save(); this._saved = { ...this._saved, ...this._draft }; this._stopEdit(); }
       catch (e) { b.disabled = false; b.textContent = "Save"; alert("Couldn't save: " + (e && e.message ? e.message : e)); }
     }));
-  }
-  _panel(room, i) {
-    const c = this._climate(room), area = (this._hass.areas || {})[room.id] || {};
-    const hues = ["#7a5a3a,#3b2a1d", "#3a4a5c,#1a2230", "#4a3550,#221828", "#2f4a2a,#172414", "#5a3a52,#2a1b27", "#283a3a,#142020"];
-    const bg = area.picture ? `background-image:url('${esc(area.picture)}')`
-      : `background:radial-gradient(80% 120% at 75% 10%, ${hues[i % hues.length].split(",")[0]} 0%, ${hues[i % hues.length].split(",")[1]} 45%, #0b0a09 100%)`;
-    const moved = this._motion(room);
-    const meta = [c.temp, c.humidity, moved ? "movement now" : ""].filter(Boolean).join(" · ");
-    const lights = this._of(room, "light"), anyOn = lights.some((s) => s.state === "on");
-    const water = this._of(room, "valve");
-    const toggles = ["switch", "remote", "input_boolean", "fan", "script", "button", "automation"].flatMap((d) => this._of(room, d));
-    const scenes = this._of(room, "scene");
-    const cards = [
-      ...this._of(room, "media_player").map((s) => this._mediaCard(s, room)),
-      ...this._of(room, "climate").map((s) => this._climateTile(s, room).replace('class="tile wide climate"', 'class="card climate"')),
-      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 4).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
-      ...["alarm_control_panel", "cover", "lock", "vacuum"].flatMap((d) => this._of(room, d)).map((s) => this._simpleTile(s, room)),
-    ];
-    return `
-      <section class="hero" style="${bg}" aria-label="${esc(room.name)}">${area.picture ? "" : `<ha-icon class="mark" icon="${esc(room.icon)}" aria-hidden="true"></ha-icon>`}<div class="in">
-        <div class="row1"><h2>${esc(room.name)}${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</h2>
-          ${anyOn ? `<button class="glass" data-act="room-off">Lights off</button>` : ""}
-          ${this._canEdit() ? `<button class="glass round" data-act="edit-room" aria-label="Edit ${esc(room.name)}"><ha-icon icon="mdi:pencil"></ha-icon></button>` : ""}</div>
-        ${scenes.length ? `<div class="scenes">${scenes.map((s) => `<button data-scene="${esc(s.entity_id)}">${esc(this._name(s, room))}</button>`).join("")}</div>` : ""}
-      </div></section>
-      ${lights.length ? `<div class="lbl">Lights · tap to switch, drag across to dim</div><div class="bars">${lights.map((s) => this._lightBar(s, room)).join("")}</div>` : ""}
-      ${water.length ? `<div class="lbl">Water · turns itself off after 15 minutes</div><div class="bars">${water.map((s) => this._toggleBar(s, room)).join("")}</div>` : ""}
-      ${toggles.length ? `<div class="lbl">Switches</div><div class="bars">${toggles.map((s) => this._toggleBar(s, room)).join("")}</div>` : ""}
-      ${cards.length ? `<div class="cards">${cards.join("")}</div>` : ""}
-      ${!lights.length && !toggles.length && !water.length && !cards.length ? `<div class="empty">Nothing to control in this room yet.</div>` : ""}`;
-  }
-  _lightBar(s, room) {
-    const name = this._name(s, room);
-    if (s.state === "unavailable") return `<div class="bar gone" aria-label="${esc(name)}, offline"><span class="txt"><ha-icon icon="mdi:lightbulb-off-outline"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">Offline</span></span></div>`;
-    const on = s.state === "on", dims = (s.attributes.supported_color_modes || []).some((m) => m !== "onoff");
-    const pct = on ? (s.attributes.brightness != null ? Math.max(1, Math.round(s.attributes.brightness / 2.55)) : 100) : 0;
-    const rgb = s.attributes.rgb_color, tint = on && rgb && s.attributes.color_mode && !["color_temp", "brightness", "onoff"].includes(s.attributes.color_mode)
-      ? `background:linear-gradient(90deg, rgb(${rgb.join(",")}), rgba(${rgb.join(",")},.75))` : "";
-    return `<div class="bar ${on ? "lit" : ""}" role="slider" tabindex="0" aria-label="${esc(name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"
-        aria-valuetext="${on ? pct + "%" : "off"}" data-bar="${esc(s.entity_id)}" data-dims="${dims ? 1 : 0}">
-      <span class="fill" style="width:${pct}%;${tint}"></span>
-      <span class="txt"><ha-icon icon="${esc(s.attributes.icon || (on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline"))}"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">${on ? (dims ? pct + "%" : "On") : "Off"}</span></span>
-    </div>`;
-  }
-  _toggleBar(s, room) {
-    const name = this._name(s, room), d = s.entity_id.split(".")[0], on = s.state === "on" || (d === "valve" && ["open", "opening"].includes(s.state));
-    if (s.state === "unavailable") return `<div class="bar gone"><span class="txt"><ha-icon icon="mdi:power-plug-off-outline"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">Offline</span></span></div>`;
-    const icon = s.attributes.icon || { fan: "mdi:fan", script: "mdi:play-circle-outline", button: "mdi:gesture-tap-button", automation: "mdi:robot", remote: "mdi:remote-tv", valve: /sprinkl/i.test(s.entity_id + " " + (s.attributes.friendly_name || "")) ? "mdi:sprinkler-variant" : "mdi:water-pump", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || (on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline");
-    const word = d === "script" || d === "button" ? "Run" : on ? "On" : "Off";
-    return `<div class="bar ${on ? "lit full" : ""}" role="button" tabindex="0" data-toggle="${esc(s.entity_id)}" aria-label="${esc(name)}, ${esc(word)}">
-      ${on ? `<span class="fill"></span>` : ""}<span class="txt"><ha-icon icon="${esc(icon)}"></ha-icon><span class="nm">${esc(name)}</span><span class="pct">${esc(word)}</span></span></div>`;
-  }
-  _mediaCard(s, room) {
-    const a = s.attributes, playing = s.state === "playing";
-    const what = a.media_title ? [a.media_title, a.media_artist].filter(Boolean).join(" — ") : { off: "Off", idle: "Idle", paused: "Paused", standby: "Standby", unavailable: "Unavailable" }[s.state] || s.state;
-    return `<div class="card media" style="flex-direction:row;align-items:center;gap:16px">
-      <div class="art" style="${a.entity_picture ? `background-image:url('${esc(a.entity_picture)}')` : ""}" aria-hidden="true"></div>
-      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px">
-        <div class="state" style="font-size:12px;color:#a8a8b3;letter-spacing:.06em;text-transform:uppercase">${esc(this._name(s, room))}</div>
-        <div style="font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(what)}</div>
-        <span class="ctl">
-          <button class="round" data-svc="media_player.media_previous_track|${esc(s.entity_id)}" aria-label="Previous"><ha-icon icon="mdi:skip-previous"></ha-icon></button>
-          <button class="round" style="background:#ffb347;color:#000" data-svc="media_player.media_play_pause|${esc(s.entity_id)}" aria-label="${playing ? "Pause" : "Play"}"><ha-icon icon="${playing ? "mdi:pause" : "mdi:play"}"></ha-icon></button>
-          <button class="round" data-svc="media_player.media_next_track|${esc(s.entity_id)}" aria-label="Next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
-        </span>
-        ${a.volume_level != null ? `<input type="range" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-volume="${esc(s.entity_id)}" aria-label="Volume" style="accent-color:#ffb347;width:100%">` : ""}
-      </div></div>`;
-  }
-  _wireFocus(rooms, room) {
-    const root = this.shadowRoot;
-    root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {
-      this._room = b.dataset.pick; try { localStorage.setItem("ghost-rooms-room", this._room); } catch (e) { /* ignore */ }
-      this._sig = null; this._render();
-    }));
-    root.querySelectorAll("[data-act='edit-all']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._room = null; this._startEdit(); }));
-    root.querySelectorAll("[data-act='edit-room']").forEach((b) => b.addEventListener("click", () => { this._focusRoom = this._room; this._startEdit(); }));
-    // Light bars: tap toggles; drag across sets brightness (fill follows the finger).
-    root.querySelectorAll("[data-bar]").forEach((bar) => {
-      const id = bar.dataset.bar, dims = bar.dataset.dims === "1", fill = bar.querySelector(".fill"), pct = bar.querySelector(".pct");
-      let x0 = 0, moved = false, value = 0, down = false;
-      const at = (e) => { const r = bar.getBoundingClientRect(); return Math.max(1, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 100))); };
-      bar.addEventListener("pointerdown", (e) => { down = true; moved = false; x0 = e.clientX; this._dragging = true; bar.setPointerCapture(e.pointerId); });
-      bar.addEventListener("pointermove", (e) => {
-        if (!down || !dims) return;
-        if (!moved && Math.abs(e.clientX - x0) < 8) return;
-        moved = true; value = at(e); fill.style.width = value + "%"; pct.textContent = value + "%"; bar.classList.add("lit");
-      });
-      const end = () => {
-        if (!down) return; down = false; this._dragging = false;
-        if (moved) this._call("light", "turn_on", { entity_id: id, brightness_pct: value });
-        else this._call("light", "toggle", { entity_id: id });
-        if (this._pending) { this._pending = false; this._sig = null; setTimeout(() => (this.hass = this._hass), 50); }
-      };
-      bar.addEventListener("pointerup", end); bar.addEventListener("pointercancel", () => { down = false; this._dragging = false; });
-      bar.addEventListener("keydown", (e) => {
-        const st = this._hass.states[id]; if (!st) return;
-        const now = st.state === "on" ? Math.round((st.attributes.brightness || 255) / 2.55) : 0;
-        if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); this._call("light", "turn_on", { entity_id: id, brightness_pct: Math.min(100, now + 10) }); }
-        if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); now <= 10 ? this._call("light", "turn_off", { entity_id: id }) : this._call("light", "turn_on", { entity_id: id, brightness_pct: now - 10 }); }
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._call("light", "toggle", { entity_id: id }); }
-      });
-    });
-    root.querySelectorAll(".bar[data-toggle]").forEach((b) => b.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); b.click(); }
-    }));
-    // Camera snapshot, refreshed every 10 s while shown.
-    const cams = [...root.querySelectorAll("[data-cam]")];
-    const load = () => cams.forEach((img) => { const st = this._hass.states[img.dataset.cam]; const u = st && st.attributes.entity_picture;
-      if (u) img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); });
-    cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
-    if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
-  }
-
-  _gridView(rooms) {
-    const lightsOn = rooms.flatMap((r) => this._of(r, "light")).filter((s) => s.state === "on").length;
-    const scenes = Object.values(this._hass.states).filter((s) => s.entity_id.startsWith("scene.")).slice(0, 10);
-    const roomScenes = new Set(rooms.flatMap((r) => this._of(r, "scene")).map((s) => s.entity_id));
-    const houseScenes = scenes.filter((s) => !roomScenes.has(s.entity_id));
-    return `
-      <div class="top">
-        <span class="title">${esc(this._config.title)}</span>
-        <span class="sub">${lightsOn ? `${lightsOn} light${lightsOn > 1 ? "s" : ""} on` : "All lights off"} · ${rooms.length} rooms</span>
-        ${lightsOn ? `<button class="pill" data-act="all-off"><ha-icon icon="mdi:lightbulb-group-off-outline"></ha-icon>All lights off</button>` : ""}
-        ${this._canEdit() ? `<button class="pill" data-act="edit" aria-label="Edit rooms: rename, hide, reorder"><ha-icon icon="mdi:pencil"></ha-icon>Edit</button>` : ""}
-      </div>
-      ${rooms.length ? `<div class="grid">${rooms.map((r) => {
-        const s = this._summary(r), c = this._climate(r);
-        return `<button class="room ${s.on ? "on" : ""}" data-room="${esc(r.id)}" aria-label="${esc(r.name)}: ${esc(s.text)}. Open room.">
-          <span class="row"><span class="badge"><ha-icon icon="${esc(r.icon)}"></ha-icon></span><span class="temp">${esc(c.temp)}</span></span>
-          <span class="name">${esc(r.name)}</span><span class="what">${esc(s.text)}</span></button>`;
-      }).join("")}</div>` : `<div class="empty">No rooms yet. Give your devices an Area in Home Assistant and they'll show up here.</div>`}
-      ${houseScenes.length ? `<div class="section">Scenes</div><div class="chips">${houseScenes.map((s) =>
-        `<button class="pill" data-scene="${esc(s.entity_id)}"><ha-icon icon="${esc(s.attributes.icon || "mdi:palette")}"></ha-icon>${esc(this._name(s))}</button>`).join("")}</div>` : ""}`;
-  }
-
-  _roomView(room) {
-    const c = this._climate(room), lights = this._of(room, "light");
-    const anyLight = lights.some((s) => s.state === "on");
-    const tiles = [];
-    lights.forEach((s) => tiles.push(this._lightTile(s, room)));
-    this._of(room, "climate").forEach((s) => tiles.push(this._climateTile(s, room)));
-    this._of(room, "media_player").forEach((s) => tiles.push(this._mediaTile(s, room)));
-    ["switch", "valve", "input_boolean", "fan", "cover", "lock", "vacuum", "script", "button", "automation"].forEach((d) => this._of(room, d).forEach((s) => tiles.push(this._simpleTile(s, room))));
-    const scenes = this._of(room, "scene");
-    return `
-      <div class="top">
-        <button class="pill back" data-act="back" aria-label="Back to all rooms"><ha-icon icon="mdi:chevron-left"></ha-icon>Rooms</button>
-        <span class="title">${esc(room.name)}</span>
-        <span class="sub">${esc([c.temp, c.humidity].filter(Boolean).join(" · "))}</span>
-        ${anyLight ? `<button class="pill" data-act="room-off"><ha-icon icon="mdi:lightbulb-off-outline"></ha-icon>Lights off</button>` : ""}
-        ${this._canEdit() ? `<button class="pill" data-act="edit" aria-label="Edit this room: rename or hide devices"><ha-icon icon="mdi:pencil"></ha-icon>Edit</button>` : ""}
-      </div>
-      ${tiles.length ? `<div class="tiles">${tiles.join("")}</div>` : `<div class="empty">Nothing to control in this room yet.</div>`}
-      ${scenes.length ? `<div class="section">${esc(room.name)} scenes</div><div class="chips">${scenes.map((s) =>
-        `<button class="pill" data-scene="${esc(s.entity_id)}">${esc(this._name(s, room))}</button>`).join("")}</div>` : ""}`;
-  }
-
-  _lightTile(s, room) {
-    const on = s.state === "on", pct = on && s.attributes.brightness != null ? Math.round(s.attributes.brightness / 2.55) : null;
-    const dims = (s.attributes.supported_color_modes || []).some((m) => m !== "onoff");
-    const gone = s.state === "unavailable";
-    return `<div class="tile ${on ? "on" : ""} ${gone ? "off-line" : ""}">
-      <button class="row" style="all:unset;display:flex;justify-content:space-between;align-items:center;width:100%;cursor:pointer" data-toggle="${esc(s.entity_id)}" aria-label="${esc(this._name(s, room))}, ${on ? "on" : "off"}. Tap to switch ${on ? "off" : "on"}.">
-        <ha-icon icon="${esc(s.attributes.icon || (on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline"))}"></ha-icon>
-        <span class="state">${s.state === "unavailable" ? "Unavailable" : on ? (pct != null ? pct + "%" : "On") : "Off"}</span></button>
-      <span class="label">${esc(this._name(s, room))}</span>
-      ${dims && on ? `<input type="range" min="1" max="100" value="${pct ?? 0}" data-bright="${esc(s.entity_id)}" aria-label="${esc(this._name(s, room))} brightness">` : ""}
-    </div>`;
-  }
-
-  _simpleTile(s, room) {
-    const d = s.entity_id.split(".")[0], on = ON.has(s.state);
-    const icon = s.attributes.icon || { switch: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", fan: "mdi:fan", cover: on ? "mdi:blinds-open" : "mdi:blinds",
-      lock: s.state === "locked" ? "mdi:lock" : "mdi:lock-open-variant", vacuum: "mdi:robot-vacuum", script: "mdi:play-circle-outline",
-      button: "mdi:gesture-tap-button", input_boolean: on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline", automation: "mdi:robot", remote: "mdi:remote-tv", valve: /sprinkl/i.test(s.entity_id + " " + (s.attributes.friendly_name || "")) ? "mdi:sprinkler-variant" : "mdi:water-pump", alarm_control_panel: s.state === "disarmed" ? "mdi:shield-off-outline" : "mdi:shield-home" }[d] || "mdi:gesture-tap";
-    const word = { locked: "Locked", unlocked: "Unlocked", open: "Open", closed: "Closed", cleaning: "Cleaning", docked: "Docked", returning: "Returning",
-      on: "On", off: "Off", unavailable: "Unavailable", disarmed: "Disarmed", armed_home: "Armed home", armed_away: "Armed away", armed_night: "Armed night", triggered: "Triggered!", arming: "Arming" }[s.state] || s.state;
-    const extra = d === "vacuum" ? `<span class="ctl">
-        <button class="mode" data-svc="vacuum.start|${esc(s.entity_id)}">Clean</button>
-        <button class="mode" data-svc="vacuum.return_to_base|${esc(s.entity_id)}">Dock</button></span>` : d === "cover" ? `<span class="ctl">
-        <button class="mode" data-svc="cover.open_cover|${esc(s.entity_id)}">Open</button>
-        <button class="mode" data-svc="cover.stop_cover|${esc(s.entity_id)}">Stop</button>
-        <button class="mode" data-svc="cover.close_cover|${esc(s.entity_id)}">Close</button></span>` : "";
-    return `<div class="tile ${on && d !== "lock" ? "on" : ""} ${s.state === "unavailable" ? "off-line" : ""}">
-      <button style="all:unset;display:flex;flex-direction:column;gap:10px;cursor:pointer;width:100%" data-toggle="${esc(s.entity_id)}" aria-label="${esc(this._name(s, room))}, ${esc(word)}">
-        <span class="row"><ha-icon icon="${esc(icon)}"></ha-icon><span class="state">${esc(word)}</span></span>
-        <span class="label">${esc(this._name(s, room))}</span></button>${extra}</div>`;
-  }
-
-  _climateTile(s, room) {
-    const a = s.attributes, target = a.temperature, cur = a.current_temperature;
-    const modes = (a.hvac_modes || []).filter((m) => MODES.includes(m));
-    return `<div class="tile wide climate">
-      <span class="row"><span class="label">${esc(this._name(s, room))}</span><span class="state">${cur != null ? `Room ${cur}°` : ""}${a.hvac_action ? " · " + esc(a.hvac_action) : ""}</span></span>
-      <span class="ctl"><span class="dial">${target != null ? esc(target) + "°" : "—"}</span>
-        ${target != null ? `<button class="round" data-temp="${esc(s.entity_id)}|-${a.target_temp_step || 0.5}" aria-label="Lower temperature">−</button>
-        <button class="round" data-temp="${esc(s.entity_id)}|${a.target_temp_step || 0.5}" aria-label="Raise temperature">+</button>` : ""}</span>
-      <span class="ctl">${modes.map((m) => `<button class="mode ${s.state === m ? "sel" : ""}" data-svc="climate.set_hvac_mode|${esc(s.entity_id)}|${m}">${MODE_WORD[m]}</button>`).join("")}</span>
-    </div>`;
-  }
-
-  _mediaTile(s, room) {
-    const a = s.attributes, playing = s.state === "playing";
-    const what = a.media_title ? [a.media_title, a.media_artist].filter(Boolean).join(" — ") : { off: "Off", idle: "Idle", paused: "Paused", standby: "Standby", unavailable: "Unavailable" }[s.state] || s.state;
-    return `<div class="tile wide media">
-      <span class="row"><span class="label">${esc(this._name(s, room))}</span><span class="state">${esc(a.source || "")}</span></span>
-      <span class="state" style="color:#c8c8d0">${esc(what)}</span>
-      <span class="ctl">
-        <button class="round" data-svc="media_player.media_previous_track|${esc(s.entity_id)}" aria-label="Previous"><ha-icon icon="mdi:skip-previous"></ha-icon></button>
-        <button class="round" style="background:#ffb347;color:#000" data-svc="media_player.media_play_pause|${esc(s.entity_id)}" aria-label="${playing ? "Pause" : "Play"}"><ha-icon icon="${playing ? "mdi:pause" : "mdi:play"}"></ha-icon></button>
-        <button class="round" data-svc="media_player.media_next_track|${esc(s.entity_id)}" aria-label="Next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
-        <button class="round" data-svc="media_player.${s.state === "off" ? "turn_on" : "turn_off"}|${esc(s.entity_id)}" aria-label="${s.state === "off" ? "Turn on" : "Turn off"}"><ha-icon icon="mdi:power"></ha-icon></button>
-      </span>
-      ${a.volume_level != null ? `<input type="range" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-volume="${esc(s.entity_id)}" aria-label="Volume">` : ""}
-    </div>`;
   }
 
   /* ── edit mode: rename, re-icon, hide and reorder; saved into this dashboard ── */
@@ -812,6 +927,7 @@ class GhostRoomsCard extends HTMLElement {
     await this._hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: lovelace });
   }
 
+
   _wire(rooms, room) {
     const root = this.shadowRoot;
     root.querySelectorAll("[data-room]").forEach((b) => b.addEventListener("click", () => { this._room = b.dataset.room; this._sig = null; this._render(); }));
@@ -848,6 +964,6 @@ class GhostRoomsCard extends HTMLElement {
 if (!customElements.get("ghost-rooms-card")) {
   customElements.define("ghost-rooms-card", GhostRoomsCard);
   window.customCards = window.customCards || [];
-  window.customCards.push({ type: "ghost-rooms-card", name: "Ghost Rooms", description: "Rooms as big buttons, then every control in the room (black + amber)." });
-  console.info(`%c GHOST-ROOMS-CARD %c ${GRC_VERSION} `, "background:#ffb347;color:#000", "background:#17171c;color:#ffb347");
+  window.customCards.push({ type: "ghost-rooms-card", name: "Ghost Rooms", description: "Every room on a calm wall-tablet panel: big buttons, garden taps that count down, a night clock." });
+  console.info(`%c GHOST-ROOMS-CARD %c ${GRC_VERSION} `, "background:#f2b84b;color:#2a1d00", "background:#1d1c1a;color:#f2b84b");
 }

@@ -1,0 +1,19 @@
+water:
+  fields:
+    entity_id:
+      required: true
+      example: valve.garden_sprinklers
+      selector:
+        entity:
+          domain: valve
+    minutes:
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 180
+          unit_of_measurement: min
+    add:
+      default: false
+      selector:
+        boolean:

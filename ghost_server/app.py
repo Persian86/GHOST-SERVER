@@ -1561,6 +1561,22 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                         from . import follow
                         await asyncio.to_thread(follow.on_wake, did)
                 asyncio.create_task(_answer())
+            elif kind == "water" and not access.limited(row["id"]):
+                # the Rooms card's tap buttons, via Home Assistant's ghost.water service
+                async def _water(m=msg, ws=ws):
+                    from . import watering
+                    try:
+                        out = await asyncio.to_thread(watering.request, m.get("entity_id"), m.get("minutes"),
+                                                      bool(m.get("add")))
+                        reply = {"type": "result", "id": m.get("id"), "ok": True, "result": out}
+                    except Exception as e:  # noqa: BLE001
+                        reply = {"type": "result", "id": m.get("id"), "ok": False, "error": str(e)}
+                    if m.get("id"):
+                        try:
+                            await ws.send_json(reply)
+                        except Exception:  # noqa: BLE001
+                            pass
+                asyncio.create_task(_water())
             elif kind == "ping":
                 store.touch_device(row["id"])
                 await ws.send_json({"type": "pong", "t": time.time()})

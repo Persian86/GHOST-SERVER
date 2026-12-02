@@ -4,13 +4,39 @@
       "user": {
         "title": "Connect to Ghost",
         "description": "On Ghost's admin page press **New pairing code**, then enter it here.",
-        "data": {"url": "Ghost Server address", "code": "Pairing code", "name": "Name for this Home Assistant"}
+        "data": {
+          "url": "Ghost Server address",
+          "code": "Pairing code",
+          "name": "Name for this Home Assistant"
+        }
       }
     },
     "error": {
       "bad_code": "That code is wrong or has expired. Make a new one on Ghost's admin page.",
       "cannot_connect": "Couldn't reach Ghost Server at that address."
     },
-    "abort": {"already_configured": "This Home Assistant is already connected to Ghost."}
+    "abort": {
+      "already_configured": "This Home Assistant is already connected to Ghost."
+    }
+  },
+  "services": {
+    "water": {
+      "name": "Water",
+      "description": "Turn a garden tap on for some minutes (Ghost turns it off again), add minutes, or turn it off with 0.",
+      "fields": {
+        "entity_id": {
+          "name": "Tap",
+          "description": "The valve."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long; 0 turns it off."
+        },
+        "add": {
+          "name": "Add",
+          "description": "Add the minutes to the time already left."
+        }
+      }
+    }
   }
 }
