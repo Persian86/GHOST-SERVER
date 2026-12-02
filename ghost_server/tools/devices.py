@@ -358,3 +358,14 @@ def find_phone(args: dict, ctx: Ctx) -> str:
                    else f"{d['name']} couldn't ring: {res.get('error', 'no answer')}")
     return " ".join(out)
 
+
+
+@tool("health_check", """Check that everything in the house is working: Home Assistant, cameras, device
+      batteries, Spotify, Ghost's own devices and room screens, backups, disk space and the AI brain.
+      Use for "is everything working?", "anything broken?", "health check". Read out only the problems
+      and how to fix them; if nothing's wrong, say so in one line.""")
+def health_check(args: dict, ctx: Ctx) -> str:
+    from .. import health
+    checks = health.run()
+    store.put("health_report", {"at": time.time(), "checks": checks})
+    return health.summary(checks)

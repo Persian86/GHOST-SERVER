@@ -318,6 +318,12 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('marquee', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="healthCard"><h3>Health check</h3>
+          <div class="muted">Every morning Ghost checks Home Assistant, cameras, batteries, Spotify, his devices and room screens, backups, disk space and the AI brain, and sends you one notification if anything's wrong.</div>
+          <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
+          <div id="healthList" style="margin-top:8px"></div>
+          <div class="status" id="healthStatus"></div>
+        </div>
         <div class="card" id="morningCard"><h3>Morning routine</h3>
           <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
           <label><input type="checkbox" data-m="enabled"> On</label>
@@ -538,6 +544,19 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function healthLoad(show) {
+  try {
+    if (show) $("#healthStatus").textContent = "Checking…";
+    const r = await api("/admin/api/health", {passive: !show});
+    $("#healthOn").checked = r.on; $("#healthTime").value = r.time;
+    $("#healthList").innerHTML = r.checks.map(c => `<div>${c.ok ? "✓" : "⚠"} <b>${esc(c.name)}</b> — ${esc(c.detail)}${c.fix ? `<div class="muted">${esc(c.fix)}</div>` : ""}</div>`).join("");
+    $("#healthStatus").textContent = "";
+  } catch (e) { $("#healthStatus").textContent = e.message; }
+}
+async function healthSave(btn) {
+  try { await api("/admin/api/health", {method: "PUT", body: JSON.stringify({on: $("#healthOn").checked, time: $("#healthTime").value})}); $("#healthStatus").textContent = "✓ Saved"; }
+  catch (e) { $("#healthStatus").textContent = e.message; }
+}
 async function morningLoad() {
   try {
     const r = await api("/admin/api/morning", {passive: true});
@@ -622,7 +641,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);

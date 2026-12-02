@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering
+    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering, health
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -90,7 +90,7 @@ async def _lifespan(_app):
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
           asyncio.create_task(morning.morning_loop()),
-          asyncio.create_task(watering.valve_loop())]
+          asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -355,6 +355,29 @@ async def music_control(body: dict, dev: dict = Depends(device_auth)):
                                    str(body.get("device_id") or ""), int(vol) if vol is not None else None,
                                    int(pos) if pos is not None else None)
     return {"ok": True, "said": said, "state": await asyncio.to_thread(_spotify, spotify.state, None, True)}
+
+
+@app.get("/admin/api/health")
+def admin_health(_: bool = Depends(admin_auth)):
+    """Run the health check now (the admin page's Health panel)."""
+    from . import health
+    checks = health.run()
+    store.put("health_report", {"at": time.time(), "checks": checks})
+    return {"checks": checks, "summary": health.summary(checks),
+            "time": store.get("health_time") or "08:00", "on": store.get("health_check") is not False}
+
+
+@app.put("/admin/api/health")
+def admin_health_set(body: dict, _: bool = Depends(admin_auth)):
+    import re as _re
+    if "on" in body:
+        store.put("health_check", bool(body["on"]))
+    if "time" in body:
+        t = str(body["time"]).strip()
+        if not _re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
+            raise HTTPException(400, "Time must be HH:MM")
+        store.put("health_time", t)
+    return {"ok": True}
 
 
 @app.get("/admin/api/morning")
