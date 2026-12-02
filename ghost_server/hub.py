@@ -123,21 +123,34 @@ class Hub:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def send_sync(self, device_id: str, msg: dict) -> bool:
-        if self.loop is None:
-            return False
+    def _run_sync(self, make, fallback, scheduled):
+        """Run hub coroutine `make()` from a worker thread and wait for it. Called on the event
+        loop's own thread, it's scheduled instead (waiting there would block the loop for 5 s)."""
+        if self.loop is None or self.loop.is_closed():
+            return fallback
         try:
-            return asyncio.run_coroutine_threadsafe(self.send(device_id, msg), self.loop).result(5)
+            if asyncio.get_running_loop() is self.loop:
+                asyncio.ensure_future(make())
+                return scheduled
+        except RuntimeError:
+            pass                                    # not on a loop thread: the normal case
+        coro = make()
+        try:
+            fut = asyncio.run_coroutine_threadsafe(coro, self.loop)
         except Exception:
-            return False
+            coro.close()                            # never scheduled: don't leave it un-awaited
+            return fallback
+        try:
+            return fut.result(5)
+        except Exception:
+            return fallback
+
+    def send_sync(self, device_id: str, msg: dict) -> bool:
+        return self._run_sync(lambda: self.send(device_id, msg), False, device_id in self.conns)
 
     def broadcast_sync(self, msg: dict, except_id: str = "") -> int:
-        if self.loop is None:
-            return 0
-        try:
-            return asyncio.run_coroutine_threadsafe(self.broadcast(msg, except_id), self.loop).result(5)
-        except Exception:
-            return 0
+        return self._run_sync(lambda: self.broadcast(msg, except_id), 0,
+                              len([d for d in self.conns if d != except_id]))
 
 
 async def _close_quietly(ws) -> None:
