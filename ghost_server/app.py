@@ -14,7 +14,7 @@ Ghost Server — HTTP + WebSocket API and the admin page.
       POST /api/v1/faces/identify {image}  /faces/enroll      → Visual ID
       GET  /api/v1/photos, /photos/{n}?w=&k=                  → the photo frame
       WS   /api/v1/agent?key=…                                → live link (see PROTOCOL.md)
-      GET  /files/{id}?k=…                                    → documents Ghost made
+      GET  /files/{id}?d=&e=&s= (signed link) or Bearer key   → documents Ghost made
 
     Admin (cookie from /admin/login) — the web page at /
 """
@@ -1481,9 +1481,11 @@ def _signed_file_device(fid: str, d: str, e: str, s: str):
 
 
 @app.get("/files/{fid}")
-async def get_file(fid: str, request: Request, k: str = "", d: str = "", e: str = "", s: str = "",
+async def get_file(fid: str, request: Request, d: str = "", e: str = "", s: str = "",
                    authorization: str | None = Header(None)):
-    device = store.device_by_key(_key_from(authorization,k)) or _signed_file_device(fid, d, e, s)
+    # The key itself only in the Authorization header: a link (?d=&e=&s=) is signed for one file and
+    # expires, so one left in a browser's history or synced to the cloud is no use later.
+    device = store.device_by_key(_key_from(authorization)) or _signed_file_device(fid, d, e, s)
     if device is not None:
         _check_device(device, _ip(request))   # a device still waiting for approval gets nothing
         try: access.check_route(device["id"],"GET","/files/")

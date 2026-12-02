@@ -129,8 +129,15 @@ class GhostAgent:
         """Report something: notification, battery, alert, status…"""
         self._post("/api/v1/events", {"type": type_, "data": data}, 15)
 
-    def file_url(self, fid: str) -> str:
-        return f"{self.server}/files/{fid}?k={self.key}"
+    def file_url(self, fid: str, minutes: int = 15) -> str:
+        """A link to a Ghost file another program can open: signed for that file, expiring after
+        `minutes` (at most 60). It never contains this device's key."""
+        import hashlib, hmac, time as _t
+        exp = int(_t.time()) + max(1, min(minutes, 60)) * 60
+        kh = hashlib.sha256(self.key.encode()).hexdigest()
+        sig = hmac.new(kh.encode(), f"{fid}|{exp}".encode(), hashlib.sha256).hexdigest()
+        did = json.loads(self.state_file.read_text()).get("device_id", "") if self.state_file.exists() else ""
+        return f"{self.server}/files/{fid}?d={did}&e={exp}&s={sig}"
 
     # ── capabilities ─────────────────────────────────────────────────────────
     def capability(self, name: str, description: str, parameters: dict | None = None):

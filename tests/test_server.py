@@ -969,7 +969,7 @@ def test_device_approval_and_key_rotation(server, admin, tmp_path):
         # A waiting device can't pull photos or files either (it used to get both).
         r = httpx.get(server + "/photos/0", headers=hdr)
         assert r.status_code == 403 and "approval" in r.json()["detail"]
-        r = httpx.get(server + "/files/anything?k=" + p["device_key"])
+        r = httpx.get(server + "/files/anything", headers=hdr)
         assert r.status_code == 403 and "approval" in r.json()["detail"]
 
         sec = admin.get("/admin/api/security").json()
