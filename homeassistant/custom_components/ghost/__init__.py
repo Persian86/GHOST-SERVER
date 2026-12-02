@@ -137,6 +137,31 @@ def pick_speakers(found: list[tuple[str, str, str]], room: str = "") -> list[tup
     return chosen
 
 
+MUSIC_ARGS = ("action", "query", "speaker", "room", "group", "near_room")
+
+
+def music_command(action: str, query: str = "", group: str = "") -> str:
+    """What to say to the Echo, as if out loud: Alexa plays it on the named speaker group itself."""
+    on = f" on {group}" if group else ""
+    if action == "play":
+        return f"play {query} on Spotify{on}"
+    words = {"pause": "pause", "resume": "resume", "stop": "stop", "next": "next", "previous": "previous"}
+    return words.get(action, "pause") + on
+
+
+def pick_echo(found: list[tuple[str, str, str]], speaker: str = "", room: str = "",
+              near: set[str] | None = None) -> tuple[str, str] | None:
+    """The one Echo to ask: the named one, one in the room, one where you are, else any."""
+    echos = [(k, eid, a) for k, eid, a in found if k in ("alexa", "alexa_media")]
+    if speaker:
+        echos = [e for e in echos if e[1] == speaker]
+    elif room:
+        echos = [e for e in echos if e[2].lower() == room.lower()] or []
+    elif near:
+        echos = [e for e in echos if e[2].lower() in near] or echos
+    return (echos[0][0], echos[0][1]) if echos else None
+
+
 class GhostLink:
     """The live WebSocket to Ghost Server (see PROTOCOL.md §4)."""
 
@@ -173,6 +198,15 @@ class GhostLink:
                             text = msg.get("say") or msg.get("text") or ""
                             await self.announce(text, msg.get("room") or "", msg.get("speaker") or "",
                                                 msg.get("near_room") or "")
+                        elif msg.get("type") == "call" and msg.get("tool") == "alexa_music":
+                            try:
+                                ok, text = await self.alexa_music(**{k: str(v) for k, v in (msg.get("args") or {}).items()
+                                                                     if k in MUSIC_ARGS})
+                            except Exception as e:  # noqa: BLE001 — report, don't drop the link
+                                _LOGGER.warning("Echo music failed: %s", e)
+                                ok, text = False, f"Home Assistant couldn't send it to the Echo ({e})"
+                            await ws.send_json({"type": "result", "id": msg.get("id"), "ok": ok,
+                                                **({"result": text} if ok else {"error": text})})
                         elif msg.get("type") == "call":
                             await ws.send_json({"type": "result", "id": msg.get("id"), "ok": False,
                                                 "error": "Home Assistant has no device actions"})
@@ -221,3 +255,30 @@ class GhostLink:
             await self.hass.services.async_call(
                 "notify", "alexa_media", {"message": text, "target": amp, "data": {"type": "announce"}},
                 blocking=False)
+
+    async def alexa_music(self, action: str = "play", query: str = "", speaker: str = "", room: str = "",
+                          group: str = "", near_room: str = "") -> tuple[bool, str]:
+        found = speakers(self.hass)
+        near = None
+        if room == "@near":
+            near, room = occupied_areas(self.hass) | ({near_room.lower()} if near_room else set()), ""
+        chosen = pick_echo(found, speaker, room, near)
+        if not chosen:
+            where = room or "Home Assistant"
+            return False, f"There's no Echo in {where}."
+        kind, eid = chosen
+        command = music_command(action, query, group)
+        if kind == "alexa":
+            entry = er.async_get(self.hass).async_get(eid)
+            if not entry or not entry.device_id:
+                return False, "That Echo has no device in Home Assistant."
+            await self.hass.services.async_call("alexa_devices", "send_text_command",
+                                                {"device_id": entry.device_id, "text_command": command},
+                                                blocking=True)
+        else:
+            await self.hass.services.async_call("media_player", "play_media",
+                                                {"entity_id": eid, "media_content_id": command,
+                                                 "media_content_type": "custom"}, blocking=True)
+        name = group or speaker_name(self.hass, eid)
+        return True, (f"Playing {query} on Spotify on {name}." if action == "play" else f"{action.title()} on {name}.")
+

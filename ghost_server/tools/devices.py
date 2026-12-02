@@ -163,6 +163,57 @@ def announce(args: dict, ctx: Ctx) -> str:
     return f"Said it on {d['name']}." if hub.send_sync(d["id"], msg) else f"{d['name']} is offline."
 
 
+ALEXA_KINDS = ("alexa", "alexa_media")
+
+
+def _alexa_hubs() -> list[str]:
+    return [did for did in list(hub.conns) if any(sp.get("kind") in ALEXA_KINDS for sp in _speakers(did))]
+
+
+@tool("speaker_music", """Play music from Spotify on the Alexa / Echo speakers, or control it. Use for
+'play Powderfinger in the kitchen', 'play some jazz on Zoey's Echo', 'play the Wiggles everywhere',
+'play ACDC on Downstairs', 'pause the music in the lounge', 'next song everywhere'. `where` is an Echo's
+name, a room, or an Alexa speaker group (groups made in the Alexa app, e.g. 'Everywhere', 'Downstairs');
+leave it empty for the room the user is in. Not for music on this device itself (that's play_music).""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "play (default) | pause | resume | stop | next | previous"},
+          "query": {"type": "STRING", "description": "What to play: song, artist, album, playlist or genre"},
+          "where": {"type": "STRING", "description": "Echo name, room or Alexa group; empty = where the user is"}}})
+def speaker_music(args: dict, ctx: Ctx) -> str:
+    action = str(args.get("action") or "play").strip().lower()
+    query = str(args.get("query") or "").strip()
+    where = str(args.get("where") or "").strip()
+    if action not in ("play", "pause", "resume", "stop", "next", "previous"):
+        action = "play"
+    if action == "play" and not query:
+        return "What should I play?"
+    hubs = _alexa_hubs()
+    if not hubs:
+        return ("No Echo speakers are linked. Add Home Assistant's Alexa Devices integration "
+                "and the Ghost integration so Ghost can see them.")
+    call = {"action": action, "query": query}
+    did = hubs[0]
+    n = where.lower()
+    if n in ("everywhere", "all", "every room", "the house", "whole house", "all speakers"):
+        call["group"] = "Everywhere"
+    elif where:
+        sp = find_speaker(where)
+        room = None if sp else find_room(where)
+        if sp and sp[1].get("kind") in ALEXA_KINDS:
+            did, call["speaker"] = sp[0], sp[1]["id"]
+        elif room and room[0] in hubs:
+            did, call["room"] = room
+        else:
+            call["group"] = where           # an Alexa speaker group; Alexa resolves the name itself
+    else:
+        from ..door import recent_room
+        call.update(room="@near", near_room=recent_room())
+    res = hub.call_sync(did, "alexa_music", call, timeout=15)
+    if res.get("ok"):
+        return str(res.get("result") or "Done.")
+    return "Couldn't reach the Echo: " + str(res.get("error") or "no answer from Home Assistant")
+
+
 @tool("device_events", "Recent things devices reported: phone notifications, battery levels, alerts.",
       {"type": "OBJECT", "properties": {"type": {"type": "STRING", "description": "Optional: notification | battery | alert"}}})
 def device_events(args: dict, ctx: Ctx) -> str:
