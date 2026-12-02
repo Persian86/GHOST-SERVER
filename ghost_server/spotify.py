@@ -183,10 +183,42 @@ def _art(images: list | None, want: int = 300) -> str:
     return (min(big_enough, key=lambda i: i.get("width") or 0) if big_enough else images[0])["url"]
 
 
+# track → its album, from search results and Now Playing, so a song is played inside its album
+_albums: dict[str, str] = {}
+
+
+def _album_of(track_uri: str, http=None) -> str:
+    if track_uri in _albums:
+        return _albums[track_uri]
+    try:
+        t = _api("GET", "/tracks/" + track_uri.rsplit(":", 1)[-1], http) or {}
+        return (t.get("album") or {}).get("uri", "")
+    except Exception:  # noqa: BLE001 — not worth failing the play over
+        return ""
+
+
+def _play_body(uri: str, http=None) -> dict:
+    """A song on its own stops dead when it ends (Spotify's autoplay only follows an album or
+    playlist), so a song is played inside its album: it carries on through the album, then
+    Spotify's autoplay keeps similar music going."""
+    if not uri:
+        return {}
+    if not uri.startswith("spotify:track:"):
+        return {"context_uri": uri}
+    album = _album_of(uri, http)
+    if album:
+        return {"context_uri": album, "offset": {"uri": uri}}
+    return {"uris": [uri]}
+
+
 def _item(t: dict) -> dict:
     kind = t.get("type", "")
     album = t.get("album") or {}
     people = t.get("artists") or ([{"name": (t.get("owner") or {}).get("display_name", "")}] if kind == "playlist" else [])
+    if kind == "track" and album.get("uri") and t.get("uri"):
+        _albums[t["uri"]] = album["uri"]
+        if len(_albums) > 500:
+            _albums.pop(next(iter(_albums)))
     return {"uri": t.get("uri", ""), "kind": kind, "title": t.get("name", ""),
             "artist_uri": next((a.get("uri", "") for a in (t.get("artists") or []) if a.get("uri")), ""),
             "subtitle": ", ".join(a.get("name", "") for a in people if a.get("name")),
@@ -261,9 +293,7 @@ def control(action: str, uri: str = "", device_id: str = "", volume: int | None 
     q = f"?{urlencode({'device_id': device_id})}" if device_id else ""
     _cache["at"] = 0
     if action == "play":
-        body = {}
-        if uri:
-            body = {"uris": [uri]} if uri.startswith("spotify:track:") else {"context_uri": uri}
+        body = _play_body(uri, http)
         _api("PUT", "/me/player/play" + q, http, json=body or None)
         return "Playing."
     if action == "resume":
@@ -302,10 +332,20 @@ def best(query: str, http=None) -> dict | None:
         for item in found[kind]:
             if item["title"].lower() == q:
                 return item
-    for kind in ("tracks", "playlists", "albums", "artists"):
+    # a song asked for by name (or by name and artist) is that song; anything vaguer
+    # ("some jazz", "chill music") is a playlist, which keeps going
+    want = set(q.replace("'s", "").split()) - _FILLER
+    for item in found["tracks"][:5]:
+        words = set((item["title"] + " " + item["subtitle"]).lower().replace("'s", "").replace(",", " ").split())
+        if want and want <= words:
+            return item
+    for kind in ("playlists", "albums", "tracks", "artists"):
         if found[kind]:
             return found[kind][0]
     return None
+
+
+_FILLER = {"some", "music", "songs", "song", "by", "the", "a", "play", "me", "please", "tunes", "-"}
 
 
 # ── extras: like, add to a playlist, more like this ─────────────────────────────

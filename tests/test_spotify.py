@@ -197,3 +197,28 @@ def test_like_add_to_playlist_and_more_like_this():
     assert fake.calls[-1][:3] == ("PUT", "/me/player/play?device_id=e1", {"context_uri": "spotify:artist:p"})
     store.put("spotify_auth", {**store.get("spotify_auth"), "scope": "user-library-modify playlist-modify-private x"})
     assert spotify.can_save()
+
+
+def test_a_song_keeps_going_after_it_ends():
+    """A lone song stops dead when it ends: play it inside its album so the music carries on."""
+    track = lambda uri, name, artist, album: {"type": "track", "uri": uri, "name": name,
+                                             "artists": [{"name": artist}], "album": {"uri": album, "images": []}}
+    fake = FakeSpotify({
+        ("GET", "/search"): Resp(200, {
+            "tracks": {"items": [track("spotify:track:1", "My Happiness", "Powderfinger", "spotify:album:5"),
+                                 track("spotify:track:2", "Take Five", "Dave Brubeck", "spotify:album:6")]},
+            "playlists": {"items": [{"type": "playlist", "uri": "spotify:playlist:9", "name": "Jazz Classics",
+                                     "owner": {"display_name": "Spotify"}}]}}),
+        ("GET", "/tracks/3"): Resp(200, {"album": {"uri": "spotify:album:8"}}),
+    })
+    connect(fake)
+    assert spotify.best("my happiness", http=fake)["uri"] == "spotify:track:1"
+    assert spotify.best("play my happiness by powderfinger", http=fake)["uri"] == "spotify:track:1"
+    assert spotify.best("some jazz", http=fake)["uri"] == "spotify:playlist:9", "vague asks get a playlist"
+    spotify.control("play", "spotify:track:1", "e1", http=fake)
+    assert fake.calls[-1][:3] == ("PUT", "/me/player/play?device_id=e1",
+                                  {"context_uri": "spotify:album:5", "offset": {"uri": "spotify:track:1"}})
+    spotify.control("play", "spotify:track:3", http=fake)       # not seen in a search: looked up
+    assert fake.calls[-1][2] == {"context_uri": "spotify:album:8", "offset": {"uri": "spotify:track:3"}}
+    spotify.control("play", "spotify:track:4", http=fake)       # lookup fails: still plays the song
+    assert fake.calls[-1][2] == {"uris": ["spotify:track:4"]}
