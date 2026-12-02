@@ -19,6 +19,29 @@ def _words(s: str) -> set[str]:
     return set(re.sub(r"[^a-z0-9 ]+", " ", str(s or "").lower().replace("'s", "")).split()) - {"the", "room"}
 
 
+def _ha_speakers() -> list[dict]:
+    """Echos and other speakers Home Assistant reports, with the area each is in."""
+    from .hub import hub
+    out = []
+    for c in list(hub.conns.values()):
+        out += [x for x in (c.info.get("speakers") or []) if isinstance(x, dict)]
+    return out
+
+
+def _by_ha_area(room: str, speakers: list[dict], ha: list[dict]) -> dict | None:
+    """The Spotify speaker whose Echo sits in this room in Home Assistant ("adam's 2nd Echo" in the
+    Kitchen area), so names like "adam's Echo" still land in the right room."""
+    names = {_norm_name(x.get("name")) for x in ha if str(x.get("area") or "").strip().lower() == room.strip().lower()}
+    hits = [s for s in speakers if _norm_name(s["name"]) in names]
+    if len(hits) > 1:                       # an Echo and a Fire TV in one room: the Echo plays music
+        hits = [s for s in hits if "echo" in _norm_name(s["name"])] or hits
+    return hits[0] if len(hits) == 1 else None
+
+
+def _norm_name(s) -> str:
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(s or "").lower().replace("’", "'")).split())
+
+
 def speaker_for(room: str, speakers: list[dict]) -> dict | None:
     """The Spotify speaker that belongs to a room, or None."""
     if not room:
@@ -28,6 +51,9 @@ def speaker_for(room: str, speakers: list[dict]) -> dict | None:
         hit = next((s for s in speakers if s["name"].lower() == str(chosen).lower()), None)
         if hit:
             return hit
+    by_area = _by_ha_area(room, speakers, _ha_speakers())
+    if by_area:
+        return by_area
     want = _words(room)
     full = [s for s in speakers if want and want <= _words(s["name"])]
     if full:

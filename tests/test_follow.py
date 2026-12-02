@@ -56,3 +56,20 @@ def test_voice_tool(house):
     assert settings["music_follow"] is True
     assert devices.music_follow({}, Ctx("bed", "Master Bedroom Hub")) == "Moved the music to Bedroom Echo."
     assert "Garage" in devices.music_follow({"room": "Garage"}, Ctx("hub", "Kitchen Tablet"))
+
+
+def test_echo_names_without_a_room_use_their_home_assistant_area(monkeypatch):
+    """'adam's 2nd Echo' says nothing about a room: its area in Home Assistant does."""
+    spotify = [{"id": "e1", "name": "adam's Echo"}, {"id": "e2", "name": "adam's 2nd Echo"},
+               {"id": "e3", "name": "Smart Hub"}, {"id": "e4", "name": "adam's Echo Spot"},
+               {"id": "e5", "name": "adam's Fire TV"}]
+    ha = [{"id": "media_player.a", "name": "adam's Echo", "area": "Living Room"},
+          {"id": "media_player.b", "name": "adam’s 2nd Echo", "area": "Kitchen"},
+          {"id": "media_player.c", "name": "Smart Hub", "area": ""},
+          {"id": "media_player.d", "name": "adam's Echo Spot", "area": "Master Bedroom"},
+          {"id": "media_player.e", "name": "adam's Fire TV", "area": "Master Bedroom"}]
+    monkeypatch.setattr(follow, "_ha_speakers", lambda: ha)
+    assert follow.speaker_for("Kitchen", spotify)["id"] == "e2"
+    assert follow.speaker_for("living room", spotify)["id"] == "e1"
+    assert follow.speaker_for("Master Bedroom", spotify)["id"] == "e4", "the Echo, not the Fire TV"
+    assert follow.speaker_for("Office", spotify) is None

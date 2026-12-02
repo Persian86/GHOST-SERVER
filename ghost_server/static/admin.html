@@ -564,6 +564,9 @@ async function roomsLoad() {
   try {
     const r = await api("/admin/api/rooms", {passive: true});
     $("#roomNames").innerHTML = r.rooms.map(n => `<option value="${esc(n)}">`).join("");
+    const unset = r.devices.filter(d => !d.room).length, noSpk = Object.values(r.speakers || {}).filter(v => !v).length;
+    $("#roomsNow").dataset.todo = (unset ? `⚠ ${unset} device${unset > 1 ? "s have" : " has"} no room. ` : "") +
+      (noSpk ? `${noSpk} room${noSpk > 1 ? "s have" : " has"} no speaker (set the Echo's area in Home Assistant, or pick one below).` : "");
     $("#roomsList").innerHTML = r.devices.length ? r.devices.map(d => `
       <label>${esc(d.name)} <span class="muted">(${esc(d.kind)}${!d.set && d.guess ? ", guessed from its name" : ""})</span></label>
       <input list="roomNames" data-room="${esc(d.id)}" value="${esc(d.room)}" placeholder="e.g. Kitchen">`).join("")
@@ -581,7 +584,7 @@ async function roomsLoad() {
       api("/admin/api/room-speaker", {method: "PUT", body: JSON.stringify({room: i.dataset.spk, speaker: i.value})}).catch(e => $("#roomsNow").textContent = e.message)));
     const mf = $("#musicFollow");
     if (mf) mf.addEventListener("change", () => api("/admin/api/room-speaker", {method: "PUT", body: JSON.stringify({follow: mf.checked})}));
-    $("#roomsNow").textContent = r.now.room ? `Right now you seem to be in the ${r.now.room}.` : "";
+    $("#roomsNow").textContent = ($("#roomsNow").dataset.todo || "") + (r.now.room ? ` Right now you seem to be in the ${r.now.room}.` : "");
   } catch (e) {}
 }
 async function spotifyLoad() {
