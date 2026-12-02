@@ -73,18 +73,32 @@ def weather_text(city: str) -> str:
         return f"I couldn't find {city}."
     f = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=6, params={
         "latitude": loc["latitude"], "longitude": loc["longitude"], "timezone": "auto", "forecast_days": 2,
-        "current": "temperature_2m,weather_code",
-        "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"}).json()
+        "current": "temperature_2m,weather_code,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_gusts_10m",
+        "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,uv_index_max"}).json()
     cur, day = f.get("current", {}), f.get("daily", {})
     rain = (day.get("precipitation_probability_max") or [None])[0]
     tmr = (f" Tomorrow {_WMO.get(day['weather_code'][1], 'mixed')}, {round(day['temperature_2m_min'][1])}–"
            f"{round(day['temperature_2m_max'][1])}°." if len(day.get("weather_code", [])) > 1 else "")
+    extra = []
+    if cur.get("apparent_temperature") is not None:
+        extra.append(f"feels like {round(cur['apparent_temperature'])}°")
+    if cur.get("relative_humidity_2m") is not None:
+        extra.append(f"humidity {round(cur['relative_humidity_2m'])}%")
+    if cur.get("wind_speed_10m") is not None:
+        extra.append(f"wind {round(cur['wind_speed_10m'])} km/h"
+                     + (f" gusting {round(cur['wind_gusts_10m'])}" if cur.get("wind_gusts_10m") else ""))
+    uv = (day.get("uv_index_max") or [None])[0]
+    if uv is not None:
+        extra.append(f"UV up to {round(uv)}")
     return (f"{weather_location_label(loc)}: {round(cur.get('temperature_2m', 0))}° and {_WMO.get(cur.get('weather_code'), 'mixed')} "
-            f"now, today {round(day['temperature_2m_min'][0])}–{round(day['temperature_2m_max'][0])}°"
+            f"now" + (f" ({', '.join(extra)})" if extra else "") +
+            f", today {round(day['temperature_2m_min'][0])}–{round(day['temperature_2m_max'][0])}°"
             + (f", {rain}% chance of rain." if rain is not None else ".") + tmr)
 
 
-@tool("weather", "Current weather and forecast. City defaults to the household's city.",
+@tool("weather", """Current weather and forecast: temperature, feels-like, humidity, wind, UV, rain chance,
+      today and tomorrow. Leave city empty for home. For somewhere else, give the town with its state or
+      country ('Bendigo, VIC', 'Paris, France').""",
       {"type": "OBJECT", "properties": {"city": {"type": "STRING"}}})
 def weather(args: dict, ctx: Ctx) -> str:
     return weather_text(str(args.get("city") or store.get("city") or "Melbourne"))

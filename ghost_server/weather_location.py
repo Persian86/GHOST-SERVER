@@ -53,7 +53,12 @@ def resolve_weather_location(city: str) -> dict | None:
         params["name"] = town + ", " + country
     response = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params=params, timeout=6)
     response.raise_for_status()
-    for loc in response.json().get("results", []):
+    results = response.json().get("results", [])
+    if len(parts) == 1:
+        # A bare name ("Sunbury") means the one at home, not the biggest one in the world
+        # (Sunbury-on-Thames, Sunbury PA): the household's country first, nearest home first.
+        results = _nearest_home_first(results)
+    for loc in results:
         # Do not silently accept a prefix match such as Sunbury-on-Thames for Sunbury.
         if len(parts) > 1 and _normal(loc.get("name", "")) != _normal(town) and not (
                 town.isdigit() and town in loc.get("postcodes", [])):
@@ -76,6 +81,42 @@ def resolve_weather_location(city: str) -> dict | None:
             continue
         return loc
     return None
+
+
+def _nearest_home_first(results: list) -> list:
+    try:
+        from . import store
+        country = _COUNTRIES.get(_normal(store.get("news_country") or "australia"), "AU")
+        home = _home_point()
+    except Exception:  # noqa: BLE001 — no store (tests, tools): keep the provider's order
+        return results
+
+    def rank(item):
+        i, loc = item
+        other_country = str(loc.get("country_code", "")).upper() != country
+        try:
+            far = _km(home, (float(loc["latitude"]), float(loc["longitude"]))) if home else 0.0
+        except (KeyError, TypeError, ValueError):
+            far = math.inf
+        return (other_country, far, i)
+    return [loc for _, loc in sorted(enumerate(results), key=rank)]
+
+
+def _home_point():
+    """Exact home, when it's been set (the fire-alert home location)."""
+    from . import store
+    raw = str(store.get("fire_home") or "").strip()
+    try:
+        lat, lon = (float(v) for v in raw.replace(";", ",").split(",")[:2])
+        return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+    except ValueError:
+        return None
+
+
+def _km(a, b) -> float:
+    (la1, lo1), (la2, lo2) = map(lambda p: (math.radians(p[0]), math.radians(p[1])), (a, b))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371.0 * 2 * math.asin(math.sqrt(min(1.0, h)))
 
 
 def weather_location_label(loc: dict) -> str:

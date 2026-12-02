@@ -82,3 +82,29 @@ def test_wrong_state_never_reaches_forecast(monkeypatch):
     calls = mock_locations(monkeypatch, [dict(SUNBURY, admin1="Queensland")])
     assert dashboard.weather_data("Sunbury, Victoria, Australia") is None
     assert len(calls) == 1
+
+
+def test_a_bare_town_name_means_the_one_near_home(monkeypatch):
+    """'Sunbury' on its own is the Sunbury at home, not Sunbury-on-Thames or Sunbury PA."""
+    from ghost_server import store
+    settings = {"news_country": "Australia", "fire_home": "-37.58, 144.73"}
+    monkeypatch.setattr(store, "get", lambda k, d=None: settings.get(k, d))
+    thames = dict(SUNBURY, name="Sunbury-on-Thames", admin1="England", country="United Kingdom",
+                  country_code="GB", latitude=51.4, longitude=-0.4)
+    usa = dict(SUNBURY, admin1="Pennsylvania", country="United States", country_code="US",
+               latitude=40.86, longitude=-76.79)
+    far_au = dict(SUNBURY, admin1="Queensland", latitude=-27.0, longitude=153.0)
+    mock_locations(monkeypatch, [thames, usa, far_au, SUNBURY])
+    assert resolve_weather_location("Sunbury") == SUNBURY
+
+
+def test_weather_says_humidity_wind_and_uv(monkeypatch):
+    from ghost_server.tools import web
+    monkeypatch.setattr("ghost_server.weather_location.resolve_weather_location", lambda c: SUNBURY)
+    forecast = {"current": {"temperature_2m": 22.4, "weather_code": 1, "apparent_temperature": 21.2,
+                            "relative_humidity_2m": 58, "wind_speed_10m": 14, "wind_gusts_10m": 30},
+                "daily": {"temperature_2m_min": [12, 11], "temperature_2m_max": [24, 20],
+                          "precipitation_probability_max": [10, 40], "weather_code": [1, 61], "uv_index_max": [9.4, 6]}}
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, request=httpx.Request("GET", url), json=forecast))
+    out = web.weather_text("Sunbury")
+    assert "humidity 58%" in out and "feels like 21°" in out and "wind 14 km/h gusting 30" in out and "UV up to 9" in out
