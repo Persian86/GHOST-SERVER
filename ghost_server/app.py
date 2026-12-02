@@ -1463,9 +1463,27 @@ async def devices_ep(dev: dict = Depends(device_auth)):
                         for d in store.devices()]}
 
 
+def _signed_file_device(fid: str, d: str, e: str, s: str):
+    """A /files link a device made for another app (?d=&e=&s=): signed with the device's key for this
+    one file, for at most an hour, so the key itself never sits in a browser's history."""
+    try:
+        exp = int(e)
+    except (TypeError, ValueError):
+        return None
+    now = time.time()
+    if not (d and s) or exp < now or exp > now + 3600:
+        return None
+    row = store.device(d)
+    if row is None or row["revoked"] or not row["key_hash"]:
+        return None
+    want = hmac.new(str(row["key_hash"]).encode(), f"{fid}|{exp}".encode(), hashlib.sha256).hexdigest()
+    return row if hmac.compare_digest(want, str(s).lower()) else None
+
+
 @app.get("/files/{fid}")
-async def get_file(fid: str, request: Request, k: str = "", authorization: str | None = Header(None)):
-    device = store.device_by_key(_key_from(authorization,k))
+async def get_file(fid: str, request: Request, k: str = "", d: str = "", e: str = "", s: str = "",
+                   authorization: str | None = Header(None)):
+    device = store.device_by_key(_key_from(authorization,k)) or _signed_file_device(fid, d, e, s)
     if device is not None:
         _check_device(device, _ip(request))   # a device still waiting for approval gets nothing
         try: access.check_route(device["id"],"GET","/files/")
@@ -1478,7 +1496,9 @@ async def get_file(fid: str, request: Request, k: str = "", authorization: str |
     f = store.file(fid)
     if not f or not Path(f["path"]).exists():
         raise HTTPException(404, "No such file")
-    return FileResponse(f["path"], filename=f["name"])
+    # downloaded, never shown as a page on Ghost's own address (an uploaded .html can't run here)
+    return FileResponse(f["path"], filename=f["name"], headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
 
 
 @app.websocket("/api/v1/room-voice")

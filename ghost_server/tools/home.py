@@ -18,6 +18,19 @@ def _failed(what, why):
 
 _SENSITIVE = {("lock", "unlock"), ("lock", "open"), ("alarm_control_panel", "alarm_disarm"),
               ("cover", "open_cover")}
+# Free text sent to Home Assistant's own assistant ("ask", or a device Ghost couldn't match) gets the
+# same spoken-confirmation gate as the locks and alarm Ghost controls itself.
+_SECURITY_WORDS = re.compile(r"\b(unlock|disarm|unarm|deactivate|open\s+(the\s+)?(garage|gate|front|back|side|door|roller)|"
+                             r"(alarm|security|siren)\s+off|turn\s+off\s+(the\s+)?(alarm|security))", re.I)
+
+
+def _needs_confirm(text: str, parameters: dict) -> str:
+    if _SECURITY_WORDS.search(text or "") and not parameters.get("confirmed"):
+        return ("CONFIRMATION NEEDED: that's a security action (a lock, the alarm or a door). "
+                "Ask the user to confirm out loud, then call again with confirmed=true.")
+    return ""
+
+
 _COLORS = {"warm white": {"color_temp_kelvin": 2700}, "cool white": {"color_temp_kelvin": 5500},
            "white": {"color_temp_kelvin": 4000}}
 
@@ -212,6 +225,10 @@ def _run(parameters: dict, ctx: Ctx) -> str:
             denial = access.authorize_action(ctx.device_id,"home_assistant",parameters)
             if denial: return denial_result(denial)
         if act == "ask":
+            gate = _needs_confirm(str(parameters.get("text") or target), parameters)
+            if gate:
+                feedback("blocked", "This security action still needs confirmation.")
+                return gate
             sent = True
             answer = _ask(str(parameters.get("text") or target))
             feedback("accepted", "Home Assistant replied. Individual device changes have not been verified.")
@@ -257,8 +274,13 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                 if access.enabled():
                     feedback("failed", "No matching device was found. No action was sent.")
                     return _failed("home_assistant", "no matching entity; use an explicit Home Assistant request with owner approval")
+                said = f"{'turn ' + act if act in ('on', 'off') else act} {target}"
+                gate = _needs_confirm(said, parameters)
+                if gate:
+                    feedback("blocked", "This security action still needs confirmation.")
+                    return gate
                 sent = True
-                answer = _ask(f"{'turn ' + act if act in ('on', 'off') else act} {target}")
+                answer = _ask(said)
                 feedback("accepted", "Home Assistant replied. Individual device changes have not been verified.")
                 return f"Home Assistant replied: {answer} Device changes have not been verified; don't claim physical completion."
             plan = []

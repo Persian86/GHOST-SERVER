@@ -22,9 +22,13 @@ STATUS="$DATA/update_status.json"
 REQUEST="$DATA/update_request"
 
 status() {   # state, message
-    local sha; sha=$(git -c safe.directory="$SRC" -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "?")
-    printf '{"state":"%s","message":"%s","version":"%s","at":%s}\n' "$1" "$2" "$sha" "$(date +%s)" > "$STATUS.part"
-    mv "$STATUS.part" "$STATUS"
+    # $DATA is the container's /data: anything there could be a planted symlink. Write in a root-only
+    # temp file and rename it over the status file (a rename replaces a link, never follows it).
+    local sha tmp; sha=$(git -c safe.directory="$SRC" -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "?")
+    tmp=$(mktemp /run/ghost-update-status.XXXXXX)
+    printf '{"state":"%s","message":"%s","version":"%s","at":%s}\n' "$1" "$2" "$sha" "$(date +%s)" > "$tmp"
+    chmod 644 "$tmp"
+    mv -fT "$tmp" "$STATUS"
 }
 
 install_unit() {
@@ -50,7 +54,6 @@ UNIT
     systemctl daemon-reload
     systemctl enable --now ghost-update.path
     status idle "Update button ready"
-    chmod 644 "$STATUS"
     echo "One-tap update is on. Press Update Ghost on the admin page."
 }
 
@@ -74,17 +77,15 @@ run_update() {
     fi
     if [ "$before" = "$after" ] && [ "${FORCE:-}" != 1 ]; then
         status done "Already up to date."
-        chmod 644 "$STATUS"
         exit 0
     fi
     status running "Rebuilding Ghost Server (about a minute)…"
     cd "$GHOST_DIR"
-    if docker compose up -d --build ghost-server >/tmp/ghost-update.log 2>&1; then
+    if docker compose up -d --build ghost-server >/var/log/ghost-update.log 2>&1; then
         status done "Updated."
     else
-        status failed "The rebuild failed; see /tmp/ghost-update.log on the AI PC."
+        status failed "The rebuild failed; see /var/log/ghost-update.log on the AI PC."
     fi
-    chmod 644 "$STATUS"
 }
 
 case "${1:-}" in
