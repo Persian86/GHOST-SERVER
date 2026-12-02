@@ -1465,6 +1465,32 @@ def test_ha_component_music_command_and_echo_choice():
     assert mod.pick_echo(found, room="Office") is None
     assert mod.pick_echo(found) == ("alexa", "notify.k")
 
+    # music resumes on an Echo that Alexa paused for an announcement
+    class St:
+        def __init__(self, s): self.state = s
+    states = {"media_player.k": St("paused"), "media_player.b": St("playing")}
+    calls = []
+
+    class Services:
+        async def async_call(self, domain, service, data, blocking=False):
+            calls.append((domain, service, data["entity_id"]))
+            states[data["entity_id"]] = St("playing")
+
+    class Hass:
+        services = Services()
+        class states_:
+            pass
+    hass = Hass(); hass.states = types.SimpleNamespace(get=lambda e: states.get(e))
+    real_sleep = asyncio.sleep
+    async def fast(_):
+        states["media_player.b"] = St("idle")          # the second Echo stops a moment later
+        await real_sleep(0)
+    mod.asyncio = types.SimpleNamespace(sleep=fast)
+    done = asyncio.run(mod.resume_after_announcement(hass, ["media_player.k", "media_player.b"], "Dinner is ready"))
+    assert done == ["media_player.k", "media_player.b"]
+    assert calls == [("media_player", "media_play", "media_player.k"), ("media_player", "media_play", "media_player.b")]
+    assert 4 < mod.speech_seconds("Dinner is ready") < 6 and mod.speech_seconds("word " * 500) == 60
+
 
 def test_ha_component_loads_certificate_off_the_event_loop(monkeypatch):
     """tls.context is built once in a worker thread; ssl_for then only hands out the cached one."""

@@ -141,6 +141,37 @@ def pick_speakers(found: list[tuple[str, str, str]], room: str = "") -> list[tup
 MUSIC_ARGS = ("action", "query", "speaker", "room", "group", "near_room")
 
 
+def _state(hass, entity_id: str) -> str:
+    st = hass.states.get(entity_id)
+    return st.state if st else ""
+
+
+def speech_seconds(text: str) -> float:
+    """Roughly how long Alexa takes to read an announcement out (chime included)."""
+    return min(60.0, 4.0 + len(text.split()) / 2.6)
+
+
+async def resume_after_announcement(hass, entity_ids: list[str], text: str, poll: float = 2.0,
+                                    wait: float = 20.0) -> list[str]:
+    """After an announcement on Echos that were playing, start any that stopped again.
+    Only ones that were playing before; music someone paused meanwhile is a rare cost."""
+    await asyncio.sleep(speech_seconds(text))
+    resumed: list[str] = []
+    waited = 0.0
+    while True:
+        for eid in entity_ids:
+            if eid not in resumed and _state(hass, eid) in ("paused", "idle", "standby", "on"):
+                await hass.services.async_call("media_player", "media_play", {"entity_id": eid}, blocking=False)
+                resumed.append(eid)
+        if len(resumed) == len(entity_ids) or waited >= wait:
+            break
+        await asyncio.sleep(poll)
+        waited += poll
+    if resumed:
+        _LOGGER.info("Ghost resumed music after an announcement on %s", ", ".join(resumed))
+    return resumed
+
+
 def music_command(action: str, query: str = "", group: str = "") -> str:
     """What to say to the Echo, as if out loud: Alexa plays it on the named speaker group itself."""
     on = f" on {group}" if group else ""
@@ -253,9 +284,12 @@ class GhostLink:
             await self.hass.services.async_call(
                 "notify", "send_message", {"message": text}, target={"entity_id": echos}, blocking=False)
         if amp:
+            playing = [eid for eid in amp if _state(self.hass, eid) == "playing"]
             await self.hass.services.async_call(
                 "notify", "alexa_media", {"message": text, "target": amp, "data": {"type": "announce"}},
                 blocking=False)
+            if playing:     # Alexa pauses the music to talk and often leaves it paused: start it again
+                self.hass.async_create_task(resume_after_announcement(self.hass, playing, text))
 
     async def alexa_music(self, action: str = "play", query: str = "", speaker: str = "", room: str = "",
                           group: str = "", near_room: str = "") -> tuple[bool, str]:
