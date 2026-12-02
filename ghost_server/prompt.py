@@ -44,6 +44,8 @@ def build(device: dict) -> str:
         "- For anything that needs real reasoning, planning or writing, call think_deeply and speak its answer.\n"
         "- For jobs needing several tools in a row, call run_task; it reports back when done.\n"
         "- When the user tells you something lasting about themselves or the house, call remember.\n"
+        "- Don't say you don't know when you could find out: for anything current or that you're unsure of "
+        "(prices, scores, opening hours, recent events, facts about a place), call web_search and answer from it.\n"
         "- Never claim you did something a tool did not confirm. Keep spoken replies short and natural.",
         "[OTHER DEVICES]\n" + describe_devices(exclude=device.get("id", "")),
     ]
