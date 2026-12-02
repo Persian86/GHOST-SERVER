@@ -160,6 +160,23 @@ static bool fetch_tls(const char *server, char *pem, size_t capacity, int *port)
     return ok;
 }
 
+int ghost_server_pin_unchanged(void)
+{
+    if (!current_config || !pin_lock) return -1;
+    char server[96];
+    strlcpy(server, current_config->server, sizeof(server));
+    char *pem = calloc(1, GHOST_PIN_MAX);
+    if (!pem) return -1;
+    int port = 0, result = -1;
+    if (fetch_tls(server, pem, GHOST_PIN_MAX, &port)) {
+        xSemaphoreTake(pin_lock, portMAX_DELAY);
+        result = pin_pem[0] && !strcmp(pem, pin_pem) ? 1 : 0;
+        xSemaphoreGive(pin_lock);
+    }
+    free(pem);
+    return result;
+}
+
 // Pairing's own copy of the server certificate; one pairing runs at a time.
 static char pair_pem[GHOST_PIN_MAX];
 static int pair_port;

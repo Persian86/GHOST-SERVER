@@ -31,6 +31,10 @@ bool ghost_server_pin(char *pem, size_t capacity, int *port);
 // First 16 hex digits of the pinned certificate's SHA-256, spaced like the
 // admin page ("CBEC EE0F 32D5 7B7A"); "" while plain HTTP.
 void ghost_server_fingerprint(char *out, size_t capacity);
+// After a secure connection was refused: is the server still offering the pinned
+// certificate? 1 yes (a blip, e.g. the server restarting), 0 it really changed,
+// -1 couldn't ask (server down). Blocks up to ~8 s.
+int ghost_server_pin_unchanged(void);
 // Background task that pins the certificate of an already-paired server.
 void ghost_server_secure_start(void);
 #include "esp_err.h"

@@ -39,7 +39,7 @@ static atomic_bool auto_finish;
 static atomic_bool continuous_supported,remote_follow_up,follow_up;
 static atomic_int output_volume=70;
 static atomic_bool audio_ready;
-static atomic_bool abort_turn, finish_turn, remote_done, disconnected;
+static atomic_bool abort_turn, finish_turn, remote_done, disconnected, cert_rejected;
 static ghost_config_t config;
 static esp_codec_dev_handle_t microphone, speaker;
 static esp_websocket_client_handle_t socket_client;
@@ -623,8 +623,11 @@ static void websocket_event(void *arg,esp_event_base_t base,int32_t event_id,voi
         return;
     }
     if (event_id==WEBSOCKET_EVENT_DISCONNECTED || event_id==WEBSOCKET_EVENT_ERROR) {
-        if(connect_secure && data->error_handle.esp_tls_cert_verify_flags)
-            fail("Ghost Server's certificate changed. Re-pair this screen in Setup > Server.");
+        // esp-tls reports every failed handshake with a pinned certificate as "verify
+        // flags", -1 when the check never ran (the server restarting mid-handshake).
+        // Only a real refusal is looked into, and only after the turn (see below).
+        uint32_t flags=(uint32_t)data->error_handle.esp_tls_cert_verify_flags;
+        if(connect_secure && flags && flags!=UINT32_MAX) cert_rejected=true;
         ESP_LOGW("ghost_voice","Transport event=%ld close=%d handshake=%d errno=%d",(long)event_id,
             data->close_status_code,data->error_handle.esp_ws_handshake_status_code,data->error_handle.esp_transport_sock_errno);
         disconnected=true; return;
@@ -828,7 +831,7 @@ static void voice_task(void *arg)
         if(state!=IDLE && state!=ERROR_STATE) continue;
         if(ghost_wifi_ui_visible()) continue;
         if(!ghost_wifi_ready()) {fail("Wi-Fi disconnected. Reconnecting...");continue;}
-        drain_playback(); abort_turn=false; finish_turn=false;remote_done=false;disconnected=false;
+        drain_playback(); abort_turn=false; finish_turn=false;remote_done=false;disconnected=false;cert_rejected=false;
         mic_level=0;
         continuous_supported=false;remote_follow_up=false;follow_up=false;
         auto_finish=wake_turn;
@@ -974,6 +977,14 @@ static void voice_task(void *arg)
         speech_level=0;auto_finish=false;follow_up=false;wake_after=esp_timer_get_time()+2500000;
         memset(samples,0,sizeof(samples));
         memset(capture,0,sizeof(capture));
+        if(cert_rejected) {
+            // Ask the server (plain HTTP, like pairing) whether its certificate really changed.
+            int same=ghost_server_pin_unchanged();
+            ESP_LOGW("ghost_voice","Certificate refused; server still offers the pinned one: %d",same);
+            strlcpy(error_text,same==0?"Ghost Server's certificate changed. Re-pair this screen in Setup > Server."
+                :"Couldn't reach Ghost Server. Tap to try again.",sizeof(error_text));
+            state=ERROR_STATE;cert_rejected=false;
+        }
         if(state!=ERROR_STATE) state=IDLE;
     }
 }
