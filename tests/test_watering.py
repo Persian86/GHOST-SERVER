@@ -52,3 +52,17 @@ def test_hose_defaults_to_fifteen_minutes_and_off_cancels(tmp_path, monkeypatch)
 def test_minutes_are_sensible():
     assert watering.minutes(None) == 15 and watering.minutes("abc") == 15 and watering.minutes(0) == 15
     assert watering.minutes(45) == 45 and watering.minutes(9999) == 180
+
+
+def test_a_tap_turned_on_elsewhere_still_turns_itself_off(tmp_path, monkeypatch):
+    state, sent = setup(tmp_path, monkeypatch)
+    state["hose"] = "open"                                   # turned on from the Rooms card
+    t0 = time.time()
+    watering.notice(_valves(state), now=t0)
+    hose = "valve.garden_dual_outlet_irrigation_timer_channel_1_valve"
+    assert list(store.get(watering.KEY)) == [hose]
+    watering.notice(_valves(state), now=t0 + 60)              # still on: the time isn't pushed back
+    assert watering.due_now(t0 + 14 * 60) == [] and watering.due_now(t0 + 16 * 60) == [hose]
+    state["hose"] = "closed"                                 # turned off by hand
+    watering.notice(_valves(state), now=t0 + 120)
+    assert not store.get(watering.KEY)

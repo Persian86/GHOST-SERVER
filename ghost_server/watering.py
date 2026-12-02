@@ -1,8 +1,8 @@
 """Taps that turn themselves off: the garden hose and sprinklers (Home Assistant valves).
 
-The irrigation timer has no countdown of its own in Home Assistant, so a tap Ghost opens is
-closed again after a while: the minutes asked for ("water the garden for 20 minutes"), else
-DEFAULT_MINUTES. The close times are kept in the store, so a server restart doesn't leave a
+The irrigation timer has no countdown of its own in Home Assistant, so a tap that's turned on
+(by Ghost, the Rooms card or the Tuya app) is closed again after a while: the minutes asked for
+("water the garden for 20 minutes"), else DEFAULT_MINUTES. The close times are kept in the store, so a server restart doesn't leave a
 tap running.
 """
 from __future__ import annotations
@@ -61,11 +61,40 @@ def close_due(now: float | None = None) -> list[str]:
     return done
 
 
+def notice(states: list[dict], now: float | None = None) -> None:
+    """A tap turned on anywhere else (the Rooms card, the Tuya app) gets the same turn-off time;
+    one turned off by hand is forgotten."""
+    now = now or time.time()
+    due = dict(store.get(KEY) or {})
+    changed = False
+    for s in states:
+        eid = str(s.get("entity_id") or "")
+        if not eid.startswith("valve.") or (s.get("attributes") or {}).get("device_class") not in ("water", None):
+            continue
+        on = s.get("state") in ("open", "opening")
+        if on and eid not in due:
+            due[eid] = now + DEFAULT_MINUTES * 60
+            changed = True
+            log.info("%s turned on: turning it off in %d minutes", eid, DEFAULT_MINUTES)
+        elif s.get("state") == "closed" and eid in due:
+            due.pop(eid)
+            changed = True
+    if changed:
+        store.put(KEY, due)
+
+
+def check() -> None:
+    from .tools.home import _states
+    if not store.get("ha_token"):
+        return
+    notice(_states())
+    close_due()
+
+
 async def valve_loop() -> None:
     while True:
         await asyncio.sleep(20)
-        if store.get(KEY):
-            try:
-                await asyncio.to_thread(close_due)
-            except Exception:  # noqa: BLE001
-                log.exception("watering check failed")
+        try:
+            await asyncio.to_thread(check)
+        except Exception:  # noqa: BLE001 — Home Assistant away: try again next time
+            log.debug("watering check skipped", exc_info=True)
