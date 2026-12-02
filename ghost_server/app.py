@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch
+    from . import routines, breakin, checkins, testcalls, firewatch, morning
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -88,7 +88,8 @@ async def _lifespan(_app):
           asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
-          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop())]
+          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
+          asyncio.create_task(morning.morning_loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -355,10 +356,85 @@ async def music_control(body: dict, dev: dict = Depends(device_auth)):
     return {"ok": True, "said": said, "state": await asyncio.to_thread(_spotify, spotify.state, None, True)}
 
 
+@app.get("/admin/api/morning")
+def admin_morning(_: bool = Depends(admin_auth)):
+    from . import morning
+    devs = [{"id": d["id"], "name": d["name"]} for d in store.devices() if d["kind"] not in ("phone", "homeassistant")]
+    return {"settings": morning.settings(), "devices": devs}
+
+
+@app.put("/admin/api/morning")
+def admin_morning_set(body: dict, _: bool = Depends(admin_auth)):
+    from . import morning
+    try:
+        return {"settings": morning.save(body)}
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Times are like 06:45; volumes 0-100.")
+
+
+@app.post("/admin/api/morning/run")
+async def admin_morning_run(_: bool = Depends(admin_auth)):
+    from . import morning
+    asyncio.get_running_loop().run_in_executor(None, morning.run)
+    return {"ok": True, "said": "Starting the morning routine now."}
+
+
+@app.get("/admin/api/rooms")
+def admin_rooms(_: bool = Depends(admin_auth)):
+    """Which room each tablet, hub and PC is in (phones move with you, so they have none)."""
+    from . import rooms
+    known = rooms.known_rooms()
+    chosen = store.get("device_rooms") or {}
+    devs = [{"id": d["id"], "name": d["name"], "kind": d["kind"], "room": rooms.device_room(d),
+             "set": d["id"] in chosen, "guess": rooms.guess(d["name"], known)}
+            for d in store.devices() if d["kind"] not in ("phone", "homeassistant")]
+    speakers, names = {}, []
+    try:
+        from . import follow, spotify
+        if spotify.connected():
+            found = spotify.devices()
+            names = [d["name"] for d in found]
+            for r in sorted({d["room"] for d in devs if d["room"]} | set(known)):
+                hit = follow.speaker_for(r, found)
+                speakers[r] = hit["name"] if hit else ""
+    except Exception:  # noqa: BLE001 — Spotify unreachable: rooms still work
+        pass
+    return {"devices": devs, "rooms": known, "now": rooms.where_now(), "speakers": speakers,
+            "speaker_names": names, "follow": bool(store.get("music_follow"))}
+
+
+@app.put("/admin/api/room-speaker")
+def admin_room_speaker(body: dict, _: bool = Depends(admin_auth)):
+    room, name = " ".join(str(body.get("room") or "").split())[:60], " ".join(str(body.get("speaker") or "").split())[:80]
+    if "follow" in body:
+        store.put("music_follow", bool(body["follow"]))
+        if not room:
+            return {"ok": True}
+    if not room:
+        raise HTTPException(400, "Which room?")
+    chosen = dict(store.get("room_speakers") or {})
+    if name:
+        chosen[room] = name
+    else:
+        chosen.pop(room, None)
+    store.put("room_speakers", chosen)
+    return {"ok": True}
+
+
+@app.put("/admin/api/rooms")
+def admin_rooms_set(body: dict, _: bool = Depends(admin_auth)):
+    from . import rooms
+    did = str(body.get("device_id") or "")
+    if store.device(did) is None:
+        raise HTTPException(404, "No such device")
+    rooms.set_room(did, str(body.get("room") or ""))
+    return {"ok": True, "room": rooms.device_room(dict(store.device(did)))}
+
+
 @app.get("/admin/api/spotify")
 def admin_spotify(request: Request, _: bool = Depends(admin_auth)):
     from . import spotify
-    return {"client_id": spotify.client_id(), "connected": spotify.connected(),
+    return {"client_id": spotify.client_id(), "connected": spotify.connected(), "can_save": spotify.can_save(),
             "redirect_uri": spotify.redirect_uri(request.url.hostname or ""), "paste_redirect": spotify.PASTE_REDIRECT}
 
 
@@ -1407,6 +1483,9 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                         await ws.send_json({"type": "wake_result", "id": m.get("id"), "go": go})
                     except Exception:  # noqa: BLE001 — the device fails open if this is lost
                         pass
+                    if go:                      # music follows you, when that's turned on
+                        from . import follow
+                        await asyncio.to_thread(follow.on_wake, did)
                 asyncio.create_task(_answer())
             elif kind == "ping":
                 store.touch_device(row["id"])

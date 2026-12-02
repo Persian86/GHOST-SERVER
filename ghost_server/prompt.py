@@ -47,6 +47,10 @@ def build(device: dict) -> str:
         "- Never claim you did something a tool did not confirm. Keep spoken replies short and natural.",
         "[OTHER DEVICES]\n" + describe_devices(exclude=device.get("id", "")),
     ]
+    from . import rooms
+    here = rooms.prompt_line(device)
+    if here:
+        parts.insert(2, here)
     if device.get("kind") == "tablet":
         parts.insert(2, "[SHARED TABLET]\nThis is the family's shared tablet in a common room, so anyone in the "
                         "household (or a guest) may be talking. Don't assume it's the owner unless they say so; "

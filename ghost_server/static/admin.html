@@ -309,6 +309,29 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('marquee', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="morningCard"><h3>Morning routine</h3>
+          <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
+          <label><input type="checkbox" data-m="enabled"> On</label>
+          <label>Weekdays</label><input type="time" data-m="weekday">
+          <label>Weekends</label><input type="time" data-m="weekend">
+          <label>Bedroom Ghost device</label><select data-m="device_id"></select>
+          <label>Playlist (name as in Spotify)</label><input data-m="playlist" placeholder="e.g. Morning Acoustic">
+          <label>Volume: start → end (0-100)</label>
+          <div class="row"><input type="number" data-m="volume_start" min="0" max="100" style="width:6em"> <input type="number" data-m="volume_end" min="0" max="100" style="width:6em"></div>
+          <label>Fade-in minutes</label><input type="number" data-m="ramp_minutes" min="0" max="30">
+          <label><input type="checkbox" data-m="briefing"> Say good morning with the briefing</label>
+          <label>Music follows me for (minutes)</label><input type="number" data-m="follow_minutes" min="0" max="240">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="morningSave(this)">Save</button> <button class="b" onclick="morningRun(this)">Try it now</button></div>
+          <div class="status" id="morningStatus"></div>
+        </div>
+        <div class="card" id="roomsCard"><h3>Rooms</h3>
+          <div class="muted">Which room each tablet, hub and PC is in. Ghost uses it for "turn off the lights" with no room named, and to move music with you. Phones go where you go, so they aren't listed. Leave a box empty for no room.</div>
+          <div id="roomsList" style="margin-top:8px"></div>
+          <datalist id="roomNames"></datalist>
+          <div id="roomSpeakers" style="margin-top:10px"></div>
+          <datalist id="speakerNames"></datalist>
+          <div class="status" id="roomsNow"></div>
+        </div>
         <div class="card" id="spotifyCard"><h3>Music — Spotify</h3>
           <div class="muted">Lets every Ghost show what's playing, search, play and move music between your speakers (Echos, Alexa groups, phones, tablets, PCs) without the Spotify app opening. Needs Spotify Premium.</div>
           <ol class="muted" style="margin:8px 0 0 18px;padding:0">
@@ -506,13 +529,60 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function morningLoad() {
+  try {
+    const r = await api("/admin/api/morning", {passive: true});
+    const sel = document.querySelector('[data-m="device_id"]');
+    sel.innerHTML = '<option value="">Choose…</option>' + r.devices.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
+    document.querySelectorAll("[data-m]").forEach(i => {
+      const v = r.settings[i.dataset.m];
+      if (i.type === "checkbox") i.checked = !!v; else i.value = v ?? "";
+    });
+  } catch (e) {}
+}
+async function morningSave(btn) {
+  const body = {};
+  document.querySelectorAll("[data-m]").forEach(i => body[i.dataset.m] = i.type === "checkbox" ? i.checked : (i.type === "number" ? Number(i.value) : i.value));
+  try { await api("/admin/api/morning", {method: "PUT", body: JSON.stringify(body)}); $("#morningStatus").textContent = "✓ Saved"; }
+  catch (e) { $("#morningStatus").textContent = e.message; }
+}
+async function morningRun(btn) {
+  await morningSave(btn);
+  try { const r = await api("/admin/api/morning/run", {method: "POST"}); $("#morningStatus").textContent = r.said; }
+  catch (e) { $("#morningStatus").textContent = e.message; }
+}
+async function roomsLoad() {
+  try {
+    const r = await api("/admin/api/rooms", {passive: true});
+    $("#roomNames").innerHTML = r.rooms.map(n => `<option value="${esc(n)}">`).join("");
+    $("#roomsList").innerHTML = r.devices.length ? r.devices.map(d => `
+      <label>${esc(d.name)} <span class="muted">(${esc(d.kind)}${!d.set && d.guess ? ", guessed from its name" : ""})</span></label>
+      <input list="roomNames" data-room="${esc(d.id)}" value="${esc(d.room)}" placeholder="e.g. Kitchen">`).join("")
+      : '<div class="muted">No tablets, hubs or PCs paired yet.</div>';
+    document.querySelectorAll("[data-room]").forEach(i => i.addEventListener("change", async () => {
+      try { await api("/admin/api/rooms", {method: "PUT", body: JSON.stringify({device_id: i.dataset.room, room: i.value})}); }
+      catch (e) { $("#roomsNow").textContent = e.message; }
+    }));
+    const rs = Object.keys(r.speakers || {});
+    $("#speakerNames").innerHTML = (r.speaker_names || []).map(n => `<option value="${esc(n)}">`).join("");
+    $("#roomSpeakers").innerHTML = rs.length ? `<div class="muted">Spotify speaker in each room (for "move the music here" and follow-me). Change one if Ghost picked wrong.</div>` +
+      rs.map(room => `<label>${esc(room)}</label><input list="speakerNames" data-spk="${esc(room)}" value="${esc(r.speakers[room])}" placeholder="No speaker">`).join("") +
+      `<label style="margin-top:8px"><input type="checkbox" id="musicFollow" ${r.follow ? "checked" : ""}> Music follows me when I talk to Ghost in another room</label>` : "";
+    document.querySelectorAll("[data-spk]").forEach(i => i.addEventListener("change", () =>
+      api("/admin/api/room-speaker", {method: "PUT", body: JSON.stringify({room: i.dataset.spk, speaker: i.value})}).catch(e => $("#roomsNow").textContent = e.message)));
+    const mf = $("#musicFollow");
+    if (mf) mf.addEventListener("change", () => api("/admin/api/room-speaker", {method: "PUT", body: JSON.stringify({follow: mf.checked})}));
+    $("#roomsNow").textContent = r.now.room ? `Right now you seem to be in the ${r.now.room}.` : "";
+  } catch (e) {}
+}
 async function spotifyLoad() {
   try {
     const sp = await api("/admin/api/spotify", {passive: true});
     $("#spotifyRedirect").textContent = sp.redirect_uri;
     if (sp.paste_redirect) $("#spotifyPaste").textContent = sp.paste_redirect;
     if (sp.client_id && !$("#spotifyClient").value) $("#spotifyClient").value = sp.client_id;
-    $("#spotifyStatus").textContent = sp.connected ? "✓ Connected" : "Not connected";
+    $("#spotifyStatus").textContent = sp.connected ? (sp.can_save ? "✓ Connected" :
+      "✓ Connected — press Connect Spotify once more so Ghost can also like songs and add them to playlists") : "Not connected";
     $("#spotifyOff").classList.toggle("hidden", !sp.connected);
   } catch (e) {}
 }
@@ -543,7 +613,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);

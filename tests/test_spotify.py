@@ -176,3 +176,24 @@ def test_backup_sign_in_by_pasting_the_address():
     assert spotify.connected() and fake.tokens[0]["redirect_uri"] == spotify.PASTE_REDIRECT
     with pytest.raises(spotify.SpotifyError, match="cancelled"):
         spotify.finish_from_address("http://127.0.0.1:8888/callback?error=access_denied")
+
+
+def test_like_add_to_playlist_and_more_like_this():
+    now_playing = Resp(200, {"is_playing": True, "device": {"id": "e1", "name": "Kitchen Echo"},
+                             "item": {"type": "track", "uri": "spotify:track:1", "name": "My Happiness",
+                                      "artists": [{"name": "Powderfinger", "uri": "spotify:artist:p"}], "album": {}}})
+    fake = FakeSpotify({("GET", "/me/player"): now_playing,
+                        ("GET", "/me/playlists"): Resp(200, {"items": [{"type": "playlist", "uri": "spotify:playlist:c1",
+                                                                        "name": "Chill Sunday", "owner": {"display_name": "Adam"}}]})})
+    connect(fake)
+    assert spotify.can_save() is False, "the fake sign-in didn't grant write scopes"
+    assert spotify.like_current(http=fake) == "Saved My Happiness to your Liked Songs."
+    assert fake.calls[-1][:2] == ("PUT", "/me/library?uris=spotify%3Atrack%3A1")
+    assert spotify.add_current_to("chill", http=fake) == "Added My Happiness to Chill Sunday."
+    assert fake.calls[-1][:3] == ("POST", "/playlists/c1/items", {"uris": ["spotify:track:1"]})
+    with pytest.raises(spotify.SpotifyError, match="can't find"):
+        spotify.add_current_to("gym", http=fake)
+    assert spotify.more_like_current(http=fake) == "Playing more from Powderfinger."
+    assert fake.calls[-1][:3] == ("PUT", "/me/player/play?device_id=e1", {"context_uri": "spotify:artist:p"})
+    store.put("spotify_auth", {**store.get("spotify_auth"), "scope": "user-library-modify playlist-modify-private x"})
+    assert spotify.can_save()

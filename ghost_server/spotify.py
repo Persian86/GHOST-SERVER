@@ -25,7 +25,9 @@ from . import store
 ACCOUNTS = "https://accounts.spotify.com"
 API = "https://api.spotify.com/v1"
 SCOPES = ("user-read-playback-state user-modify-playback-state user-read-currently-playing "
-          "playlist-read-private playlist-read-collaborative user-library-read")
+          "playlist-read-private playlist-read-collaborative user-library-read "
+          "user-library-modify playlist-modify-private playlist-modify-public")
+WRITE_SCOPES = {"user-library-modify", "playlist-modify-private"}
 CALLBACK = "/spotify/callback"
 STATE_CACHE = 1.5          # seconds: several screens polling share one Spotify call
 
@@ -98,7 +100,8 @@ def _token(form: dict, http=None) -> dict:
     old = store.get("spotify_auth") or {}
     auth = {"access_token": data["access_token"],
             "refresh_token": data.get("refresh_token") or old.get("refresh_token", ""),
-            "expires": time.time() + int(data.get("expires_in") or 3600) - 60}
+            "expires": time.time() + int(data.get("expires_in") or 3600) - 60,
+            "scope": data.get("scope") or old.get("scope", "")}
     store.put("spotify_auth", auth)
     return auth
 
@@ -113,6 +116,12 @@ def finish_login(code: str, state: str, http=None) -> None:
     _token({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
             "client_id": client_id(), "code_verifier": verifier}, http)
     _cache["at"] = 0
+
+
+def can_save() -> bool:
+    """Signed in with permission to like songs and add to playlists (sign-ins before Dec 2026 weren't)."""
+    granted = set(str((store.get("spotify_auth") or {}).get("scope") or "").split())
+    return WRITE_SCOPES <= granted
 
 
 def disconnect() -> None:
@@ -158,6 +167,8 @@ def _api(method: str, path: str, http=None, **kw):
             reason, message = "", r.text[:120]
         if reason == "NO_ACTIVE_DEVICE" or r.status_code == 404 and "device" in message.lower():
             raise SpotifyError("No speaker is playing Spotify right now — pick one to play on.")
+        if r.status_code == 403 and "scope" in message.lower():
+            raise SpotifyError("Ghost needs permission for that — press Connect Spotify again on the admin page.")
         if reason == "PREMIUM_REQUIRED":
             raise SpotifyError("Playing from Ghost needs Spotify Premium.")
         raise SpotifyError(f"Spotify said: {message or r.status_code}")
@@ -177,6 +188,7 @@ def _item(t: dict) -> dict:
     album = t.get("album") or {}
     people = t.get("artists") or ([{"name": (t.get("owner") or {}).get("display_name", "")}] if kind == "playlist" else [])
     return {"uri": t.get("uri", ""), "kind": kind, "title": t.get("name", ""),
+            "artist_uri": next((a.get("uri", "") for a in (t.get("artists") or []) if a.get("uri")), ""),
             "subtitle": ", ".join(a.get("name", "") for a in people if a.get("name")),
             "album": album.get("name", ""), "art": _art(album.get("images") or t.get("images")),
             "duration_ms": int(t.get("duration_ms") or 0)}
@@ -294,4 +306,45 @@ def best(query: str, http=None) -> dict | None:
         if found[kind]:
             return found[kind][0]
     return None
+
+
+# ── extras: like, add to a playlist, more like this ─────────────────────────────
+def _current(http=None) -> dict:
+    st = state(http, fresh=True)
+    if not st.get("connected"):
+        raise SpotifyError("Spotify isn't connected. Connect it on the Ghost Server admin page (Music).")
+    if not st.get("item"):
+        raise SpotifyError("Nothing is playing on Spotify right now.")
+    return st
+
+
+def like_current(http=None) -> str:
+    st = _current(http)
+    _api("PUT", "/me/library?" + urlencode({"uris": st["item"]["uri"]}), http)
+    return f"Saved {st['item']['title']} to your Liked Songs."
+
+
+def add_current_to(playlist: str, http=None) -> str:
+    st = _current(http)
+    want = " ".join(str(playlist or "").lower().split())
+    if not want:
+        raise SpotifyError("Which playlist?")
+    mine = playlists(http)
+    hit = next((p for p in mine if p["title"].lower() == want), None) or \
+        next((p for p in mine if want in p["title"].lower()), None)
+    if hit is None:
+        raise SpotifyError(f"I can't find a playlist called {playlist}.")
+    pid = hit["uri"].rsplit(":", 1)[-1]
+    _api("POST", f"/playlists/{pid}/items", http, json={"uris": [st["item"]["uri"]]})
+    return f"Added {st['item']['title']} to {hit['title']}."
+
+
+def more_like_current(http=None) -> str:
+    """Spotify's recommendations aren't open to apps like Ghost any more, so: more from this artist."""
+    st = _current(http)
+    artist = st["item"].get("artist_uri")
+    if not artist:
+        raise SpotifyError("I can't tell who this is by, so I can't find more like it.")
+    control("play", artist, (st.get("device") or {}).get("id", ""), http=http)
+    return f"Playing more from {st['item']['subtitle'] or 'this artist'}."
 
