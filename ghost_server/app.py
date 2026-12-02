@@ -355,6 +355,28 @@ async def music_control(body: dict, dev: dict = Depends(device_auth)):
     return {"ok": True, "said": said, "state": await asyncio.to_thread(_spotify, spotify.state, None, True)}
 
 
+@app.get("/admin/api/rooms")
+def admin_rooms(_: bool = Depends(admin_auth)):
+    """Which room each tablet, hub and PC is in (phones move with you, so they have none)."""
+    from . import rooms
+    known = rooms.known_rooms()
+    chosen = store.get("device_rooms") or {}
+    devs = [{"id": d["id"], "name": d["name"], "kind": d["kind"], "room": rooms.device_room(d),
+             "set": d["id"] in chosen, "guess": rooms.guess(d["name"], known)}
+            for d in store.devices() if d["kind"] not in ("phone", "homeassistant")]
+    return {"devices": devs, "rooms": known, "now": rooms.where_now()}
+
+
+@app.put("/admin/api/rooms")
+def admin_rooms_set(body: dict, _: bool = Depends(admin_auth)):
+    from . import rooms
+    did = str(body.get("device_id") or "")
+    if store.device(did) is None:
+        raise HTTPException(404, "No such device")
+    rooms.set_room(did, str(body.get("room") or ""))
+    return {"ok": True, "room": rooms.device_room(dict(store.device(did)))}
+
+
 @app.get("/admin/api/spotify")
 def admin_spotify(request: Request, _: bool = Depends(admin_auth)):
     from . import spotify

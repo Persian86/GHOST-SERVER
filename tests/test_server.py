@@ -1535,3 +1535,15 @@ def test_music_endpoints_and_spotify_connect_flow(server, admin, tmp_path, monke
     monkeypatch.setattr(spotify, "control", refuse)
     r = httpx.post(server + "/api/v1/music", headers=h, json={"action": "resume"})
     assert r.status_code == 409 and "pick one" in r.json()["detail"]
+
+
+def test_session_prompt_knows_the_devices_room(server, admin, tmp_path):
+    tab = _agent(server, admin, "Kitchen Tablet", "tablet", tmp_path)
+    s = httpx.get(server + "/api/v1/session", headers={"Authorization": f"Bearer {tab.key}"}).json()
+    assert "[WHERE YOU ARE]" in s["system_instruction"] and "the Kitchen" in s["system_instruction"]
+    r = admin.get("/admin/api/rooms").json()
+    me = next(d for d in r["devices"] if d["name"] == "Kitchen Tablet")
+    assert me["room"] == "Kitchen" and not me["set"]
+    assert admin.put("/admin/api/rooms", json={"device_id": me["id"], "room": "Family Room"}).json()["room"] == "Family Room"
+    s = httpx.get(server + "/api/v1/session", headers={"Authorization": f"Bearer {tab.key}"}).json()
+    assert "the Family Room" in s["system_instruction"]

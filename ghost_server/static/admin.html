@@ -309,6 +309,12 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('marquee', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="roomsCard"><h3>Rooms</h3>
+          <div class="muted">Which room each tablet, hub and PC is in. Ghost uses it for "turn off the lights" with no room named, and to move music with you. Phones go where you go, so they aren't listed. Leave a box empty for no room.</div>
+          <div id="roomsList" style="margin-top:8px"></div>
+          <datalist id="roomNames"></datalist>
+          <div class="status" id="roomsNow"></div>
+        </div>
         <div class="card" id="spotifyCard"><h3>Music — Spotify</h3>
           <div class="muted">Lets every Ghost show what's playing, search, play and move music between your speakers (Echos, Alexa groups, phones, tablets, PCs) without the Spotify app opening. Needs Spotify Premium.</div>
           <ol class="muted" style="margin:8px 0 0 18px;padding:0">
@@ -506,6 +512,21 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function roomsLoad() {
+  try {
+    const r = await api("/admin/api/rooms", {passive: true});
+    $("#roomNames").innerHTML = r.rooms.map(n => `<option value="${esc(n)}">`).join("");
+    $("#roomsList").innerHTML = r.devices.length ? r.devices.map(d => `
+      <label>${esc(d.name)} <span class="muted">(${esc(d.kind)}${!d.set && d.guess ? ", guessed from its name" : ""})</span></label>
+      <input list="roomNames" data-room="${esc(d.id)}" value="${esc(d.room)}" placeholder="e.g. Kitchen">`).join("")
+      : '<div class="muted">No tablets, hubs or PCs paired yet.</div>';
+    document.querySelectorAll("[data-room]").forEach(i => i.addEventListener("change", async () => {
+      try { await api("/admin/api/rooms", {method: "PUT", body: JSON.stringify({device_id: i.dataset.room, room: i.value})}); }
+      catch (e) { $("#roomsNow").textContent = e.message; }
+    }));
+    $("#roomsNow").textContent = r.now.room ? `Right now you seem to be in the ${r.now.room}.` : "";
+  } catch (e) {}
+}
 async function spotifyLoad() {
   try {
     const sp = await api("/admin/api/spotify", {passive: true});
@@ -543,7 +564,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0);
   lastUse = Date.now();
   show("app"); drawTabs(); await refresh(); guard().catch(() => {}); brainProof().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);
