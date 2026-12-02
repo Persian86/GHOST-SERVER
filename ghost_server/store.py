@@ -157,6 +157,7 @@ DEFAULTS: dict[str, Any] = {
     "ha_url": "http://192.168.80.244:8123",
     "ha_token": "",
     "marquee_url": "http://192.168.80.45:8420",
+    "spotify_client_id": "",                                # Spotify developer app (PKCE, no secret)
     "marquee_app_url": "",                                    # optional address reachable by tablets
     "marquee_key": "",
     "calendars": "",
@@ -194,7 +195,8 @@ DEFAULTS: dict[str, Any] = {
     "admin_backup_codes": [],                               # hashed one-time codes
 }
 # never changed through the settings form — each has its own flow
-PROTECTED_KEYS = {"admin_password_hash", "admin_totp_secret", "admin_totp_since", "admin_backup_codes"}
+PROTECTED_KEYS = {"admin_password_hash", "admin_totp_secret", "admin_totp_since", "admin_backup_codes",
+                  "spotify_auth"}                      # Spotify sign-in: its own flow, never shown
 SECRET_KEYS = {"anthropic_api_key", "gemini_api_key", "ha_token", "marquee_key", "calendars", "rtsp_cameras", "camera_direct_streams", "camera_main_streams",
                "admin_password_hash", "admin_totp_secret"}
 
