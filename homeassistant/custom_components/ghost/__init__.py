@@ -4,6 +4,8 @@
   satellite (the room screens) talks to Ghost, which knows which room it's in.
 * A live link to Ghost Server, so Ghost can speak in a room ("tell the bedroom
   it's time to get up") through the satellites there.
+* ghost.water: the Rooms card's tap buttons (on for N minutes, N more, or off), so
+  Ghost Server keeps the turn-off time and shows it in sensor.ghost_watering.
 """
 from __future__ import annotations
 
@@ -14,7 +16,8 @@ import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -38,12 +41,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = link
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     link.start()
+    if not hass.services.has_service(DOMAIN, "water"):
+        async def _water(call: ServiceCall) -> None:
+            ids = call.data.get("entity_id")
+            ids = [ids] if isinstance(ids, str) else list(ids or [])
+            links = [l for l in hass.data.get(DOMAIN, {}).values() if isinstance(l, GhostLink) and l.ws is not None]
+            if not links:
+                raise HomeAssistantError("Ghost Server isn't connected")
+            for eid in ids:
+                if not str(eid).startswith("valve."):
+                    raise HomeAssistantError(f"{eid} isn't a tap")
+                await links[0].ws.send_json({"type": "water", "entity_id": eid,
+                                             "minutes": call.data.get("minutes", 15),
+                                             "add": bool(call.data.get("add", False))})
+        hass.services.async_register(DOMAIN, "water", _water)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     link: GhostLink = hass.data[DOMAIN].pop(entry.entry_id)
     await link.stop()
+    if not hass.data[DOMAIN]:
+        hass.services.async_remove(DOMAIN, "water")
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
@@ -202,6 +221,7 @@ class GhostLink:
         self.hass, self.url, self.key = hass, url.rstrip("/"), key
         self.ssl = tls.ssl_for(self.url, pem)
         self._task: asyncio.Task | None = None
+        self.ws = None
 
     def start(self) -> None:
         self._task = self.hass.async_create_background_task(self._run(), "ghost_link")
@@ -217,6 +237,7 @@ class GhostLink:
         while True:
             try:
                 async with session.ws_connect(ws_url, heartbeat=30, ssl=self.ssl) as ws:
+                    self.ws = ws
                     rooms = sorted({a for _, _, a in speakers(self.hass) if a})
                     await ws.send_json({"type": "hello", "capabilities": [],
                                         "info": {"platform": "Home Assistant", "rooms": rooms,
@@ -249,9 +270,11 @@ class GhostLink:
                         _LOGGER.warning("Ghost Server: approve this Home Assistant on the admin page (Security)")
                         delay = 30
             except asyncio.CancelledError:
+                self.ws = None
                 raise
             except Exception as e:  # noqa: BLE001 — keep reconnecting
                 _LOGGER.debug("Ghost link dropped: %s", e)
+            self.ws = None
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 

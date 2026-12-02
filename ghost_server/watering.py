@@ -61,6 +61,50 @@ def close_due(now: float | None = None) -> list[str]:
     return done
 
 
+def request(entity_id: str, mins=None, add: bool = False, now: float | None = None) -> dict:
+    """The Rooms card's water buttons (through the Ghost integration's ghost.water service):
+    on for N minutes, N more minutes (add), or off (minutes 0)."""
+    from .tools.home import _send
+    eid = str(entity_id or "")
+    if not eid.startswith("valve."):
+        raise ValueError("not a tap")
+    now = now or time.time()
+    try:
+        m = int(float(mins)) if mins is not None else DEFAULT_MINUTES
+    except (TypeError, ValueError):
+        m = DEFAULT_MINUTES
+    if m <= 0:
+        _send("valve", "close_valve", {"entity_id": eid})
+        closed(eid)
+    else:
+        due = dict(store.get(KEY) or {})
+        start = max(float(due.get(eid) or 0), now) if add else now
+        left = min((start - now) / 60 + m, MAX_MINUTES)
+        if not add or eid not in due:
+            _send("valve", "open_valve", {"entity_id": eid})
+        opened(eid, left, now)
+    publish(force=True)
+    return {"close_at": (store.get(KEY) or {}).get(eid)}
+
+
+_published: dict = {"sig": None, "at": 0.0}
+
+
+def publish(force: bool = False) -> None:
+    """Show the turn-off times in Home Assistant (sensor.ghost_watering) so the Rooms card can count down.
+    Sent when they change, and every 10 minutes in case Home Assistant restarted."""
+    from .tools.home import _req
+    due = {e: round(float(t)) for e, t in (store.get(KEY) or {}).items()}
+    sig = repr(sorted(due.items()))
+    if not force and sig == _published["sig"] and time.time() - _published["at"] < 600:
+        return
+    _req("POST", "/api/states/sensor.ghost_watering", json={
+        "state": str(len(due)),
+        "attributes": {"friendly_name": "Ghost watering", "icon": "mdi:sprinkler-variant",
+                       "close_at": due, "default_minutes": DEFAULT_MINUTES}})
+    _published.update(sig=sig, at=time.time())
+
+
 def notice(states: list[dict], now: float | None = None) -> None:
     """A tap turned on anywhere else (the Rooms card, the Tuya app) gets the same turn-off time;
     one turned off by hand is forgotten."""
@@ -213,6 +257,10 @@ def check() -> None:
         log.warning("watering schedule: %s", e)
     notice(_states())
     close_due()
+    try:
+        publish()
+    except Exception as e:  # noqa: BLE001 — the countdown is a nicety
+        log.debug("couldn't publish watering times: %s", e)
 
 
 async def valve_loop() -> None:

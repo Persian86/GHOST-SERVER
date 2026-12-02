@@ -105,3 +105,26 @@ def test_watering_by_voice(tmp_path, monkeypatch):
     assert "sprinklers at 06:00 for 20 minutes, weekdays" in out
     assert "06:00" in tools.run("watering_schedule", {}, tools.Ctx())
     assert "Removed 1" in tools.run("watering_schedule", {"action": "remove", "time": "6:00"}, tools.Ctx())
+
+
+def test_rooms_card_buttons_on_more_and_off(tmp_path, monkeypatch):
+    state, sent = setup(tmp_path, monkeypatch)
+    posted = []
+    monkeypatch.setattr(home, "_req", lambda m, p, **kw: posted.append((p, kw.get("json"))))
+    eid = "valve.garden_dual_outlet_irrigation_timer_channel_1_valve"
+    t0 = 1_000_000.0
+    watering.request(eid, 5, now=t0)
+    assert sent[-1] == ("valve", "open_valve", eid) and store.get(watering.KEY)[eid] == t0 + 300
+    n = len(sent)
+    watering.request(eid, 10, add=True, now=t0 + 60)        # +10 min: no second "open"
+    assert len(sent) == n and store.get(watering.KEY)[eid] == t0 + 300 + 600
+    assert posted[-1][0] == "/api/states/sensor.ghost_watering"
+    assert posted[-1][1]["attributes"]["close_at"] == {eid: round(t0 + 900)}
+    watering.request(eid, 0, now=t0 + 120)
+    assert sent[-1] == ("valve", "close_valve", eid) and not store.get(watering.KEY)
+    assert posted[-1][1]["state"] == "0"
+    try:
+        watering.request("switch.kettle", 5)
+        assert False
+    except ValueError:
+        pass

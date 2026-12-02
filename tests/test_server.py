@@ -1442,11 +1442,13 @@ def test_speaker_music_reaches_the_right_echo(server, admin, tmp_path):
 def test_ha_component_music_command_and_echo_choice():
     import importlib.util, sys, types
     for name in ("homeassistant", "homeassistant.config_entries", "homeassistant.const", "homeassistant.core",
-                 "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
+                 "homeassistant.exceptions", "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
         sys.modules.setdefault(name, types.ModuleType(name))
     sys.modules["homeassistant.config_entries"].ConfigEntry = object
     sys.modules["homeassistant.const"].Platform = types.SimpleNamespace(CONVERSATION="conversation")
     sys.modules["homeassistant.core"].HomeAssistant = object
+    sys.modules["homeassistant.core"].ServiceCall = object
+    sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
     for sub in ("area_registry", "device_registry", "entity_registry"):
         setattr(sys.modules["homeassistant.helpers"], sub, types.ModuleType(sub))
     sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = None
