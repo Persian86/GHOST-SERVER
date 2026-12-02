@@ -372,12 +372,22 @@ static void animate(lv_timer_t *timer)
     // Night mode: after 10 quiet minutes the backlight dims and Ghost sleeps
     // (eyes shut, no movement). The wake word keeps listening; a touch or
     // "Hey Ghost" wakes it. Brightness changes only on the transition.
-    bool asleep=ghost_sleepy(current==IDLE,(int64_t)lv_display_get_inactive_time(NULL),(now-busy_at)/1000);
+    // An error left on screen ("Tap to retry", "Connection lost") counts as resting too: the
+    // wake word still listens there, and before 0.3.22 it kept the backlight at full all night.
+    bool resting=current==IDLE || current==ERROR_STATE;
+    static int64_t used_at;
+    if(!resting) used_at=now;
+    bool asleep=ghost_sleepy(resting,(int64_t)lv_display_get_inactive_time(NULL),(now-used_at)/1000);
     // Bright while in use or just touched / woken, dim when nobody's using it, lowest asleep.
     static int shown_light=-1;
-    int light=ghost_brightness_step(shown_light,ghost_brightness(current==IDLE,
-        (int64_t)lv_display_get_inactive_time(NULL),(now-busy_at)/1000));
-    if(light!=shown_light) {bsp_display_brightness_set(light);shown_light=light;}
+    int light=ghost_brightness_step(shown_light,ghost_brightness(resting,
+        (int64_t)lv_display_get_inactive_time(NULL),(now-used_at)/1000));
+    if(light!=shown_light) {
+        bsp_display_brightness_set(light);
+        if(shown_light<0 || light==GHOST_BRIGHT_ON || light==GHOST_BRIGHT_DIM || light==GHOST_BRIGHT_SLEEP)
+            ESP_LOGI("ghost_light","Backlight %d%% (state %d)",light,current);
+        shown_light=light;
+    }
     static int shown_blink=-1,shown_gx=99,shown_gy=99,shown_brow=99;
     int blink=256-(int)lroundf(f.blink*240);
     // Ease the happy squint in and out (~0.25 s) instead of snapping, which
