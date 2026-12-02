@@ -42,3 +42,35 @@ def test_backup(tmp_path):
     assert run(tmp_path, KEEP="1").returncode == 0
     assert len(list((tmp_path / "out").glob("ghost-*.tar.gz"))) == 1, "older backups rotated out"
     assert run(tmp_path, COPY_TO=str(tmp_path / "missing")).returncode == 2
+
+
+def test_daily_seven_and_monthly_full_six(tmp_path):
+    g = tmp_path / "ghost"
+    (g / "ghost-server").mkdir(parents=True)
+    sqlite3.connect(g / "ghost-server" / "ghost.db").execute("create table t(x)")
+    (g / "homeassistant").mkdir()
+    (g / "homeassistant" / "configuration.yaml").write_text("homeassistant:")
+    h = sqlite3.connect(g / "homeassistant" / "home-assistant_v2.db"); h.execute("create table states(x)"); h.commit(); h.close()
+    out = tmp_path / "out"
+    assert run(tmp_path).returncode == 0
+    daily = list(out.glob("ghost-*.tar.gz")); monthly = list((out / "monthly").glob("ghost-full-*.tar.gz"))
+    assert len(daily) == 1 and len(monthly) == 1
+    with tarfile.open(daily[0]) as t:
+        assert not any("home-assistant_v2" in n for n in t.getnames())        # nightly: small
+    with tarfile.open(monthly[0]) as t:
+        assert "./homeassistant/home-assistant_v2.db" in t.getnames()          # monthly: full
+    # a second run the same month makes no second monthly
+    assert run(tmp_path).returncode == 0
+    assert len(list((out / "monthly").glob("ghost-full-*.tar.gz"))) == 1
+    # older backups pile up, then rotate down to 7 daily and 6 monthly
+    for i in range(10):
+        (out / f"ghost-2000-01-{i + 1:02d}_0000.tar.gz").write_bytes(b"x")
+        os.utime(out / f"ghost-2000-01-{i + 1:02d}_0000.tar.gz", (946684800 + i, 946684800 + i))
+    for i in range(8):
+        f = out / "monthly" / f"ghost-full-1999-{i + 1:02d}-01_0000.tar.gz"
+        f.write_bytes(b"x"); os.utime(f, (915148800 + i, 915148800 + i))
+    for f in (out / "monthly").glob(f"ghost-full-{monthly[0].name[11:18]}-*"):
+        f.unlink()                                                             # a new month starts
+    assert run(tmp_path).returncode == 0
+    assert len(list(out.glob("ghost-*.tar.gz"))) == 7
+    assert len(list((out / "monthly").glob("ghost-full-*.tar.gz"))) == 6
