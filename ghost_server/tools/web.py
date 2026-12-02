@@ -65,10 +65,10 @@ def web_search(args: dict, ctx: Ctx) -> str:
             + "\n".join(f"- {r['title']}: {r['body'][:220]} ({r['url']})" for r in rows)) if rows else "No results."
 
 
-def weather_text(city: str) -> str:
+def weather_text(city: str, loc: dict | None = None) -> str:
     import httpx
     from ..weather_location import resolve_weather_location, weather_location_label
-    loc = resolve_weather_location(city)
+    loc = loc or resolve_weather_location(city)
     if loc is None:
         return f"I couldn't find {city}."
     f = httpx.get("https://api.open-meteo.com/v1/forecast", timeout=6, params={
@@ -97,11 +97,49 @@ def weather_text(city: str) -> str:
 
 
 @tool("weather", """Current weather and forecast: temperature, feels-like, humidity, wind, UV, rain chance,
-      today and tomorrow. Leave city empty for home. For somewhere else, give the town with its state or
+      today and tomorrow. Leave city empty for home (on a phone that's away from home, it's where the phone is);
+      city 'here' = where the phone is now. For somewhere else, give the town with its state or
       country ('Bendigo, VIC', 'Paris, France').""",
       {"type": "OBJECT", "properties": {"city": {"type": "STRING"}}})
 def weather(args: dict, ctx: Ctx) -> str:
-    return weather_text(str(args.get("city") or store.get("city") or "Melbourne"))
+    city = str(args.get("city") or "").strip()
+    here = city.lower() in HERE_WORDS
+    if not city or here:
+        loc = where_you_are(ctx, always=here)
+        if loc:
+            return weather_text("", loc)
+    return weather_text(city if city and not here else str(store.get("city") or "Melbourne"))
+
+
+HERE_WORDS = {"here", "where i am", "my location", "current location", "near me", "where i am now", "this place"}
+AWAY_KM = 15     # further than this from home, "the weather" means where your phone is
+
+
+def where_you_are(ctx: Ctx, always: bool = False) -> dict | None:
+    """Where the asking phone's owner is (their Home Assistant person), when they're away from
+    home — or always, for "the weather here". None for other devices, or when it isn't known."""
+    if not store.get("tracking_enabled") or not store.get("ha_token"):
+        return None
+    dev = store.device(ctx.device_id) if ctx.device_id else None
+    if not dev or dev["kind"] != "phone":
+        return None
+    from .. import tracking
+    try:
+        states = tracking._ha("GET", "/api/states").json()
+    except Exception:  # noqa: BLE001
+        return None
+    first = str(dev["name"] or "").split(" ")[0]
+    person = (tracking.find_person(first, states) if first else None) or \
+        (tracking.find_person(str(store.get("owner_name") or ""), states) if store.get("owner_name") else None)
+    pos = tracking.position(person) if person else None
+    if not pos:
+        return None
+    home = tracking.home_point(states)
+    if not always and (not home or tracking.distance_km(home, pos) < AWAY_KM):
+        return None
+    place = tracking.place_name(*pos)
+    suburb = place.split(",")[-1].strip() if place else ""
+    return {"name": suburb or "where you are", "latitude": pos[0], "longitude": pos[1]}
 
 
 @tool("fires_near_me", """Bushfires, grass fires, flooding and official emergency warnings (Advice, Watch and Act,

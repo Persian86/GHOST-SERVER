@@ -108,3 +108,31 @@ def test_weather_says_humidity_wind_and_uv(monkeypatch):
     monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, request=httpx.Request("GET", url), json=forecast))
     out = web.weather_text("Sunbury")
     assert "humidity 58%" in out and "feels like 21°" in out and "wind 14 km/h gusting 30" in out and "UV up to 9" in out
+
+
+def test_weather_follows_your_phone_when_you_are_away(monkeypatch, tmp_path):
+    from ghost_server import store, tracking
+    from ghost_server.tools import Ctx, web
+    store.init(tmp_path / "w.db")
+    store.put("tracking_enabled", True); store.put("ha_token", "t")
+    store.x("INSERT INTO devices (id, name, kind, key_hash, created_at) VALUES ('p1','Adam Phone','phone','k',0)")
+    store.x("INSERT INTO devices (id, name, kind, key_hash, created_at) VALUES ('t1','Kitchen Tablet','tablet','k2',0)")
+    pos = {"lat": -36.76, "lon": 144.28}            # Bendigo, ~110 km from home
+    states = lambda: [{"entity_id": "zone.home", "state": "0", "attributes": {"latitude": -37.58, "longitude": 144.73}},
+                      {"entity_id": "person.adam", "state": "not_home",
+                       "attributes": {"friendly_name": "Adam", "latitude": pos["lat"], "longitude": pos["lon"]}}]
+    monkeypatch.setattr(tracking, "_ha", lambda *a, **k: type("R", (), {"json": staticmethod(states)})())
+    monkeypatch.setattr(tracking, "place_name", lambda lat, lon: "Pall Mall, Bendigo")
+    asked = []
+    monkeypatch.setattr(web, "weather_text", lambda city, loc=None: asked.append((city, loc)) or "ok")
+    web.weather({}, Ctx(device_id="p1"))
+    assert asked[-1][1]["name"] == "Bendigo" and asked[-1][1]["latitude"] == -36.76
+    web.weather({}, Ctx(device_id="t1"))                          # the kitchen tablet: home
+    assert asked[-1][1] is None
+    pos.update(lat=-37.57, lon=144.72)                            # back home
+    web.weather({}, Ctx(device_id="p1"))
+    assert asked[-1][1] is None
+    web.weather({"city": "here"}, Ctx(device_id="p1"))            # "the weather here" always uses the phone
+    assert asked[-1][1]["latitude"] == -37.57
+    web.weather({"city": "Paris, France"}, Ctx(device_id="p1"))
+    assert asked[-1] == ("Paris, France", None)
