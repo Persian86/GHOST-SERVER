@@ -20,6 +20,7 @@ SRC="$GHOST_DIR/src"
 DATA="$GHOST_DIR/ghost-server"
 STATUS="$DATA/update_status.json"
 REQUEST="$DATA/update_request"
+BUILT=/var/lib/ghost-update/built     # the commit the running Ghost was built from (root only)
 
 status() {   # state, message
     # $DATA is the container's /data: anything there could be a planted symlink. Write in a root-only
@@ -75,13 +76,17 @@ run_update() {
         cp -r "$comp_src/." "$comp_dst/"
         docker restart homeassistant >/dev/null || true
     fi
-    if [ "$before" = "$after" ] && [ "${FORCE:-}" != 1 ]; then
+    # Up to date only if the running Ghost was built from this code. A pull done by hand (or a
+    # rebuild that failed last time) leaves new code downloaded but not running.
+    local built=""; [ -r "$BUILT" ] && built=$(cat "$BUILT")
+    if [ "$before" = "$after" ] && [ "$built" = "$after" ] && [ "${FORCE:-}" != 1 ]; then
         status done "Already up to date."
         exit 0
     fi
     status running "Rebuilding Ghost Server (about a minute)…"
     cd "$GHOST_DIR"
     if docker compose up -d --build ghost-server >/var/log/ghost-update.log 2>&1; then
+        mkdir -p "$(dirname "$BUILT")" && echo "$after" > "$BUILT"
         status done "Updated."
     else
         status failed "The rebuild failed; see /var/log/ghost-update.log on the AI PC."
