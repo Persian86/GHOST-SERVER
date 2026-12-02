@@ -59,6 +59,20 @@ bool ghost_sleepy(bool idle, int64_t ms_since_touch, int64_t ms_since_busy)
     return idle && ms_since_touch >= GHOST_SLEEP_MS && ms_since_busy >= GHOST_SLEEP_MS;
 }
 
+int ghost_brightness(bool idle, int64_t ms_since_touch, int64_t ms_since_busy)
+{
+    if (ghost_sleepy(idle, ms_since_touch, ms_since_busy)) return GHOST_BRIGHT_SLEEP;
+    if (!idle || ms_since_touch < GHOST_DIM_MS || ms_since_busy < GHOST_DIM_MS) return GHOST_BRIGHT_ON;
+    return GHOST_BRIGHT_DIM;
+}
+
+int ghost_brightness_step(int shown, int target)
+{
+    if (shown < 0 || target >= shown) return target;
+    int next = shown - 3;
+    return next < target ? target : next;
+}
+
 int16_t ghost_wake_gain(int32_t sample)
 {
     int32_t v = sample * 2;

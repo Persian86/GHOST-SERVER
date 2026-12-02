@@ -373,8 +373,11 @@ static void animate(lv_timer_t *timer)
     // (eyes shut, no movement). The wake word keeps listening; a touch or
     // "Hey Ghost" wakes it. Brightness changes only on the transition.
     bool asleep=ghost_sleepy(current==IDLE,(int64_t)lv_display_get_inactive_time(NULL),(now-busy_at)/1000);
-    static bool shown_asleep=false;
-    if(asleep!=shown_asleep) {bsp_display_brightness_set(asleep?8:75);shown_asleep=asleep;}
+    // Bright while in use or just touched / woken, dim when nobody's using it, lowest asleep.
+    static int shown_light=-1;
+    int light=ghost_brightness_step(shown_light,ghost_brightness(current==IDLE,
+        (int64_t)lv_display_get_inactive_time(NULL),(now-busy_at)/1000));
+    if(light!=shown_light) {bsp_display_brightness_set(light);shown_light=light;}
     static int shown_blink=-1,shown_gx=99,shown_gy=99,shown_brow=99;
     int blink=256-(int)lroundf(f.blink*240);
     // Ease the happy squint in and out (~0.25 s) instead of snapping, which
@@ -1010,7 +1013,7 @@ void app_main(void)
     bsp_display_cfg_t display_cfg={.lvgl_port_cfg=ESP_LVGL_PORT_INIT_CONFIG()};
     display_cfg.lvgl_port_cfg.task_affinity=0;
     if(!bsp_display_start_with_config(&display_cfg)) return;
-    bsp_display_brightness_set(75);
+    bsp_display_brightness_set(GHOST_BRIGHT_ON);
     commands=xQueueCreate(4,sizeof(int));
     playback=xRingbufferCreate(64000,RINGBUF_TYPE_BYTEBUF);
     if(!commands || !playback) return;

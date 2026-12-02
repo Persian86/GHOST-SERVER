@@ -33,6 +33,17 @@ bool ghost_controls_visible(bool busy, int64_t ms_since_touch, int64_t ms_since_
 #define GHOST_SLEEP_MS 600000
 bool ghost_sleepy(bool idle, int64_t ms_since_touch, int64_t ms_since_busy);
 
+// Backlight: full while in use (a conversation, "Hey Ghost", a touch), dimmed after
+// GHOST_DIM_MS idle so the screen isn't glaring in a dark room, lowest once asleep.
+#define GHOST_DIM_MS 45000
+#define GHOST_BRIGHT_ON 90
+#define GHOST_BRIGHT_DIM 18
+#define GHOST_BRIGHT_SLEEP 5
+int ghost_brightness(bool idle, int64_t ms_since_touch, int64_t ms_since_busy);
+// One frame's step from the shown brightness toward the target: up at once (waking
+// must feel instant), down gently over about a second.
+int ghost_brightness_step(int shown, int target);
+
 // The wake recognizer's copy of the microphone: a fixed 2x boost (6 dB),
 // clipped. At 1 m "Hey Ghost" reached the recognizer at only ~-29 dBFS.
 int16_t ghost_wake_gain(int32_t sample);

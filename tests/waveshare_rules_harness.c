@@ -55,6 +55,16 @@ int main(void)
     assert(!ghost_sleepy(true, GHOST_SLEEP_MS, GHOST_SLEEP_MS - 1));
     assert(!ghost_sleepy(false, GHOST_SLEEP_MS * 9, GHOST_SLEEP_MS * 9));
     assert(ghost_sleepy(true, GHOST_SLEEP_MS, GHOST_SLEEP_MS));
+    // Backlight: bright in use or just touched, dim when idle a while, lowest asleep.
+    assert(ghost_brightness(false, 0, 0) == GHOST_BRIGHT_ON);                    // talking
+    assert(ghost_brightness(true, 1000, GHOST_DIM_MS) == GHOST_BRIGHT_ON);       // just touched
+    assert(ghost_brightness(true, GHOST_DIM_MS, 1000) == GHOST_BRIGHT_ON);       // just finished talking
+    assert(ghost_brightness(true, GHOST_DIM_MS, GHOST_DIM_MS) == GHOST_BRIGHT_DIM);
+    assert(ghost_brightness(true, GHOST_SLEEP_MS, GHOST_SLEEP_MS) == GHOST_BRIGHT_SLEEP);
+    assert(ghost_brightness_step(GHOST_BRIGHT_DIM, GHOST_BRIGHT_ON) == GHOST_BRIGHT_ON);   // wakes instantly
+    assert(ghost_brightness_step(GHOST_BRIGHT_ON, GHOST_BRIGHT_DIM) == GHOST_BRIGHT_ON - 3); // fades down
+    assert(ghost_brightness_step(GHOST_BRIGHT_DIM + 1, GHOST_BRIGHT_DIM) == GHOST_BRIGHT_DIM);
+    assert(ghost_brightness_step(-1, GHOST_BRIGHT_DIM) == GHOST_BRIGHT_DIM);
     // Wake gain doubles and clips without wrapping.
     assert(ghost_wake_gain(1000) == 2000 && ghost_wake_gain(-1000) == -2000);
     assert(ghost_wake_gain(20000) == 32767 && ghost_wake_gain(-20000) == -32768);
