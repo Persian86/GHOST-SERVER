@@ -33,7 +33,7 @@ Frigate stops answering for 3 minutes, Guard goes back to watching the cameras b
 3. **Start Frigate:**
    `cp /opt/ghost/src/docker-compose.frigate.yml /opt/ghost/docker-compose.override.yml && cd /opt/ghost && docker compose up -d frigate`
 4. **Get the first password:** run `docker logs frigate 2>&1 | grep -i -A2 password` to see Frigate's admin password.
-   Log in at `https://192.168.80.165:8971` (accept the certificate warning) and change it.
+   Log in at `https://<AI PC>:8971` (accept the certificate warning) and change it.
 5. **Admin page → Frigate:** tick **Use Frigate for Guard mode**, add the family cars (`Adam's car = ABC123`),
    then click **Send camera setup to Frigate**. Frigate restarts with the cameras in about a minute.
 6. **Faces:** on Frigate's page, open **Face Library**, add each person with the *same name Ghost uses*, and
