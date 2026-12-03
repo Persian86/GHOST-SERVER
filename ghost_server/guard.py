@@ -49,20 +49,26 @@ from . import cameras, config, store, watcher
 POLL_SECONDS = 2.0
 FEED_FPS = 2                # live-video cameras: pictures a second decoded for guard mode
 RECHECK_SECONDS = 20        # look for people now and then even without movement (someone standing still)
-PERSON_SCORE = 0.55         # YOLOX person confidence
+PERSON_SCORE = 0.62         # YOLOX person confidence (0.55 let shadows, bins and plants through at night)
 MIN_PERSON_PX = 48          # ignore people shorter than this (far away, a few pixels)
 SAME_PERSON = 0.60          # appearance-print cosine similarity for "the same person"
 TRACK_FORGET = 15 * 60      # a track not seen for this long is closed
-CONFIRM_HITS = 2            # frames a stranger must be seen in before an alert (no one-frame ghosts)
+CONFIRM_HITS = 3            # frames a stranger must be seen in before an alert (no one-frame ghosts)
+CONFIRM_SECONDS = 1.5       # …spread over at least this long, so a face has a few chances to be recognised
+PERSON_MOVE = 0.20          # a real person moves: their box shifts by this much of its height (or grows/shrinks)
+FAMILY_LOOK_SAME = 0.66     # appearance-print match to someone recognised by face earlier today (same clothes)
+FAMILY_LOOK_KEEP = 12 * 3600
 REALERT_SAME_CAMERA = 10 * 60
 AUTO_CHECK_SECONDS = 60
-VEHICLE_SCORE = 0.50        # YOLOX vehicle confidence
+VEHICLE_SCORE = 0.55        # YOLOX vehicle confidence
 MIN_VEHICLE_PX = 40         # ignore vehicles shorter than this
 VEHICLE_KINDS = {2: "car", 3: "motorbike", 5: "bus", 7: "truck"}     # COCO classes
 VEHICLE_SAME = 0.30         # box overlap (IoU) for "the same vehicle" between looks
 VEHICLE_STILL = 0.85        # overlap above this means it hasn't moved
 VEHICLE_SETTLE = 8          # s a new vehicle must stand still before it's reported (traffic drives past)
 VEHICLE_FORGET = 20 * 60    # a vehicle not seen for this long has gone
+VEHICLE_TRAVEL = 0.40       # it arrived only if it was seen somewhere else first: overlap with where it was
+                            # first seen below this. A parked car the detector only now noticed never moved.
 
 MODELS = {
     "people": ("object_detection_yolox_2022nov.onnx",
@@ -212,6 +218,8 @@ class Track:
     alerted_at: dict = field(default_factory=dict)      # camera → when we last told the household
     route: list = field(default_factory=list)           # [(time, camera)]
     description: str = ""
+    first_box: dict = field(default_factory=dict)       # camera → where they were first seen there
+    moving: bool = False                                # seen moving (statues, bins and shadows never do)
 
     def blend(self, emb: list[float]) -> None:
         m = [0.8 * a + 0.2 * b for a, b in zip(self.emb, emb)]
@@ -255,6 +263,41 @@ class Tracks:
 tracks = Tracks()
 
 
+_family_looks: list[tuple[list[float], str, float]] = []     # (appearance print, name, when) — today's clothes
+_looks_lock = threading.Lock()
+
+
+def remember_family_look(emb: list[float], name: str, now: float) -> None:
+    """Someone recognised by face: remember what they're wearing, so they're family from behind too."""
+    with _looks_lock:
+        _family_looks[:] = [x for x in _family_looks if now - x[2] < FAMILY_LOOK_KEEP][-40:]
+        if not any(n == name and _cos(e, emb) > 0.92 for e, n, _ in _family_looks):
+            _family_looks.append((list(emb), name, now))
+
+
+def family_by_look(emb: list[float], now: float) -> str:
+    with _looks_lock:
+        best, score = "", FAMILY_LOOK_SAME
+        for e, n, at in _family_looks:
+            if now - at < FAMILY_LOOK_KEEP:
+                c = _cos(e, emb)
+                if c >= score:
+                    best, score = n, c
+        return best
+
+
+def _shifted(a: list, b: list) -> bool:
+    """Has a person's box moved (walking) or changed size (coming closer / going away)?"""
+    if not a or not b:
+        return False
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    h = max(ah, bh, 1)
+    dx = abs((ax + aw / 2) - (bx + bw / 2))
+    dy = abs((ay + ah / 2) - (by + bh / 2))
+    return (dx * dx + dy * dy) ** 0.5 >= PERSON_MOVE * h or abs(ah - bh) >= PERSON_MOVE * h
+
+
 def _iou(a: list, b: list) -> float:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -276,6 +319,8 @@ class Vehicle:
     still_since: float                  # when it last moved; parked once this is VEHICLE_SETTLE old
     hits: int = 1
     baseline: bool = False              # already there when Guard started looking at this camera
+    first_box: list = field(default_factory=list)
+    travelled: bool = False             # seen driving in, not just noticed where it's parked
     reported: bool = False
     description: str = ""
 
@@ -314,15 +359,17 @@ class Vehicles:
                         best, best_iou = v, o
                 if best is None:
                     best = Vehicle(self._next, cam, d.get("kind", "vehicle"), list(d["box"]), now, now, now,
-                                   baseline=first_look)
+                                   baseline=first_look, first_box=list(d["box"]))
                     self._next += 1
                     self.items.append(best)
                 else:
                     if best_iou < VEHICLE_STILL:           # still moving (pulling in, or driving past)
                         best.still_since = now
                     best.box, best.last_seen, best.hits = list(d["box"]), now, best.hits + 1
+                    if _iou(best.first_box, best.box) < VEHICLE_TRAVEL:
+                        best.travelled = True
                 used.add(best.id)
-                if (not best.baseline and not best.reported and best.hits >= 2
+                if (not best.baseline and not best.reported and best.travelled and best.hits >= 2
                         and now - best.still_since >= VEHICLE_SETTLE):
                     best.reported = True
                     news.append((best, d))
@@ -399,7 +446,7 @@ def state() -> dict:
         out = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v) for k, v in _status.items()}
     out["people"] = [{"id": t.id, "family": t.family, "first_seen": t.first_seen, "last_seen": t.last_seen,
                       "route": [c for _, c in t.route], "description": t.description}
-                     for t in tracks.items if not t.family and t.hits >= CONFIRM_HITS]
+                     for t in tracks.items if not t.family and t.alerted_at]
     out["vehicles"] = [{"id": v.id, "camera": v.cam, "kind": v.kind, "first_seen": v.first_seen,
                         "last_seen": v.last_seen, "description": v.description}
                        for v in vehicles.items if v.reported]
@@ -423,6 +470,8 @@ def start(by: str = "", auto: bool = False, reason: str = "") -> dict:
     """Turn Guard mode on (idempotent). reason: manual | away | night. Returns the state."""
     reason = reason or ("away" if auto else "manual")
     global _stop
+    if not auto:
+        store.put(SNOOZE, None)                      # on by hand: any earlier "leave it off" is over
     with _state_lock:
         if _status["on"]:
             return dict(_status)
@@ -448,9 +497,17 @@ def start(by: str = "", auto: bool = False, reason: str = "") -> dict:
     return state()
 
 
-def stop(by: str = "", announce: bool = True) -> dict:
+SNOOZE = "guard_snooze"      # turned off by hand: the automatic rule that was on stays off until things change
+
+
+def stop(by: str = "", announce: bool = True, manual: bool = True) -> dict:
+    """manual: someone turned it off (voice, app, admin page). The automatic rules then leave it off until
+    their situation changes: the night guard until the next night, "everyone left" until someone's home."""
     with _state_lock:
         was = _status["on"]
+        why = _status.get("reason") or ""
+        if manual:
+            store.put(SNOOZE, {"at": time.time(), "want": ""})
         _stop.set()
         _status.update(on=False, auto=False, reason="")
         store.put("guard_on", None)
@@ -458,8 +515,10 @@ def stop(by: str = "", announce: bool = True) -> dict:
     modes.broadcast()
     if was and announce:
         n = _status.get("sightings", 0)
+        later = (" I won't turn the night guard back on until tomorrow night." if manual and why == "night" else
+                 " I'll leave it off until someone's been home and everyone leaves again." if manual and why == "away" else "")
         _announce("Guard mode is off." + (f" I reported {n} sighting{'s' if n != 1 else ''} while it was on." if n else
-                                          " Nobody I didn't recognise came by."), quiet=True)
+                                          " Nobody I didn't recognise came by.") + later, quiet=True)
     return state()
 
 
@@ -605,14 +664,21 @@ def consider(cam: cameras.Cam, frame: bytes, now: float | None = None) -> list[T
     for p in found.get("people", []):
         t, new, moved = tracks.see(cam.name, p["emb"], now)
         touched.append(t)
+        box = p.get("box") or []
+        first = t.first_box.setdefault(cam.id, list(box))
+        if moved or _shifted(first, box):
+            t.moving = True
         if not t.family:
-            name = family_name(p["crop"]) if p.get("crop") else ""
+            name = (family_name(p["crop"]) if p.get("crop") else "") or family_by_look(p["emb"], now)
             if name:
                 t.family = name                       # family from now on: no more reports about this track
-                continue
-        else:
+        if t.family:
+            if p.get("crop") and family_name(p["crop"]) == t.family:
+                remember_family_look(p["emb"], t.family, now)
             continue
-        if t.hits < CONFIRM_HITS:
+        # A stranger is only news once they've been seen several times over a second or two (time for a
+        # face to be recognised), and moving: shadows, bins, plants and coats on chairs don't walk.
+        if t.hits < CONFIRM_HITS or now - t.first_seen < CONFIRM_SECONDS or not t.moving:
             continue
         if not t.alerted_at:                                          # first time: a stranger
             report(t, cam, frame, p.get("crop", b""), False, now)
@@ -758,15 +824,25 @@ def auto_tick(states: list[dict] | None = None, now: float | None = None) -> str
             return ""                                  # keep guarding until we know someone's back
         away = False
     want = "away" if away else "night" if s["night"] and in_night(now, s) else ""
+    snooze = store.get(SNOOZE)
+    if isinstance(snooze, dict) and not on:
+        if not want:
+            store.put(SNOOZE, None)                    # that situation is over: the rules apply again
+        elif snooze.get("want") in ("", None) or snooze.get("want") == want:
+            if snooze.get("want") != want:
+                store.put(SNOOZE, {**snooze, "want": want})
+            return ""                                  # turned off by hand: stay off
+        else:
+            store.put(SNOOZE, None)                    # something new (night guard → everyone left): act on it
     if on and want == reason:
         return ""
     if not want:
         if on:
-            stop("Someone came home" if reason == "away" else "Night guard finished")
+            stop("Someone came home" if reason == "away" else "Night guard finished", manual=False)
             return "off"
         return ""
     if on:
-        stop("Switching guard", announce=False)          # e.g. home at 1am: from every camera to the night cameras
+        stop("Switching guard", announce=False, manual=False)          # e.g. home at 1am: from every camera to the night cameras
     start("Everyone left home" if want == "away" else "Night guard", auto=True, reason=want)
     if want == "away":
         _ha_notify("Ghost guard", "Everyone's left home, so Guard mode is on.")
