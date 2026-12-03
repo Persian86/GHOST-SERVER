@@ -21,7 +21,7 @@ import json
 import re
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import cameras, store
 
@@ -81,6 +81,13 @@ def slug(name: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", name.lower())).strip("_") or "camera"
 
 
+def for_frigate(url: str) -> str:
+    """Frigate URL-encodes the camera password itself (escape_special_characters), so hand it the
+    password plain: an already-encoded one (%21…) would be encoded twice and the camera says 401."""
+    m = re.match(r"^(rtsps?://)([^:/@]+):([^@]*)@(.*)$", url)
+    return f"{m.group(1)}{m.group(2)}:{unquote(m.group(3))}@{m.group(4)}" if m else url
+
+
 def managed(cams: list | None = None) -> dict:
     """The parts of Frigate's config Ghost looks after. Everything else (zones, masks, motion
     settings, users) is Adam's, set on Frigate's page, and is kept when Ghost sends an update."""
@@ -96,7 +103,7 @@ def managed(cams: list | None = None) -> dict:
             name += "_2"
         names[name] = cam.name
         cfg_cams[name] = {
-            "ffmpeg": {"inputs": [{"path": detect, "roles": ["detect"]}]},
+            "ffmpeg": {"inputs": [{"path": for_frigate(detect), "roles": ["detect"]}]},
             "detect": {"enabled": True, "width": 1280, "height": 720, "fps": 5},
         }
     known = plates()
@@ -142,6 +149,8 @@ def build(existing_yaml: str = "", cams: list | None = None) -> tuple[str, dict]
                          "Cameras card first: Frigate reads the cameras' own streams.")
     previous = set(camera_names())
     cfg = _merge(old, m["config"])
+    cfg["detectors"] = m["config"]["detectors"]         # only the graphics card (Frigate's starter file adds others)
+    cfg["model"] = m["config"]["model"]
     for name in list((cfg.get("cameras") or {})):
         if name in previous and name not in m["names"]:
             del cfg["cameras"][name]                   # a camera Ghost set up earlier that's gone now
