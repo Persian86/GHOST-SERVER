@@ -86,7 +86,7 @@ static void wake_settings_tap(lv_event_t *event)
 {
     if(busy || !ghost_wake_ready()) return;
     header("Wake sensitivity",back_page);
-    label(panel,"Hey Ghost - experimental local detection",20,75,440);
+    label(panel,"Hey Ghost - heard on this screen, nothing leaves it until it wakes",20,75,440);
     sensitivity_label=label(panel,"",20,110,440);
     lv_label_set_text_fmt(sensitivity_label,"Sensitivity: %d / 100",ghost_wake_sensitivity());
     lv_obj_t *slider=lv_slider_create(panel);lv_obj_set_pos(slider,38,169);lv_obj_set_size(slider,404,18);
@@ -306,7 +306,7 @@ static void show_networks(void)
     lv_obj_add_event_cb(volume,volume_changed,LV_EVENT_RELEASED,NULL);
     if(!ghost_audio_ready()) lv_obj_add_state(volume,LV_STATE_DISABLED);
     lv_obj_t *wake=lv_checkbox_create(panel);lv_obj_set_pos(wake,20,190);
-    lv_checkbox_set_text(wake,ghost_wake_ready()?"Hey Ghost (test)":"Hey Ghost unavailable");
+    lv_checkbox_set_text(wake,ghost_wake_ready()?"Hey Ghost":"Hey Ghost unavailable");
     lv_obj_set_style_text_font(wake,&lv_font_montserrat_16,0);
     if(ghost_wake_enabled()) lv_obj_add_state(wake,LV_STATE_CHECKED);
     if(!ghost_wake_ready()) lv_obj_add_state(wake,LV_STATE_DISABLED);

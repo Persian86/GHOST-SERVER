@@ -113,7 +113,7 @@ bool ghost_wake_init(void)
     }
     if(boot_guard(0)!=ESP_OK) {esp_mn_commands_free();goto failed;}
     ready=true;
-    ESP_LOGW("ghost_wake","Local Hey Ghost phrase recognizer ready (experimental); chunk=%d",chunk);
+    ESP_LOGW("ghost_wake","Local Hey Ghost phrase recognizer ready; chunk=%d",chunk);
     return true;
 failed:
     free(frame);frame=NULL;recognizer->destroy(model);model=NULL;
