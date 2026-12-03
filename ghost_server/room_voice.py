@@ -116,6 +116,26 @@ def _transcription(types):
     return {}
 
 
+def _duck(did):
+    try:
+        from . import duck
+        return duck.duck(did)
+    except Exception as exc:  # noqa: BLE001 — music staying loud must never stop an answer
+        print(f"[room-voice] couldn't turn the music down: {type(exc).__name__}", flush=True)
+        return []
+
+
+async def _unduck_after(ducking, did):
+    """Once the music was turned down (that may still be under way), turn it back up."""
+    try:
+        if not await ducking:
+            return
+        from . import duck
+        await asyncio.get_running_loop().run_in_executor(None, duck.restore, did)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[room-voice] couldn't turn the music back up: {type(exc).__name__}", flush=True)
+
+
 async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, wake=None):
     """An explicit voice session, optionally retaining context for bounded follow-ups."""
     did = row["id"]
@@ -127,6 +147,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
     _active.add(did)
     client = None
     tasks = []
+    ducking = None
     send_lock = asyncio.Lock()
 
     async def event(kind, **extra):
@@ -155,6 +176,9 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
             asyncio.get_running_loop().run_in_executor(None, follow.on_wake, did)
         original_role = access.role(did)
         original_access = bool(store.get("household_access"))
+        # Music in this room drops while Ghost listens and comes back afterwards (like an Echo).
+        # In the background: Home Assistant being slow never delays the conversation.
+        ducking = asyncio.get_running_loop().run_in_executor(None, _duck, did)
         from . import local_voice
         if local_voice.on():
             # Ghost Unplugged: Whisper → the local model → Piper, all on the AI PC.
@@ -391,6 +415,8 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         _active.discard(did)
+        if ducking is not None:
+            asyncio.ensure_future(_unduck_after(ducking, did))
         if client is not None:
             try:
                 await client.aio.aclose()

@@ -564,3 +564,24 @@ def test_stand_down_works_with_a_real_database_row(monkeypatch):
         await voice.serve(ws, real, lambda r: None, client_factory=lambda **kw: None, continuous=True, wake=12)
         assert [m for m in ws.messages if isinstance(m, dict)] == [{"type": "done", "follow_up": False, "stand_down": True}]
     asyncio.run(run())
+
+
+def test_music_goes_down_for_the_chat_and_back_up_after(monkeypatch):
+    row, _ = setup(monkeypatch)
+    from ghost_server import duck
+    calls = []
+    monkeypatch.setattr(duck, "duck", lambda did: calls.append(("down", did)) or ["media_player.kitchen_echo"])
+    monkeypatch.setattr(duck, "restore", lambda did: calls.append(("up", did)))
+
+    async def run():
+        ws = Socket(); cloud = Cloud(ws)
+        async def start(**kwargs):
+            await ws.queue.put({"type": "websocket.disconnect"})
+        cloud.send_realtime_input = start
+        await voice.serve(ws, row, lambda r: None, client_factory=lambda **kw: cloud)
+        for _ in range(50):
+            if ("up", "room") in calls:
+                break
+            await asyncio.sleep(0.01)
+    asyncio.run(run())
+    assert calls == [("down", "room"), ("up", "room")]
