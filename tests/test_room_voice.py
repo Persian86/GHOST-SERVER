@@ -546,3 +546,21 @@ def test_screen_stands_down_when_another_device_already_answered(monkeypatch):
         msgs = [m for m in ws.messages if isinstance(m, dict)]
         assert msgs == [{"type": "done", "follow_up": False, "stand_down": True}]
     asyncio.run(run())
+
+
+def test_stand_down_works_with_a_real_database_row(monkeypatch):
+    """The live server passes a sqlite3.Row (no .get): standing down must not crash and hang up."""
+    import sqlite3
+    row, _ = setup(monkeypatch)
+    from ghost_server import wake
+    db = sqlite3.connect(":memory:"); db.row_factory = sqlite3.Row
+    real = db.execute("SELECT ? AS id, ? AS name", (row["id"], "Kitchen screen")).fetchone()
+    monkeypatch.setattr(voice, "policy", lambda r: None)
+
+    async def run():
+        wake.arbiter.__init__()
+        assert await wake.arbiter.claim("phone-1", 30, window=0.01)
+        ws = Socket()
+        await voice.serve(ws, real, lambda r: None, client_factory=lambda **kw: None, continuous=True, wake=12)
+        assert [m for m in ws.messages if isinstance(m, dict)] == [{"type": "done", "follow_up": False, "stand_down": True}]
+    asyncio.run(run())
