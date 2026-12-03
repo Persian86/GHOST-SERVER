@@ -22,7 +22,11 @@ static atomic_int sensitivity=70;
 static int applied_sensitivity=-1;
 static float threshold;
 // Bump for a materially changed initializer so a repaired version can retry.
-#define WAKE_INITIALIZER_VERSION 0x00020301u
+// 0x00020302: screens stuck after an update reset them mid-start get Hey Ghost back.
+#define WAKE_INITIALIZER_VERSION 0x00020302u
+// A start cut short (a reset during an update, unplugging it) is retried; only this many in a
+// row means the recognizer itself crashes, and then the screen settles on tap-to-talk.
+#define WAKE_MAX_TRIES 3
 
 static esp_err_t boot_guard(uint32_t value)
 {
@@ -72,13 +76,19 @@ esp_err_t ghost_wake_set_enabled(bool value)
 
 bool ghost_wake_init(void)
 {
-    nvs_handle_t guard_handle;uint32_t previous=0;
+    nvs_handle_t guard_handle;uint32_t previous=0;uint8_t tries=0;
     if(nvs_open("ghost_audio",NVS_READONLY,&guard_handle)==ESP_OK) {
-        nvs_get_u32(guard_handle,"wake_guard",&previous);nvs_close(guard_handle);
+        nvs_get_u32(guard_handle,"wake_guard",&previous);nvs_get_u8(guard_handle,"wake_tries",&tries);
+        nvs_close(guard_handle);
     }
-    if(previous==WAKE_INITIALIZER_VERSION) {
-        ESP_LOGW("ghost_wake","Previous initialization failed; using tap-to-talk for this firmware");
+    tries=previous==WAKE_INITIALIZER_VERSION?tries+1:0;
+    if(tries>=WAKE_MAX_TRIES) {
+        ESP_LOGW("ghost_wake","Hey Ghost failed to start %d times in a row; using tap-to-talk",tries);
         return false;
+    }
+    if(tries) ESP_LOGW("ghost_wake","Hey Ghost's last start was cut short; trying again (%d)",tries);
+    if(nvs_open("ghost_audio",NVS_READWRITE,&guard_handle)==ESP_OK) {
+        nvs_set_u8(guard_handle,"wake_tries",tries);nvs_commit(guard_handle);nvs_close(guard_handle);
     }
     // Persist before entering third-party initialization. An unexpected panic
     // leaves this marker, so the next boot skips that initializer safely.
@@ -112,6 +122,9 @@ bool ghost_wake_init(void)
         nvs_close(handle);
     }
     if(boot_guard(0)!=ESP_OK) {esp_mn_commands_free();goto failed;}
+    if(nvs_open("ghost_audio",NVS_READWRITE,&handle)==ESP_OK) {
+        nvs_set_u8(handle,"wake_tries",0);nvs_commit(handle);nvs_close(handle);
+    }
     ready=true;
     ESP_LOGW("ghost_wake","Local Hey Ghost phrase recognizer ready (experimental); chunk=%d",chunk);
     return true;
