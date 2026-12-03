@@ -324,6 +324,9 @@
           <select data-k="door_announce"><option value="near">In the room you're in (motion sensors / where you last spoke)</option><option value="everywhere">In every room</option></select>
           <label><input type="checkbox" data-k="door_watch" style="width:auto"> Also tell me about visitors and deliveries when nobody presses the bell</label>
           <div class="status">Your phone and PC get it with the picture, the hub tablet pops up the live camera. Ask “who was at the door?” any time, or “test the doorbell”. A bell press always gets through Do Not Disturb.</div>
+          <label>Call buttons: a press opens the camera on the tablets and Ghost says it (one per line: entity = camera = what to say)</label>
+          <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.zoey_caller = Zoey Camera = Zoey's calling from her room"></textarea>
+          <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
         <div class="card"><h3>Meal planner</h3>
           <div class="status">Try: “plan dinners for the week”, “make Thursday tacos”, “what's for dinner?”, “put this week's dinners on the shopping list”, “how do I make tonight's dinner?”. Tonight's dinner shows on the kitchen tablet.</div>
