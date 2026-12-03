@@ -178,3 +178,12 @@ def test_websocket_messages_reach_guard(env, monkeypatch):
     frigate.handle({"topic": "events", "payload": json.dumps({**ev("1.0-b", "person", [0, 0, 1, 1], 0),
                                                               "after": {"id": "1.0-b", "camera": "unknown"}})})
     assert got == [("1.0-a", "Driveway")]
+
+
+def test_frigate_gets_the_camera_password_plain_and_only_the_gpu_detector(env):
+    store.put("camera_direct_streams", "Driveway = rtsp://admin:pa%21ss%40w0rd@10.0.0.5/sub")
+    old = yaml.safe_dump({"detectors": {"ov": {"type": "openvino"}}, "model": {"path": "/x"}})
+    cfg = yaml.safe_load(frigate.build(old, [DRIVE])[0])
+    assert cfg["cameras"]["driveway"]["ffmpeg"]["inputs"][0]["path"] == "rtsp://admin:pa!ss@w0rd@10.0.0.5/sub"
+    assert cfg["detectors"] == {"onnx": {"type": "onnx"}} and cfg["model"]["path"] == frigate.MODEL_PATH
+    assert frigate.for_frigate("rtsp://10.0.0.5/live") == "rtsp://10.0.0.5/live"
