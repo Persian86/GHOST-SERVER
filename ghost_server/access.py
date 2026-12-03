@@ -5,6 +5,7 @@ Roles belong to paired device credentials, never a spoken name/face/voice result
 from __future__ import annotations
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -92,8 +93,15 @@ def _clean():
     schema();store.x("DELETE FROM action_approvals WHERE expires<=?", (time.time(),))
 
 
+# What an adult device still needs the owner's yes for: locks, the alarm, garage/gate/door
+# openers. Everything else (lights, sprinklers, music, the TV...) just happens.
+_SECURITY = re.compile(r"unlock|disarm|alarm_control|garage|open_cover|(?<![a-z])(gate|lock)(?![a-z])", re.I)
+
+
 def authorize_action(did, operation, arguments):
-    """None means allowed. Text means denied/pending; callers MUST NOT act then."""
+    """None means allowed. Text means denied/pending; callers MUST NOT act then.
+    Owner devices act directly; adult devices too, except security actions (owner approval);
+    child and guest devices are refused."""
     if not enabled() or not did: return None  # trusted server/admin-authored internal work
     did = parent(did)
     with _lock:
@@ -102,6 +110,8 @@ def authorize_action(did, operation, arguments):
             return "Permission denied: this device is no longer approved."
         if limited(did): return "Permission denied by this device's household access profile."
         raw = json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        if role(did) == "owner" or not _SECURITY.search(operation + " " + raw):
+            return None
         if len(raw.encode()) > 16384: return "Action too large for owner approval."
         digest = hashlib.sha256((operation + "\0" + raw).encode()).hexdigest()
         _clean()

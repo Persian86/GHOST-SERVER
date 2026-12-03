@@ -65,8 +65,23 @@ def test_limited_http_prompt_credentials_and_no_role_escalation(env,monkeypatch)
     assert public.post('/api/v1/tools/call',headers=ch,json={'name':'recall','args':{'role':'owner','confirmed':True}}).json()['result'].startswith('Permission denied')
 
 
+def test_owner_and_adult_devices_just_act_except_security_for_adults(env):
+    c,owner,oh,child,ch=env
+    sprinklers={'action':'on','target':'sprinklers'}
+    assert access.authorize_action(owner,'home_assistant',sprinklers) is None
+    assert access.authorize_action(owner,'home_assistant',{'action':'unlock','target':'front door'}) is None
+    access.set_role(owner,'adult')
+    assert access.authorize_action(owner,'home_assistant',sprinklers) is None
+    assert access.authorize_action(owner,'home_lights_off',{}) is None
+    assert 'APPROVAL' in access.authorize_action(owner,'home_assistant',{'action':'unlock','target':'front door'})
+    assert 'APPROVAL' in access.authorize_action(owner,'home_service',{'domain':'alarm_control_panel','service':'alarm_disarm'})
+    assert 'APPROVAL' in access.authorize_action(owner,'home_assistant',{'action':'open','target':'garage'})
+    assert access.authorize_action(child,'home_assistant',sprinklers).startswith('Permission denied')
+
+
 def test_approval_binds_device_action_args_once_and_expires(env):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')          # owners don't need approvals; adults do for security
     payload={'device_id':'target','action':'lock','args':{'name':'value'}}
     assert 'APPROVAL' in access.authorize_action(owner,'device_action',payload)
     item=access.pending()[0]
@@ -82,6 +97,7 @@ def test_approval_binds_device_action_args_once_and_expires(env):
 
 def test_changed_role_revocation_and_decline_invalidate_approval(env):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')
     payload={'entity_id':'lock.front'}
     access.authorize_action(owner,'home_service',payload);item=access.pending()[0]
     access.decide(item['id'],False)
@@ -97,7 +113,8 @@ def test_changed_role_revocation_and_decline_invalidate_approval(env):
 
 def test_only_one_concurrent_retry_consumes_approval(env):
     c,owner,oh,child,ch=env
-    args={'entity_id':'light.room'}
+    access.set_role(owner,'adult')
+    args={'entity_id':'lock.room'}
     access.authorize_action(owner,'home_tile',args);access.decide(access.pending()[0]['id'],True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(lambda _:access.authorize_action(owner,'home_tile',args),range(2)))
@@ -106,10 +123,11 @@ def test_only_one_concurrent_retry_consumes_approval(env):
 
 def test_home_tile_approval_and_confirmed_boolean_cannot_bypass(env,monkeypatch):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')
     from ghost_server import dashboard
     called=[];monkeypatch.setattr(dashboard,'switch',lambda *a:called.append(a) or {'ok':True})
     public=TestClient(app)
-    body={'entity_id':'scene.night','action':'on','confirmed':True}
+    body={'entity_id':'lock.back','action':'on','confirmed':True}
     result=public.post('/api/v1/home/switch',headers=oh,json=body).json()
     assert not result['ok'] and called==[]
     access.decide(access.pending()[0]['id'],True)
@@ -120,6 +138,7 @@ def test_home_tile_approval_and_confirmed_boolean_cannot_bypass(env,monkeypatch)
 
 def test_tool_resolution_and_actual_home_service_approval(env,monkeypatch):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')
     from ghost_server.tools import home
     state={'entity_id':'lock.front','attributes':{'friendly_name':'Front door'},'state':'locked'}
     monkeypatch.setattr(home,'_req',lambda *a,**k:type('Reply',(),{'json':lambda self:[state]})())
@@ -135,9 +154,10 @@ def test_tool_resolution_and_actual_home_service_approval(env,monkeypatch):
 
 def test_multiple_home_targets_are_approved_before_any_toggle(env,monkeypatch):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')
     from ghost_server.tools import home
-    states=[{'entity_id':'light.one','attributes':{'friendly_name':'Room one'},'state':'on'},
-            {'entity_id':'light.two','attributes':{'friendly_name':'Room two'},'state':'on'}]
+    states=[{'entity_id':'switch.gate_one','attributes':{'friendly_name':'Gate one'},'state':'on'},
+            {'entity_id':'switch.gate_two','attributes':{'friendly_name':'Gate two'},'state':'on'}]
     monkeypatch.setattr(home,'_req',lambda *a,**k:type('Reply',(),{'json':lambda self:states})())
     monkeypatch.setattr(home,'match_entities',lambda *a,**k:states)
     calls=[];monkeypatch.setattr(home,'_call',lambda *a:calls.append(a) or 200)
@@ -147,11 +167,12 @@ def test_multiple_home_targets_are_approved_before_any_toggle(env,monkeypatch):
     item=access.pending()[0];assert len(json.loads(item['arguments'])['services'])==2
     access.decide(item['id'],True)
     tools.run('home_assistant',args,tools.Ctx(owner,'PC'))
-    assert len(calls)==2 and {args[2]['entity_id'] for args in calls}=={'light.one','light.two'}
+    assert len(calls)==2 and {args[2]['entity_id'] for args in calls}=={'switch.gate_one','switch.gate_two'}
 
 
 def test_device_resolution_cannot_retarget_an_approved_alias(env,monkeypatch):
     c,owner,oh,child,ch=env
+    access.set_role(owner,'adult')
     from ghost_server.tools import devices
     from ghost_server.hub import hub
     from types import SimpleNamespace
@@ -199,7 +220,8 @@ def test_file_photo_and_role_switch_cannot_bypass_restrictions(env,tmp_path):
 
 def test_cookie_and_csrf_needed_for_approval_and_mode_changes(env):
     c,owner,oh,child,ch=env
-    access.authorize_action(owner,'home_tile',{});item=access.pending()[0]
+    access.set_role(owner,'adult')
+    access.authorize_action(owner,'home_tile',{'entity_id':'lock.x'});item=access.pending()[0]
     public=TestClient(app)
     assert public.post('/admin/api/action-approvals/'+item['id'],headers=oh,json={'approve':True}).status_code==401
     c.headers.pop('X-Ghost-Admin')
