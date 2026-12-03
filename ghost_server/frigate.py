@@ -29,6 +29,7 @@ ENABLED = "frigate_enabled"
 URL = "frigate_url"
 PLATES = "frigate_plates"              # "Adam's car = ABC123" lines
 MAP = "frigate_cameras"                # {frigate camera name: Ghost camera name}
+EXCLUDE = "frigate_exclude"            # cameras Frigate never gets (comma-separated names); Guard watches them itself
 DEFAULT_URL = "http://127.0.0.1:5000"
 MODEL_PATH = "/config/model_cache/yolov9-s-320.onnx"
 STALE = 180                            # no word from Frigate for this long: Guard watches by itself again
@@ -72,6 +73,14 @@ def save_plates(text: str) -> None:
     store.put(PLATES, "\n".join(lines))
 
 
+def excluded() -> list[str]:
+    return [n.strip() for n in str(store.get(EXCLUDE) or "").split(",") if n.strip()]
+
+
+def save_excluded(text: str) -> None:
+    store.put(EXCLUDE, ", ".join(n.strip()[:60] for n in str(text or "").split(",") if n.strip())[:500])
+
+
 def camera_names() -> dict[str, str]:
     return dict(store.get(MAP) or {})
 
@@ -94,7 +103,10 @@ def managed(cams: list | None = None) -> dict:
     from . import camera_rtc
     cams = cams if cams is not None else cameras.all_cameras()
     cfg_cams, names = {}, {}
+    skip = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in excluded()}
     for cam in cams:
+        if re.sub(r"[^a-z0-9]", "", cam.name.lower()) in skip:
+            continue                                   # left out on purpose (an indoor or private camera)
         detect = camera_rtc.source(cam, "main") or camera_rtc.source(cam)
         if not detect or not detect.lower().startswith(("rtsp://", "rtsps://")):
             continue                                   # Frigate needs the camera's own video stream
@@ -279,7 +291,8 @@ def _listen() -> None:
 
 def status() -> dict:
     return {"enabled": enabled(), "connected": healthy(), "error": "" if healthy() else _state["error"],
-            "url": base_url(), "cameras": sorted(camera_names().values()), "plates": str(store.get(PLATES) or "")}
+            "url": base_url(), "cameras": sorted(camera_names().values()), "plates": str(store.get(PLATES) or ""),
+            "excluded": ", ".join(excluded())}
 
 
 def boot() -> None:

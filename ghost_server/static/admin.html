@@ -273,7 +273,9 @@
           <div class="status" id="frigateState"></div>
           <label>Family cars (one per line: Name = PLATE). These never count as a visitor pulling up.</label>
           <textarea id="frigatePlates" rows="3" placeholder="Adam's car = ABC123"></textarea>
-          <div class="row" style="margin-top:8px"><button class="b" onclick="frigateSave({plates: $('#frigatePlates').value})">Save cars</button>
+          <label>Cameras to leave out of Frigate (comma-separated). Guard still watches these itself; Frigate keeps no pictures of them.</label>
+          <input id="frigateExclude" placeholder="e.g. Zoey Camera">
+          <div class="row" style="margin-top:8px"><button class="b" onclick="frigateSave({plates: $('#frigatePlates').value, excluded: $('#frigateExclude').value})">Save</button>
             <button class="b" onclick="frigatePush(this)">Send camera setup to Frigate</button></div>
           <div class="muted" style="margin-top:6px">Train faces, draw driveway zones and see what Frigate saw on <a id="frigateLink" target="_blank" rel="noopener">Frigate's page</a>. Zones you draw there are kept when Ghost sends the camera setup again; with zones drawn, Guard only reports things inside them.</div>
         </div>
@@ -741,6 +743,7 @@ async function screenFwCheck(btn) { btn.disabled = true; $("#screenFwStatus").te
 function frigateDraw(r) {
   $("#frigateOn").checked = r.enabled;
   if (document.activeElement !== $("#frigatePlates")) $("#frigatePlates").value = r.plates || "";
+  if (document.activeElement !== $("#frigateExclude")) $("#frigateExclude").value = r.excluded || "";
   $("#frigateLink").href = "https://" + location.hostname + ":8971/";
   $("#frigateState").textContent = !r.enabled ? "Off: Guard uses Ghost's own detector."
     : r.connected ? `Connected. Frigate is watching ${r.cameras.length ? r.cameras.join(", ") : "no cameras yet (send the camera setup)"}.`

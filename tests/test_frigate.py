@@ -187,3 +187,18 @@ def test_frigate_gets_the_camera_password_plain_and_only_the_gpu_detector(env):
     assert cfg["cameras"]["driveway"]["ffmpeg"]["inputs"][0]["path"] == "rtsp://admin:pa!ss@w0rd@10.0.0.5/sub"
     assert cfg["detectors"] == {"onnx": {"type": "onnx"}} and cfg["model"]["path"] == frigate.MODEL_PATH
     assert frigate.for_frigate("rtsp://10.0.0.5/live") == "rtsp://10.0.0.5/live"
+
+
+def test_a_camera_left_out_never_reaches_frigate_and_guard_keeps_watching_it(env):
+    store.put("camera_direct_streams", "Driveway = rtsp://u:p@10.0.0.5/sub\nZoey Camera = rtsp://u:p@10.0.0.6/sub")
+    zoey = cameras.Cam("camera.zoey", "Zoey Camera", "ha")
+    store.put(frigate.MAP, {"driveway": "Driveway", "zoey_camera": "Zoey Camera"})
+    old = yaml.safe_dump({"cameras": {"zoey_camera": {"ffmpeg": {}}, "driveway": {}}})
+    frigate.save_excluded("zoey camera")
+    text, names = frigate.build(old, [DRIVE, zoey])
+    assert "zoey_camera" not in yaml.safe_load(text)["cameras"] and names == {"driveway": "Driveway"}
+    store.put(frigate.MAP, names)
+    store.put(frigate.ENABLED, True)
+    frigate._state.update(connected=True, last=__import__("time").time())
+    assert frigate.covers(DRIVE) and not frigate.covers(zoey)
+    frigate._state.update(connected=False, last=0)
