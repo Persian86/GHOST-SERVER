@@ -6,7 +6,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg gosu && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home --shell /usr/sbin/nologin ghost
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt   # slow PyPI days
 # Visual ID face models (OpenCV YuNet + SFace), checked against their published SHA-256
 COPY tools_build/fetch_models.py /tmp/fetch_models.py
 RUN python /tmp/fetch_models.py /app/models && rm /tmp/fetch_models.py
