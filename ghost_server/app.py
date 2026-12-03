@@ -607,10 +607,11 @@ def firmware_image(version: str, request: Request, authorization: str | None = H
 
 
 @app.get("/api/v1/app-update")
-def app_update_check(package: str, version_code: int, can_install: bool = True, dev: dict = Depends(device_auth)):
+def app_update_check(package: str, version_code: int, can_install: bool = True, problem: str = "",
+                     dev: dict = Depends(device_auth)):
     """The Ghost apps ask whether an approved, newer build of themselves is waiting."""
     from . import app_updates
-    app_updates.seen(dev, package, version_code, can_install)
+    app_updates.seen(dev, package, version_code, can_install, problem)
     return app_updates.offer(package, version_code) or {}
 
 
