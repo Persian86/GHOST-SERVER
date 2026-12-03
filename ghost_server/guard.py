@@ -479,6 +479,7 @@ def start(by: str = "", auto: bool = False, reason: str = "") -> dict:
         _stop = threading.Event()                 # this run's own flag: threads of an earlier run stay stopped
         tracks.clear()
         vehicles.clear()
+        _fg.clear()
         _status.update(on=True, since=time.time(), by=by, auto=auto, reason=reason, cameras=[c.name for c in cams],
                        errors={}, sightings=0, sources={})
         store.put("guard_on", {"by": by, "auto": auto, "reason": reason, "since": _status["since"]})
@@ -617,11 +618,11 @@ def report(t: Track, cam: cameras.Cam, frame: bytes, crop: bytes, moved: bool, n
     _alert(cam, frame, text, "guard_sighting", {"track": t.id, "route": [c for _, c in t.route]})
 
 
-def report_vehicle(v: Vehicle, cam: cameras.Cam, frame: bytes, crop: bytes) -> None:
+def report_vehicle(v: Vehicle, cam: cameras.Cam, frame: bytes, crop: bytes, plate: str = "") -> None:
     if not v.description:
         v.description = describe(crop or frame, VEHICLE_PROMPT)
     what = v.description or f"a {v.kind}"
-    text = f"A vehicle has pulled up at the {cam.name} camera: {what}."
+    text = f"A vehicle has pulled up at the {cam.name} camera: {what}." + (f" Number plate {plate}." if plate else "")
     _alert(cam, frame, text, "guard_vehicle", {"vehicle": v.id, "kind": v.kind})
 
 
@@ -758,23 +759,49 @@ def _direct_url(cam: cameras.Cam) -> str:
         return ""
 
 
-def _watch(cam: cameras.Cam, stop: threading.Event | None = None) -> None:
-    stop = stop or _stop
-    background, last_look, fails = None, 0.0, 0
-    url = _direct_url(cam)
-    feed = Feed(url, stop=stop).start() if url else None
-    with _state_lock:
-        _status.setdefault("sources", {})[cam.name] = "live video" if feed else "snapshots"
+def _frigate_covers(cam: cameras.Cam) -> bool:
     try:
-        _watch_loop(cam, feed, background, last_look, fails, stop)
-    finally:
-        if feed:
-            feed.close()
+        from . import frigate
+        return frigate.covers(cam)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _source(cam: cameras.Cam, how: str) -> None:
+    with _state_lock:
+        _status.setdefault("sources", {})[cam.name] = how
+
+
+def _watch(cam: cameras.Cam, stop: threading.Event | None = None) -> None:
+    """Watch one camera. While Frigate is watching it, Guard's own detector stands down; if Frigate
+    stops answering, Guard goes back to watching by itself."""
+    stop = stop or _stop
+    while True:
+        if _frigate_covers(cam):
+            if stop.is_set():
+                return
+            _source(cam, "Frigate")
+            stop.wait(5)
+            continue
+        url = _direct_url(cam)
+        mine = threading.Event()                       # this feed's own off switch
+        feed = Feed(url, stop=mine).start() if url else None
+        _source(cam, "live video" if feed else "snapshots")
+        try:
+            _watch_loop(cam, feed, None, 0.0, 0, stop)
+        finally:
+            mine.set()
+            if feed:
+                feed.close()
+        if stop.is_set() or not _frigate_covers(cam):
+            return                                     # Guard is off (or the loop ended): done
 
 
 def _watch_loop(cam, feed, background, last_look, fails, stop: threading.Event | None = None) -> None:
     stop = stop or _stop
     while not stop.is_set():
+        if _frigate_covers(cam):
+            return                                     # Frigate has it now
         try:
             frame = feed.latest() if feed else cameras.snapshot(cam, timeout=12)
             cur = watcher.tiny(frame)
@@ -792,6 +819,150 @@ def _watch_loop(cam, feed, background, last_look, fails, stop: threading.Event |
             with _state_lock:
                 _status["errors"][cam.name] = cameras.redact(str(e))[:160]
         stop.wait(POLL_SECONDS if fails == 0 else min(60, POLL_SECONDS * (fails + 1)))
+
+
+# ── Frigate: its detections, faces and number plates (ghost_server/frigate.py) ─
+FACE_WAIT = 3.0             # give Frigate's face recognition this long before calling someone a stranger
+VEHICLE_WAIT = 20.0         # report an arriving car once it parks, or after this long if it keeps moving
+VEHICLE_LABELS = ("car", "motorcycle", "truck", "bus")
+_fg: dict[str, dict] = {}   # Frigate tracked object id → what Guard knows about it
+_fg_lock = threading.Lock()
+
+
+def _xywh(box) -> list:
+    """Frigate's [x1, y1, x2, y2] → [x, y, w, h]."""
+    try:
+        x1, y1, x2, y2 = (float(v) for v in box)
+        return [x1, y1, max(1.0, x2 - x1), max(1.0, y2 - y1)]
+    except (TypeError, ValueError):
+        return []
+
+
+def on_frigate(ev: dict, cam_name: str, now: float | None = None, background: bool = True) -> None:
+    """One Frigate event (new / update / end) about a camera Guard is watching."""
+    now = now or time.time()
+    if not _status["on"] or cam_name not in (_status.get("cameras") or []):
+        return
+    a = ev.get("after") or {}
+    eid, label = str(a.get("id") or ""), str(a.get("label") or "")
+    if not eid or a.get("false_positive") or (label != "person" and label not in VEHICLE_LABELS):
+        return
+    sub = a.get("sub_label")
+    name = str((sub[0] if isinstance(sub, (list, tuple)) and sub else sub) or "")
+    box = _xywh(a.get("box"))
+    with _fg_lock:
+        e = _fg.get(eid)
+        if e is None:
+            e = _fg[eid] = {"id": eid, "cam": cam_name, "fcam": str(a.get("camera") or ""), "label": label,
+                            "first_box": box, "start": float(a.get("start_time") or now), "alerted": False,
+                            "family": "", "moved": False, "travelled": False, "ended": False, "remembered": False}
+        e.update(box=box, zones=list(a.get("entered_zones") or []), stationary=bool(a.get("stationary")),
+                 plate=str(a.get("recognized_license_plate") or "")[:16], seen=now)
+        if name:
+            e["family"] = name[:40]                    # a face (or plate) Frigate knows: family
+        if label == "person" and _shifted(e["first_box"], box):
+            e["moved"] = True
+        if label in VEHICLE_LABELS and e["first_box"] and box and _iou(e["first_box"], box) < VEHICLE_TRAVEL:
+            e["travelled"] = True                      # seen driving in, not just noticed where it's parked
+        if ev.get("type") == "end":
+            e["ended"] = True
+    frigate_tick(now, background)
+
+
+def _in_zone(e: dict) -> bool:
+    """If Adam drew zones for this camera on Frigate's page, only things inside them count."""
+    try:
+        from . import frigate
+        drawn = frigate.zones(e["fcam"])
+    except Exception:  # noqa: BLE001
+        drawn = []
+    return not drawn or bool(e.get("zones"))
+
+
+def frigate_tick(now: float | None = None, background: bool = True) -> None:
+    """Decide which Frigate sightings are news. Runs on every event and once a second."""
+    now = now or time.time()
+    due = []
+    with _fg_lock:
+        for eid, e in list(_fg.items()):
+            if now - e.get("seen", now) > 3600 or (e["ended"] and (e["alerted"] or now - e["seen"] > 60)):
+                _fg.pop(eid, None)
+                continue
+            if e["alerted"]:
+                continue
+            if e["label"] == "person":
+                if e["family"]:
+                    if not e["remembered"]:
+                        e["remembered"] = True
+                        due.append(("family", e))
+                    continue
+                if e["moved"] and now - e["start"] >= FACE_WAIT and _in_zone(e):
+                    e["alerted"] = True
+                    due.append(("person", e))
+            elif not e["family"] and e["travelled"] and (e["stationary"] or e["ended"] or now - e["start"] >= VEHICLE_WAIT):
+                cam = _cam(e["cam"])
+                if cam and _watch_vehicles(cam) and _in_zone(e):
+                    e["alerted"] = True
+                    due.append(("vehicle", e))
+    for kind, e in due:
+        if background:
+            threading.Thread(target=_frigate_report, args=(kind, e, now), daemon=True, name="guard-frigate").start()
+        else:
+            _frigate_report(kind, e, now)
+
+
+_cams_cache: dict = {"at": 0.0, "list": []}
+
+
+def _cam(name: str) -> cameras.Cam | None:
+    if time.time() - _cams_cache["at"] > 60:
+        _cams_cache.update(at=time.time(), list=cameras.all_cameras())
+    return next((c for c in _cams_cache["list"] if c.name == name), None)
+
+
+def _frigate_report(kind: str, e: dict, now: float) -> None:
+    from . import frigate
+    cam = _cam(e["cam"])
+    if not cam:
+        return
+    frame, crop = frigate.snapshot(e["id"]), frigate.snapshot(e["id"], crop=True)
+    if kind == "vehicle":
+        v = Vehicle(0, cam.name, e["label"], e.get("box") or [], e["start"], now, now, reported=True)
+        report_vehicle(v, cam, frame or crop, crop, e.get("plate", ""))
+        return
+    emb = []
+    if crop:
+        try:
+            people = engine.people(crop)
+            if people:
+                emb = max(people, key=lambda p: p["box"][2] * p["box"][3])["emb"]
+        except Exception:  # noqa: BLE001
+            emb = []
+    if kind == "family":                               # recognised by face: remember today's clothes
+        if emb:
+            remember_family_look(emb, e["family"], now)
+        return
+    if not emb:                                        # can't follow them between cameras, but still report
+        t = Track(0, [], now, now, cam.name, cam.name, route=[(now, cam.name)])
+        report(t, cam, frame or crop, crop, False, now)
+        return
+    t, _, moved = tracks.see(cam.name, emb, now)
+    if not t.family:
+        t.family = family_by_look(emb, now)
+    if t.family:
+        return
+    if not t.alerted_at or moved or now - t.alerted_at.get(cam.id, 0) > REALERT_SAME_CAMERA:
+        report(t, cam, frame or crop, crop, moved and bool(t.alerted_at), now)
+
+
+def _frigate_ticker() -> None:
+    while True:
+        try:
+            if _status["on"] and _fg:
+                frigate_tick()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(1)
 
 
 # ── on by itself when everyone leaves ────────────────────────────────────────
@@ -859,5 +1030,12 @@ def _auto_loop() -> None:
 
 
 def boot() -> None:
+    try:
+        from . import frigate
+        frigate.on_event(on_frigate)
+        frigate.boot()
+        threading.Thread(target=_frigate_ticker, daemon=True, name="guard-frigate-tick").start()
+    except Exception:  # noqa: BLE001
+        pass
     restore()
     threading.Thread(target=_auto_loop, daemon=True, name="guard-auto").start()
