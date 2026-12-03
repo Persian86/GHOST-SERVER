@@ -19,12 +19,16 @@ def vec(angle):
 
 
 class FakeEngine:
+    """People walk unless a frame gives a fixed box: (emb, crop) moves a little each look, (emb, crop, box) stays."""
     def __init__(self):
         self.frames = {}
         self.cars = {}
+        self.step = 0
 
     def people(self, jpeg):
-        return [{"box": [0, 0, 60, 120], "score": 0.9, "emb": e, "crop": c} for e, c in self.frames.get(jpeg, [])]
+        self.step += 1
+        return [{"box": list(f[2]) if len(f) > 2 else [40 * self.step, 0, 60, 120], "score": 0.9, "emb": f[0],
+                 "crop": f[1]} for f in self.frames.get(jpeg, [])]
 
     def detect(self, jpeg):
         return {"people": self.people(jpeg),
@@ -47,6 +51,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "family_name", lambda crop: "Adam" if crop == b"adam-face" else "")
     guard.tracks.clear()
     guard.vehicles.clear()
+    guard._family_looks.clear()
     guard._status.update(on=False, auto=False, reason="")
     return fake, said, notified
 
@@ -56,7 +61,8 @@ def test_stranger_is_reported_once_confirmed_then_followed_to_another_camera(env
     fake.frames = {b"d1": [(vec(0.0), b"")], b"d2": [(vec(0.05), b"")], b"b1": [(vec(0.08), b"")],
                    b"b2": [(vec(0.1), b"")]}
     guard.consider(DRIVE, b"d1", now=1000)
-    assert said == []                                    # one frame is not enough
+    guard.consider(DRIVE, b"d1", now=1001)
+    assert said == []                                    # two frames are not enough
     guard.consider(DRIVE, b"d2", now=1002)
     assert len(said) == 1 and "Driveway" in said[0][0] and "don't recognise" in said[0][0]
     assert said[0][1]["guard"] and notified                # phones away from home hear it too
@@ -80,8 +86,8 @@ def test_family_face_silences_the_track(env):
 def test_two_different_people_are_two_tracks(env):
     fake, said, _ = env
     fake.frames = {b"two": [(vec(0.0), b""), (vec(1.5), b"")]}
-    guard.consider(DRIVE, b"two", now=3000)
-    guard.consider(DRIVE, b"two", now=3002)
+    for t in (3000, 3001, 3002):
+        guard.consider(DRIVE, b"two", now=t)
     assert len(guard.tracks.items) == 2 and len(said) == 2
 
 
@@ -97,7 +103,7 @@ def test_old_tracks_are_forgotten(env):
 def test_everyone_away_rule(env, monkeypatch):
     started, stopped = [], []
     monkeypatch.setattr(guard, "start", lambda by="", auto=False, reason="": started.append((by, auto)) or guard._status.update(on=True, auto=auto, reason=reason))
-    monkeypatch.setattr(guard, "stop", lambda by="", announce=True: stopped.append(by) or guard._status.update(on=False, auto=False, reason=""))
+    monkeypatch.setattr(guard, "stop", lambda by="", announce=True, manual=True: stopped.append(by) or guard._status.update(on=False, auto=False, reason=""))
     guard._status.update(on=False, auto=False)
     away = [{"entity_id": "person.adam", "state": "not_home"}, {"entity_id": "person.hayley", "state": "Work"}]
     home = [{"entity_id": "person.adam", "state": "home"}, {"entity_id": "person.hayley", "state": "Work"}]
@@ -171,8 +177,10 @@ def rules(env, monkeypatch):
         calls.append(("start", reason))
         guard._status.update(on=True, auto=auto, reason=reason)
 
-    def fake_stop(by="", announce=True):
+    def fake_stop(by="", announce=True, manual=True):
         calls.append(("stop", announce))
+        if manual:
+            store.put(guard.SNOOZE, {"at": 0, "want": ""})
         guard._status.update(on=False, auto=False, reason="")
 
     monkeypatch.setattr(guard, "start", fake_start)
@@ -197,6 +205,31 @@ def test_everyone_leaving_upgrades_the_night_guard_and_coming_home_goes_back(rul
     assert guard.auto_tick(AWAY, at("23:40")) == "switch" and guard._status["reason"] == "away"
     assert ("stop", False) in rules                                  # quiet switch, no "Guard mode is off"
     assert guard.auto_tick(HOME, at("01:00")) == "switch" and guard._status["reason"] == "night"
+
+
+def test_turning_the_night_guard_off_by_hand_keeps_it_off_until_tomorrow_night(rules):
+    assert guard.auto_tick(HOME, at("23:01")) == "on"
+    guard.stop("Adam")                                                # "Ghost, guard mode off"
+    for t in ("23:02", "23:30", "02:00", "05:59"):
+        assert guard.auto_tick(HOME, at(t)) == ""                     # it doesn't come back on by itself
+    assert not guard._status["on"]
+    assert guard.auto_tick(HOME, at("06:01")) == ""                   # the night is over: the rule applies again
+    assert guard.auto_tick(HOME, at("23:01")) == "on"                 # next night
+
+
+def test_turned_off_by_hand_while_everyone_is_away_stays_off_until_they_come_and_go(rules):
+    assert guard.auto_tick(AWAY, at("12:00")) == "on"
+    guard.stop("Adam")
+    assert guard.auto_tick(AWAY, at("12:01")) == "" and guard.auto_tick(AWAY, at("15:00")) == ""
+    assert guard.auto_tick(HOME, at("17:00")) == ""                   # home: the hold is over
+    assert guard.auto_tick(AWAY, at("19:00")) == "on"                 # everyone leaves again
+
+
+def test_everyone_leaving_still_turns_on_guard_after_the_night_guard_was_switched_off(rules):
+    guard.auto_tick(HOME, at("23:01"))
+    guard.stop("Adam")
+    assert guard.auto_tick(HOME, at("23:10")) == ""
+    assert guard.auto_tick(AWAY, at("23:20")) == "on" and guard._status["reason"] == "away"
 
 
 def test_night_guard_never_touches_a_guard_turned_on_by_hand(rules):
@@ -267,18 +300,63 @@ def test_cars_already_parked_and_passing_traffic_are_not_reported(env):
 
 def test_vehicle_alerts_can_be_off_or_limited_to_some_cameras(env):
     fake, said, _ = env
-    fake.cars = {b"e": [], b"c": [PARKED]}
+    fake.cars = {b"e": [], b"m": [(250, 300, 300, 160)], b"c": [PARKED]}
     guard.save_settings({"vehicle_cameras": ["Driveway"]})
     for cam in (BACK, DRIVE):
         guard.consider(cam, b"e", now=0)
+        guard.consider(cam, b"m", now=8)
         guard.consider(cam, b"c", now=10)
         guard.consider(cam, b"c", now=30)
     assert len(said) == 1 and "Driveway" in said[0][0]
     guard.vehicles.clear()
     guard.save_settings({"vehicles": False, "vehicle_cameras": []})
     guard.consider(DRIVE, b"e", now=0)
+    guard.consider(DRIVE, b"m", now=8)
     guard.consider(DRIVE, b"c", now=10)
     guard.consider(DRIVE, b"c", now=30)
+    assert len(said) == 1
+
+
+def test_a_parked_car_the_detector_only_notices_later_has_not_pulled_in(env):
+    """Tonight's report: the car had been in the driveway all along, but wasn't picked up on Guard's first look."""
+    fake, said, _ = env
+    fake.cars = {b"dark": [], b"seen": [PARKED], b"jitter": [(108, 296, 296, 166)]}
+    guard.consider(DRIVE, b"dark", now=0)                # first look: missed it (night, glare)
+    for t, f in [(20, b"seen"), (40, b"jitter"), (60, b"seen"), (80, b"seen"), (400, b"jitter")]:
+        guard.consider(DRIVE, f, now=t)
+    assert said == []
+
+
+# ── people: precision ────────────────────────────────────────────────────────
+def test_something_person_shaped_that_never_moves_is_not_reported(env):
+    fake, said, _ = env
+    fake.frames = {b"bin": [(vec(2.0), b"", (500, 300, 60, 130))]}
+    for t in range(0, 200, 20):                           # Guard re-looks every 20 s; it's always there, still
+        guard.consider(DRIVE, b"bin", now=5000 + t)
+    assert said == []
+
+
+def test_a_quick_flicker_is_not_reported(env):
+    fake, said, _ = env
+    fake.frames = {b"x": [(vec(0.3), b"")]}
+    for t in (6000, 6000.3, 6000.6):                      # three frames, but within a blink
+        guard.consider(DRIVE, b"x", now=t)
+    assert said == []
+
+
+def test_family_seen_from_behind_in_the_same_clothes_is_not_a_stranger(env):
+    fake, said, _ = env
+    fake.frames = {b"face": [(vec(1.0), b"adam-face")]}
+    for t in (7000, 7001, 7002):
+        guard.consider(DRIVE, b"face", now=t)
+    guard.tracks.clear()                                  # later: a new sighting, back to the camera
+    fake.frames = {b"back": [(vec(1.15), b"")]}
+    for t in (9000, 9001, 9002, 9003):
+        guard.consider(BACK, b"back", now=t)
+    assert said == [] and guard.tracks.items[0].family == "Adam"
+    fake.frames = {b"other": [(vec(2.4), b"")]}           # someone else entirely is still reported
+    for t in (9010, 9011, 9012):
+        guard.consider(BACK, b"other", now=t)
     assert len(said) == 1
 
 
