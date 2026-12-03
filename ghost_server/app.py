@@ -33,7 +33,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
-from . import (__version__, cameras, chat, cloudlog, config, dashboard, door, faces, household, live, meals, modes, photos,
+from . import (__version__, callers, cameras, chat, cloudlog, config, dashboard, door, faces, household, live, meals, modes, photos,
                prompt, quiet, security, store, theme, tools, voices)
 from . import news_feed  # registers the server-only, masked GNews setting
 from .hub import AgentConn, hub
@@ -85,7 +85,7 @@ async def _lifespan(_app):
     guard.boot()                        # back on if it was on; on by itself when everyone leaves
     print(f"[Ghost Server] v{__version__} — data in {config.DATA_DIR}")
     bg = [asyncio.create_task(quiet.quiet_loop()), asyncio.create_task(quiet.safety_loop()),
-          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()),
+          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),

@@ -179,6 +179,7 @@ DEFAULTS: dict[str, Any] = {
     # front door (door.py)
     "door_cameras": "",                                     # camera name(s) that see the front door
     "door_bell_entities": "",                               # HA entities that change when the bell is pressed
+    "camera_callers": "",                                   # call buttons: entity = camera = what to say (callers.py)
     "door_announce": "near",                                # near = rooms where someone is | everywhere
     "door_watch": True,                                     # also notice visitors/deliveries without a press
     # security
