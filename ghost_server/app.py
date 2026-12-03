@@ -99,6 +99,8 @@ async def _lifespan(_app):
 
 
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
+from . import away as _away
+app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
 
 # plain HTTP stays open for these even in "HTTPS only", so a device can fetch the certificate
 _PLAIN_OK = ("/api/v1/health", "/api/v1/tls", "/ghost-server.crt")
@@ -783,6 +785,41 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"Couldn't reach Frigate at {frigate.base_url()}: {type(e).__name__}")
     return {**frigate.status(), **out}
+
+
+@app.get("/api/v1/away")
+def away_config(request: Request, dev: dict = Depends(device_auth)):
+    """The away address and Cloudflare token, for a phone allowed away — handed out at home only."""
+    return _away.config_for(store.device(dev["id"]), _away.via_tunnel(request.headers))
+
+
+@app.get("/admin/api/away")
+def admin_away_get(_: bool = Depends(admin_auth)):
+    return {"url": _away.url(), "devices": store.get(_away.DEVICES) or "",
+            "has_token": bool(store.get(_away.CF_ID) and store.get(_away.CF_SECRET))}
+
+
+@app.post("/admin/api/away")
+def admin_away_set(body: dict, _: bool = Depends(admin_auth)):
+    """{url?, devices?: "Adam Mobile", client_id?, client_secret?}"""
+    import re as _re
+    if "url" in body:
+        u = str(body["url"] or "").strip().rstrip("/")
+        if u and not u.startswith("https://"):
+            u = "https://" + u
+        store.put(_away.URL, u)
+        if u and not _away.url():
+            raise HTTPException(400, "Use the plain address, e.g. https://ghostai.jp.net")
+    if "devices" in body:
+        store.put(_away.DEVICES, ", ".join(n.strip() for n in str(body["devices"]).split(",") if n.strip())[:300])
+    for k, key in (("client_id", _away.CF_ID), ("client_secret", _away.CF_SECRET)):
+        if k in body:
+            v = str(body[k] or "").strip()
+            if v and not _re.fullmatch(r"[A-Za-z0-9._-]{8,200}", v):
+                raise HTTPException(400, "That doesn't look like a Cloudflare service token value")
+            store.put(key, v)
+    store.add_security_event("Away-from-home settings changed", level="warn")
+    return admin_away_get(True)
 
 
 @app.get("/api/v1/key")

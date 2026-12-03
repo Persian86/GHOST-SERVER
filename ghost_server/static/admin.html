@@ -416,6 +416,15 @@
           <label style="margin-top:8px"><input type="checkbox" id="screenFwAuto" onchange="screenFwSave({auto: this.checked})"> Update screens automatically when new firmware arrives</label>
           <div class="status" id="screenFwStatus"></div>
         </div>
+        <div class="card" id="awayCard"><h3>Away from home (Cloudflare)</h3>
+          <div class="muted">Your phone reaches Ghost through a Cloudflare Tunnel when it's out of the house. Only the phones named here get the away address and Cloudflare's key (handed over at home), and only their app's connection gets through: the admin page, Frigate and pairing stay home-only.</div>
+          <label>Away address</label><input id="awayUrl" placeholder="https://ghostai.jp.net">
+          <label>Phones allowed away (their names on the Devices page, comma-separated)</label><input id="awayDevices" placeholder="Adam Mobile">
+          <label>Cloudflare service token: Client ID</label><input id="awayCid" type="password" autocomplete="off" placeholder="…access">
+          <label>Cloudflare service token: Client Secret</label><input id="awayCsec" type="password" autocomplete="off">
+          <div class="row" style="margin-top:8px"><button class="b" onclick="awaySave()">Save</button></div>
+          <div class="status" id="awayState"></div>
+        </div>
         <div class="card" id="appUpdCard"><h3>Tablet &amp; phone app updates</h3>
           <div class="muted">New builds of the Ghost apps arrive from GitHub, signed with Ghost's app key. Nothing reaches a device until you say so. Android installs an update only if it's signed with the same key as the app already there.</div>
           <div id="appUpdToken" style="margin-top:8px"></div>
@@ -652,7 +661,7 @@ const CARD_HOME = [
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
   ["Family locations", "People & family"], ["Visual ID", "People & family"], ["Phone presence", "People & family"],
   ["Marquee", "Music & media"], ["Health check", "System & security"], ["Garden watering", "Home & garden"],
-  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Frigate", "Cameras & safety"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
+  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Frigate", "Cameras & safety"], ["Away from home", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
   ["Music", "Music & media"], ["Calendar", "Home & garden"],
 ];
 // Old tab → new section (its whole content moves).
@@ -743,6 +752,22 @@ async function screenFwSave(body) {
 }
 function screenFwApprove() { if (screenFw && screenFw.latest) screenFwSave({approve: screenFw.latest.version}); }
 async function screenFwCheck(btn) { btn.disabled = true; $("#screenFwStatus").textContent = "Checking…"; await screenFwSave({check: true}); btn.disabled = false; }
+function awayDraw(r) {
+  $("#awayUrl").value = r.url || ""; $("#awayDevices").value = r.devices || "";
+  $("#awayCid").value = ""; $("#awayCsec").value = "";
+  $("#awayCid").placeholder = r.has_token ? "saved (leave empty to keep)" : "…access";
+  $("#awayCsec").placeholder = r.has_token ? "saved (leave empty to keep)" : "";
+  $("#awayState").textContent = r.url && r.has_token && r.devices ? `Ready: ${r.devices} can reach Ghost at ${r.url} once it has been home once.`
+    : "Not set up yet.";
+}
+async function awayLoad() { try { awayDraw(await api("/admin/api/away", {passive: true})); } catch (e) {} }
+async function awaySave() {
+  const body = {url: $("#awayUrl").value.trim(), devices: $("#awayDevices").value.trim()};
+  if ($("#awayCid").value.trim()) body.client_id = $("#awayCid").value.trim();
+  if ($("#awayCsec").value.trim()) body.client_secret = $("#awayCsec").value.trim();
+  try { awayDraw(await api("/admin/api/away", {method: "POST", body: JSON.stringify(body)})); }
+  catch (e) { $("#awayState").textContent = e.message; }
+}
 function frigateDraw(r) {
   $("#frigateOn").checked = r.enabled;
   if (document.activeElement !== $("#frigatePlates")) $("#frigatePlates").value = r.plates || "";
@@ -879,7 +904,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0); setTimeout(awayLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}
