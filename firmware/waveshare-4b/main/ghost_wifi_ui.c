@@ -2,6 +2,7 @@
 #include "ghost_config.h"
 #include "ghost_audio.h"
 #include "ghost_wake.h"
+#include "ghost_ota.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -286,7 +287,9 @@ static void server_settings_tap(lv_event_t *event)
 static void show_networks(void)
 {
     if(password) lv_textarea_set_text(password,"");
-    header("Setup",close_page);
+    // The running version, so it's clear at a glance which one a screen has after an update.
+    char setup_title[40];snprintf(setup_title,sizeof(setup_title),"Setup - Ghost %s",ghost_ota_version());
+    header(setup_title,close_page);
     char ssid[33],summary[120];int rssi;
     if(ghost_wifi_status(ssid,sizeof(ssid),&rssi)) snprintf(summary,sizeof(summary),"Connected: %.32s  (%d dBm)",ssid,rssi);
     else snprintf(summary,sizeof(summary),"Disconnected. Saved network: %.32s",ssid);
