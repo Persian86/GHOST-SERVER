@@ -401,6 +401,14 @@
           <label style="margin-top:8px"><input type="checkbox" id="screenFwAuto" onchange="screenFwSave({auto: this.checked})"> Update screens automatically when new firmware arrives</label>
           <div class="status" id="screenFwStatus"></div>
         </div>
+        <div class="card" id="appUpdCard"><h3>Tablet &amp; phone app updates</h3>
+          <div class="muted">New builds of the Ghost apps arrive from GitHub, signed with Ghost's app key. Nothing reaches a device until you say so. Android installs an update only if it's signed with the same key as the app already there.</div>
+          <div id="appUpdToken" style="margin-top:8px"></div>
+          <div id="appUpdList" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="appUpdCheck(this)">Check for new builds</button></div>
+          <label style="margin-top:8px"><input type="checkbox" id="appUpdAuto" onchange="appUpdSave({auto: this.checked})"> Update the apps automatically when a new build arrives</label>
+          <div class="status" id="appUpdStatus"></div>
+        </div>
         <div class="card" id="morningCard"><h3>Morning routine</h3>
           <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
           <label><input type="checkbox" data-m="enabled"> On</label>
@@ -629,7 +637,7 @@ const CARD_HOME = [
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
   ["Family locations", "People & family"], ["Visual ID", "People & family"], ["Phone presence", "People & family"],
   ["Marquee", "Music & media"], ["Health check", "System & security"], ["Garden watering", "Home & garden"],
-  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
+  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
   ["Music", "Music & media"], ["Calendar", "Home & garden"],
 ];
 // Old tab → new section (its whole content moves).
@@ -720,6 +728,37 @@ async function screenFwSave(body) {
 }
 function screenFwApprove() { if (screenFw && screenFw.latest) screenFwSave({approve: screenFw.latest.version}); }
 async function screenFwCheck(btn) { btn.disabled = true; $("#screenFwStatus").textContent = "Checking…"; await screenFwSave({check: true}); btn.disabled = false; }
+function appUpdDraw(r) {
+  $("#appUpdToken").innerHTML = r.has_token
+    ? '<span class="muted">GitHub token saved (read-only).</span> <button class="b" onclick="appUpdToken(true)">Replace</button>'
+    : '<div class="muted">Paste a read-only GitHub token so Ghost can fetch the app builds (the app repositories are private). On GitHub: Settings → Developer settings → Fine-grained tokens → only the three Ghost app repositories → Contents: Read-only.</div>' +
+      '<div class="row" style="margin-top:6px"><input id="appUpdTokenIn" type="password" autocomplete="off" placeholder="github_pat_…" style="flex:1"> <button class="b" onclick="appUpdToken(false)">Save token</button></div>';
+  const ago = t => !t ? "not seen yet" : (Date.now() / 1000 - t < 3600 ? "checked in recently" : `last seen ${new Date(t * 1000).toLocaleString()}`);
+  $("#appUpdList").innerHTML = r.apps.map(a => {
+    const lat = a.latest ? a.latest.version_code : 0;
+    const label = a.latest ? `${esc(a.latest.version_name || "")} build ${lat}` : "no build downloaded yet";
+    const devs = a.devices.length ? a.devices.map(d => `<div class="muted" style="margin-left:12px">${esc(d.name)}: build ${esc(String(d.version_code || "?"))} · ${esc(ago(d.seen))}` +
+      `${d.updating_to ? " · updating to " + d.updating_to : ""}${d.can_install ? "" : ' · <b>allow "Install unknown apps" for Ghost on this device</b>'}</div>`).join("")
+      : '<div class="muted" style="margin-left:12px">No device has checked in with this app yet.</div>';
+    const btn = lat && !r.auto && a.approved !== lat ? ` <button class="b" onclick='appUpdSave({approve: {${JSON.stringify(a.package)}: ${lat}}})'>Update to build ${lat}</button>` : "";
+    return `<div style="margin-top:8px"><b>${esc(a.name)}</b> <span class="muted">newest: ${label}${a.approved && a.approved === lat ? " · approved" : ""}</span>${btn}${devs}` +
+      `${a.error ? `<div class="muted" style="margin-left:12px">Last check: ${esc(a.error)}</div>` : ""}</div>`;
+  }).join("");
+  $("#appUpdAuto").checked = r.auto;
+  $("#appUpdStatus").textContent = r.error || "";
+}
+async function appUpdLoad() { try { appUpdDraw(await api("/admin/api/app-updates", {passive: true})); } catch (e) {} }
+async function appUpdSave(body) {
+  try { appUpdDraw(await api("/admin/api/app-updates", {method: "POST", body: JSON.stringify(body)})); }
+  catch (e) { $("#appUpdStatus").textContent = e.message; }
+}
+function appUpdToken(replace) {
+  if (replace) { $("#appUpdToken").innerHTML = '<div class="row"><input id="appUpdTokenIn" type="password" autocomplete="off" placeholder="github_pat_…" style="flex:1"> <button class="b" onclick="appUpdToken(false)">Save token</button></div>'; return; }
+  const t = ($("#appUpdTokenIn") || {}).value || "";
+  $("#appUpdStatus").textContent = "Saving and checking…";
+  appUpdSave({token: t.trim()});
+}
+async function appUpdCheck(btn) { btn.disabled = true; $("#appUpdStatus").textContent = "Checking…"; await appUpdSave({check: true}); btn.disabled = false; }
 async function morningLoad() {
   try {
     const r = await api("/admin/api/morning", {passive: true});
@@ -807,7 +846,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}

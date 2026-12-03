@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering, health, screen_firmware
+    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering, health, screen_firmware, app_updates
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -91,7 +91,7 @@ async def _lifespan(_app):
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
           asyncio.create_task(morning.morning_loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
-          asyncio.create_task(screen_firmware.loop())]
+          asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -604,6 +604,70 @@ def firmware_image(version: str, request: Request, authorization: str | None = H
     store.touch_device(row["id"])
     return FileResponse(path, media_type="application/octet-stream",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/v1/app-update")
+def app_update_check(package: str, version_code: int, can_install: bool = True, dev: dict = Depends(device_auth)):
+    """The Ghost apps ask whether an approved, newer build of themselves is waiting."""
+    from . import app_updates
+    app_updates.seen(dev, package, version_code, can_install)
+    return app_updates.offer(package, version_code) or {}
+
+
+@app.get("/api/v1/apps/{package}/{code}.apk")
+def app_update_apk(package: str, code: int, request: Request, authorization: str | None = Header(None)):
+    """An approved app build. Any approved device may fetch it whatever its household profile:
+    keeping the apps up to date is never a feature to restrict. Android installs it only if it's
+    signed with the same key as the app already there."""
+    from . import app_updates
+    row = store.device_by_key(_key_from(authorization))
+    if row is None:
+        raise HTTPException(401, "Unknown or revoked device key — pair this device again")
+    _check_device(row, _ip(request), request.url.scheme == "https")
+    path = app_updates.apk_path(package, code)
+    if path is None:
+        raise HTTPException(404, "That build isn't approved")
+    store.touch_device(row["id"])
+    return FileResponse(path, media_type="application/vnd.android.package-archive",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/admin/api/app-updates")
+def admin_app_updates(_: bool = Depends(admin_auth)):
+    from . import app_updates
+    return app_updates.overview()
+
+
+@app.post("/admin/api/app-updates")
+async def admin_app_updates_set(body: dict, _: bool = Depends(admin_auth)):
+    """{token: "..."} save the read-only GitHub token ("" removes it); {check: true} look now;
+    {approve: {package: version_code|0}}; {auto: bool}."""
+    from . import app_updates
+    if "token" in body:
+        t = str(body["token"] or "").strip()
+        if t and (len(t) > 300 or not re.fullmatch(r"[A-Za-z0-9_]+", t)):
+            raise HTTPException(400, "That doesn't look like a GitHub token")
+        store.put(app_updates.TOKEN, t)
+        store.add_security_event("GitHub token for app updates " + ("saved" if t else "removed"), level="ok")
+    if "approve" in body:
+        if not isinstance(body["approve"], dict):
+            raise HTTPException(400, "approve must map a package to a build number")
+        appr = dict(store.get(app_updates.APPROVED) or {})
+        for pkg, code in body["approve"].items():
+            if not app_updates._known(pkg) or type(code) is not int:
+                raise HTTPException(400, "Unknown app or build")
+            if code and not any(m["version_code"] == code for m in app_updates.available(pkg)):
+                raise HTTPException(400, "That build hasn't been downloaded")
+            appr[pkg] = code
+            store.add_security_event(f"{pkg} build {code or 'updates'} {'approved' if code else 'paused'}", level="ok")
+        store.put(app_updates.APPROVED, appr)
+    if "auto" in body:
+        if type(body["auto"]) is not bool:
+            raise HTTPException(400, "auto must be true or false")
+        store.put(app_updates.AUTO, body["auto"])
+    if body.get("check") or body.get("token"):
+        await asyncio.to_thread(app_updates.check, True)
+    return app_updates.overview()
 
 
 @app.get("/admin/api/screen-firmware")
