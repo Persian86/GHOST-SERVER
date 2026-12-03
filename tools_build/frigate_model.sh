@@ -8,12 +8,14 @@ mkdir -p "$OUT"
 if [ -f "$OUT/yolov9-s-320.onnx" ]; then echo "$OUT/yolov9-s-320.onnx is already there."; exit 0; fi
 WORK="$(mktemp -d)"
 cd "$WORK"
-docker build . --build-arg MODEL_SIZE=s --build-arg IMG_SIZE=320 --output . -f- <<'DOCKERFILE'
+# Works with Docker's older builder too (no buildx needed): build an image, then copy the model out of it.
+cat > Dockerfile <<'DOCKERFILE'
 FROM python:3.11 AS build
-RUN apt-get update && apt-get install --no-install-recommends -y cmake libgl1 && rm -rf /var/lib/apt/lists/*
+ENV UV_HTTP_TIMEOUT=300 PIP_DEFAULT_TIMEOUT=300
+RUN apt-get update && apt-get install --no-install-recommends -y cmake libgl1 git && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.10.4 /uv /bin/
+RUN git clone --depth 1 https://github.com/WongKinYiu/yolov9.git /yolov9
 WORKDIR /yolov9
-ADD https://github.com/WongKinYiu/yolov9.git .
 RUN uv pip install --system -r requirements.txt
 RUN uv pip install --system onnx==1.18.0 onnxruntime onnx-simplifier==0.4.* onnxscript
 ARG MODEL_SIZE
@@ -26,6 +28,10 @@ ARG MODEL_SIZE
 ARG IMG_SIZE
 COPY --from=build /yolov9/yolov9-${MODEL_SIZE}.onnx /yolov9-${MODEL_SIZE}-${IMG_SIZE}.onnx
 DOCKERFILE
-mv "$WORK/yolov9-s-320.onnx" "$OUT/"
-rm -rf "$WORK"
+docker build -t ghost-yolov9-export --build-arg MODEL_SIZE=s --build-arg IMG_SIZE=320 .
+id=$(docker create ghost-yolov9-export none)
+docker cp "$id:/yolov9-s-320.onnx" "$OUT/yolov9-s-320.onnx"
+docker rm "$id" >/dev/null
+docker rmi ghost-yolov9-export >/dev/null || true
+cd / && rm -rf "$WORK"
 echo "Done: $OUT/yolov9-s-320.onnx"
