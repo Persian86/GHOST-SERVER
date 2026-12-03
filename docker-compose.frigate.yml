@@ -1,4 +1,4 @@
-# Frigate beside Ghost Server on the AI PC (docs/FRIGATE.md). Copy to /opt/ghost/docker-compose.override.yml
+# Frigate and the Cloudflare tunnel beside Ghost Server on the AI PC (docs/FRIGATE.md, docs/AWAY.md). Copy to /opt/ghost/docker-compose.override.yml
 # so `docker compose` picks it up with the main file:
 #   cp /opt/ghost/src/docker-compose.frigate.yml /opt/ghost/docker-compose.override.yml
 #   cd /opt/ghost && docker compose up -d frigate
@@ -35,5 +35,18 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    security_opt:
+      - no-new-privileges:true
+
+  # Ghost away from home (docs/AWAY.md): connects out to Cloudflare, no ports opened at home.
+  # The tunnel's token lives in /opt/ghost/cloudflared.env (TUNNEL_TOKEN=…), never in this repository.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: cloudflared
+    restart: unless-stopped
+    network_mode: host                  # reaches Ghost at https://localhost:8781
+    command: tunnel --no-autoupdate run
+    env_file:
+      - ./cloudflared.env
     security_opt:
       - no-new-privileges:true
