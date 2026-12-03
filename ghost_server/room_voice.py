@@ -119,6 +119,8 @@ def _transcription(types):
 async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, wake=None):
     """An explicit voice session, optionally retaining context for bounded follow-ups."""
     did = row["id"]
+    # row is a database row (sqlite3.Row has no .get) or, in tests, a dict
+    who = (row["name"] if "name" in row.keys() else "") or did
     if did in _active or len(_active) >= 4:
         await ws.close(code=4429, reason="voice session busy")
         return
@@ -146,7 +148,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
             # noise): one answer per "Hey Ghost", the same arbitration the apps use.
             from .wake import arbiter
             if not await arbiter.claim(did, wake):
-                print(f"[room-voice] {row.get('name') or did}: another device is answering", flush=True)
+                print(f"[room-voice] {who}: another device is answering", flush=True)
                 await event("done", follow_up=False, stand_down=True)
                 return
             from . import follow
@@ -367,16 +369,16 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
     except PermissionError:
         await ws.close(code=4403, reason="device access changed")
     except json.JSONDecodeError:
-        print(f"[room-voice] {row.get('name') or did}: rejected (4400): control frame was not JSON", flush=True)
+        print(f"[room-voice] {who}: rejected (4400): control frame was not JSON", flush=True)
         await ws.close(code=4400, reason="invalid voice input")
     except ValueError as exc:
         # These are Ghost Server's own short reasons ("reply too long", ...).
-        print(f"[room-voice] {row.get('name') or did}: rejected (4400): {str(exc)[:80]}", flush=True)
+        print(f"[room-voice] {who}: rejected (4400): {str(exc)[:80]}", flush=True)
         await ws.close(code=4400, reason="invalid voice input")
     except Exception as exc:
         # Provider exceptions may contain URLs or credentials; never forward or
         # log their text - only the exception type, so failures are diagnosable.
-        print(f"[room-voice] {row.get('name') or did}: session ended by {type(exc).__name__}", flush=True)
+        print(f"[room-voice] {who}: session ended by {type(exc).__name__}", flush=True)
         if _LANGUAGE_HINT["on"] and "language" in str(exc).lower():
             _LANGUAGE_HINT["on"] = False   # the model refused the English hint; next tap connects without it
         try:
