@@ -52,7 +52,10 @@ def test_duplicate_start_and_same_device_overlap_do_not_repeat_steps(env):
 def test_approval_pause_resumes_exact_step_without_repeating_timer(env,monkeypatch):
     c,a,ah,b,bh,jobs=env
     from ghost_server.tools import home
+    import re
     store.put('household_access',True)
+    # lights don't need approval any more; treat every step as a security one to exercise the pause
+    monkeypatch.setattr(access,'_SECURITY',re.compile('.'))
     monkeypatch.setattr(home,'_req',lambda *a,**k:type('R',(),{'json':lambda self:[{'entity_id':'light.study'}]})())
     calls=[];monkeypatch.setattr(home,'_call',lambda *args:calls.append(args) or 200)
     rid=save([{'kind':'timer','seconds':60,'label':'Focus'},{'kind':'home','entity_id':'light.study','action':'off'},{'kind':'message','text':'Ready'}])
@@ -66,6 +69,17 @@ def test_approval_pause_resumes_exact_step_without_repeating_timer(env,monkeypat
     assert final['status']=='done' and final['next_step']==3
     assert len(household.timers())==1 and len(calls)==1
     assert len(final['results'])==3
+
+
+def test_light_steps_run_without_approval_for_adult_devices(env,monkeypatch):
+    c,a,ah,b,bh,jobs=env
+    from ghost_server.tools import home
+    store.put('household_access',True)
+    monkeypatch.setattr(home,'_req',lambda *a,**k:type('R',(),{'json':lambda self:[{'entity_id':'light.study'}]})())
+    calls=[];monkeypatch.setattr(home,'_call',lambda *args:calls.append(args) or 200)
+    rid=save([{'kind':'home','entity_id':'light.study','action':'off'}])
+    run=routines.start(rid,a);execute(jobs)
+    assert routines.get_run(run['id'],a)['status']=='done' and len(calls)==1 and access.pending()==[]
 
 
 def test_restart_marks_uncertain_work_interrupted_without_replay(env):

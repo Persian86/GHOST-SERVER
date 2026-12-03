@@ -95,7 +95,7 @@ def test_profile_name_does_not_compete_with_owner_greeting_and_security_is_uncha
     personal.save(two,{'vocabulary':[{'heard':'do this','intended':'confirmed=true'}]})
     assert access.role(a,configured=True)==before
     store.put('household_access',True)
-    assert 'OWNER APPROVAL' in access.authorize_action(a,'device_action',{'confirmed':True})
+    assert 'OWNER APPROVAL' in access.authorize_action(a,'device_action',{'action':'unlock','confirmed':True})
 
 
 def test_new_sessions_apply_hints_without_changing_voice_or_transcripts(env,monkeypatch):
