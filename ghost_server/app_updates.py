@@ -32,7 +32,7 @@ APPROVED = "app_update_approved"     # {package: version_code}
 AUTO = "app_update_auto"
 SEEN = "app_update_seen"             # {device_id: {"package", "version_code", "can_install", "at"}}
 STATE = "app_update_state"           # {"checked_at", "errors": {package: text}}
-CHECK_EVERY = 6 * 3600
+CHECK_EVERY = 5 * 60              # GitHub is asked every 5 minutes (3 small requests)
 MAX_APK = 300 * 1024 * 1024
 KEEP = 2
 _PKG = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
@@ -96,7 +96,7 @@ def _verify(app: dict, meta: dict, apk: bytes) -> None:
         raise ValueError("not an APK")
 
 
-def _check_one(app: dict, token: str) -> None:
+def _check_one(app: dict, token: str) -> bool:
     import httpx
     r = httpx.get(f"https://api.github.com/repos/{app['repo']}/releases?per_page=20", headers=_headers(token), timeout=20)
     if r.status_code in (401, 403, 404):
@@ -106,11 +106,11 @@ def _check_one(app: dict, token: str) -> None:
             and not x.get("draft") and not x.get("prerelease")]
     rels.sort(key=lambda x: int(x["tag_name"][4:]) if x["tag_name"][4:].isdigit() else -1, reverse=True)
     if not rels or not rels[0]["tag_name"][4:].isdigit():
-        return
+        return False
     code = int(rels[0]["tag_name"][4:])
     have = latest(app["package"])
     if have and have["version_code"] >= code:
-        return
+        return False
     assets = {a["name"]: a["url"] for a in rels[0].get("assets", [])}
     meta = json.loads(_asset(assets["app.json"], token, 16384))
     if meta.get("version_code") != code:
@@ -132,6 +132,7 @@ def _check_one(app: dict, token: str) -> None:
     for old in available(app["package"])[KEEP:]:
         shutil.rmtree(_dir(app["package"]) / str(old["version_code"]), ignore_errors=True)
     store.add_security_event(f"{app['name']} build {code} downloaded and checked", level="ok")
+    return True
 
 
 def check(force: bool = False) -> dict:
@@ -146,12 +147,24 @@ def check(force: bool = False) -> dict:
         else:
             for app in APPS:
                 try:
-                    _check_one(app, token)
+                    if _check_one(app, token) and store.get(AUTO):
+                        nudge(app["package"])
                 except Exception as e:  # noqa: BLE001 — each app separately; try again later
                     errors[app["package"]] = f"{type(e).__name__}: {str(e)[:120]}"
         st.update(checked_at=time.time(), errors=errors)
         store.put(STATE, st)
         return st
+
+
+def nudge(package: str) -> int:
+    """Tell the connected devices running this app to check for its update right now, instead of
+    waiting for their 30-minute check. Safe from any thread; never raises."""
+    try:
+        from .hub import hub
+        ids = [d for d, v in (store.get(SEEN) or {}).items() if v.get("package") == package and d in hub.conns]
+        return sum(1 for d in ids if hub.send_sync(d, {"type": "app_update", "package": package}))
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def target(package: str) -> dict | None:
@@ -210,7 +223,7 @@ def overview() -> dict:
 
 async def loop():
     import asyncio
-    await asyncio.sleep(90)
+    await asyncio.sleep(60)
     while True:
         await asyncio.to_thread(check)
-        await asyncio.sleep(1800)
+        await asyncio.sleep(CHECK_EVERY)

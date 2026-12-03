@@ -86,7 +86,7 @@ def outgoing_allowed(did, message):
     if enabled():
         row = store.device(parent(did))
         if row is None or row["revoked"] or not row["approved"]: return False
-    return (not limited(did) or message.get("type") in {"welcome", "ready", "pong"}
+    return (not limited(did) or message.get("type") in {"welcome", "ready", "pong", "app_update"}
             or message.get("safety") is True)
 
 
