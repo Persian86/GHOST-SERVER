@@ -1,8 +1,9 @@
-# Matches the owner's verified original 16 MB layout. Never flash a new table blindly.
-nvs,data,nvs,0x9000,0x6000,
-otadata,data,ota,0xf000,0x2000,
-phy_init,data,phy,0x11000,0x1000,
-model,data,spiffs,0x12000,0xee000,
-factory,app,factory,0x100000,0x500000,
-ota_0,app,ota_0,0x600000,0x600000,
-storage,data,spiffs,0xc00000,0x3f5000,
+# Ghost over-the-air layout (0.4.0+): two equal Ghost slots, so a screen updates into the spare
+# one and falls back if the new version won't start. nvs (Wi-Fi, pairing, settings), otadata and
+# phy_init stay exactly where the original Waveshare layout had them, so nothing is forgotten.
+# The original Waveshare firmware is no longer on the screen; the full backup on the PC restores it.
+nvs,      data, nvs,   0x9000,   0x6000,
+otadata,  data, ota,   0xf000,   0x2000,
+phy_init, data, phy,   0x11000,  0x1000,
+ota_0,    app,  ota_0, 0x20000,  0x7E0000,
+ota_1,    app,  ota_1, 0x800000, 0x7E0000,
