@@ -389,9 +389,17 @@
           <label style="margin-top:8px"><input type="checkbox" id="wRain" onchange="wateringSave()"> Skip watering when it has rained or rain is likely today</label>
           <div class="status" id="wateringStatus"></div>
         <div class="card" id="updateCard"><h3>Update Ghost</h3>
-          <div class="muted">Downloads the newest Ghost Server, updates the Home Assistant integration if it changed, and restarts Ghost (about a minute; devices reconnect by themselves). App builds and room screens are still installed separately.</div>
+          <div class="muted">Downloads the newest Ghost Server, updates the Home Assistant integration if it changed, and restarts Ghost (about a minute; devices reconnect by themselves). Room screens update from "Room screen updates"; app builds are still installed separately.</div>
           <div class="row" style="margin-top:10px"><button class="b" id="updateBtn" onclick="updateGhost(this)">Update Ghost</button> <span class="muted" id="updateVersion"></span></div>
           <div class="status" id="updateStatus"></div>
+        </div>
+        <div class="card" id="screenFwCard"><h3>Room screen updates</h3>
+          <div class="muted">New room screen firmware arrives from GitHub by itself, signed by the Ghost build. Nothing goes to a screen until you say so. Each screen updates when nobody's talking to it, restarts, and goes back to its old version by itself if the new one can't reach Ghost.</div>
+          <div id="screenFwLatest" style="margin-top:8px"></div>
+          <div id="screenFwList" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:10px"><button class="b" id="screenFwGo" onclick="screenFwApprove(this)">Update all screens</button> <button class="b" onclick="screenFwCheck(this)">Check for new firmware</button></div>
+          <label style="margin-top:8px"><input type="checkbox" id="screenFwAuto" onchange="screenFwSave({auto: this.checked})"> Update screens automatically when new firmware arrives</label>
+          <div class="status" id="screenFwStatus"></div>
         </div>
         <div class="card" id="morningCard"><h3>Morning routine</h3>
           <div class="muted">At wake-up time your playlist fades in on the bedroom speaker, then Ghost says good morning with the weather, your day and a headline, and the music comes back up. For a while after, the music follows you round the house. Skipped when Security Guard is on.</div>
@@ -621,7 +629,7 @@ const CARD_HOME = [
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
   ["Family locations", "People & family"], ["Visual ID", "People & family"], ["Phone presence", "People & family"],
   ["Marquee", "Music & media"], ["Health check", "System & security"], ["Garden watering", "Home & garden"],
-  ["Update Ghost", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
+  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
   ["Music", "Music & media"], ["Calendar", "Home & garden"],
 ];
 // Old tab → new section (its whole content moves).
@@ -688,6 +696,30 @@ async function updateGhost(btn) {
     setTimeout(poll, 3000);
   } catch (e) { $("#updateStatus").textContent = e.message; }
 }
+let screenFw = null;
+function screenFwDraw(r) {
+  screenFw = r;
+  const v = r.latest ? r.latest.version : "";
+  $("#screenFwLatest").textContent = v ? `Newest firmware: ${v}` + (r.approved ? ` · approved: ${r.approved}` : "")
+    : "No screen firmware downloaded yet (the first comes once a screen release is published).";
+  const ago = t => !t ? "not seen yet" : (Date.now() / 1000 - t < 180 ? "online" : `last seen ${new Date(t * 1000).toLocaleString()}`);
+  $("#screenFwList").innerHTML = r.screens.length ? r.screens.map(x =>
+    `<div class="row"><b>${esc(x.name)}</b> <span class="muted">${esc(x.version || "version not reported yet")} · ${esc(ago(x.seen))}${x.updating_to ? " · updating to " + esc(x.updating_to) : ""}</span></div>`).join("")
+    : '<div class="muted">No room screens paired.</div>';
+  $("#screenFwAuto").checked = r.auto;
+  $("#screenFwGo").disabled = !v || r.auto || r.approved === v;
+  $("#screenFwGo").textContent = v && r.approved === v ? `Screens are moving to ${v}` : v ? `Update all screens to ${v}` : "Update all screens";
+  $("#screenFwStatus").textContent = r.error ? `Last check: ${r.error}` : "";
+}
+async function screenFwLoad() {
+  try { screenFwDraw(await api("/admin/api/screen-firmware", {passive: true})); } catch (e) {}
+}
+async function screenFwSave(body) {
+  try { screenFwDraw(await api("/admin/api/screen-firmware", {method: "POST", body: JSON.stringify(body)})); }
+  catch (e) { $("#screenFwStatus").textContent = e.message; }
+}
+function screenFwApprove() { if (screenFw && screenFw.latest) screenFwSave({approve: screenFw.latest.version}); }
+async function screenFwCheck(btn) { btn.disabled = true; $("#screenFwStatus").textContent = "Checking…"; await screenFwSave({check: true}); btn.disabled = false; }
 async function morningLoad() {
   try {
     const r = await api("/admin/api/morning", {passive: true});
@@ -775,7 +807,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}

@@ -22,6 +22,7 @@
 #include "ghost_wifi_ui.h"
 #include "ghost_audio.h"
 #include "ghost_wake.h"
+#include "ghost_ota.h"
 #include "ghost_motion.h"
 #include "ghost_rules.h"
 #include "ghost_art.h"
@@ -453,7 +454,11 @@ static void animate(lv_timer_t *timer)
     lv_bar_set_value(mic_meter,current==LISTENING?mic_level:0,LV_ANIM_OFF);
     int wake=ghost_wake_enabled();
     int wifi=ghost_wifi_ready();
-    if (current==last && wake==last_wake && wifi==last_wifi) return;
+    static char shown_ota[48];
+    const char *ota=ghost_ota_status();
+    bool ota_changed=strcmp(ota,shown_ota)!=0;
+    if (current==last && wake==last_wake && wifi==last_wifi && !ota_changed) return;
+    strlcpy(shown_ota,ota,sizeof(shown_ota));
     last_wake=wake;last_wifi=wifi;
     last=current;
     if(current==LISTENING) {lv_obj_remove_flag(mic_meter,LV_OBJ_FLAG_HIDDEN);lv_obj_remove_flag(mic_caption,LV_OBJ_FLAG_HIDDEN);}
@@ -461,7 +466,7 @@ static void animate(lv_timer_t *timer)
     const char *labels[]={!wifi?"Waiting for Wi-Fi... Ghost keeps trying":"", "Connecting to Ghost...",
         follow_up?"Anything else? Listening...":auto_finish?"Listening - pause when finished":"Listening - tap when finished",
         "Thinking...", "Speaking", error_text, "Setting up Ghost"};
-    if (current!=SETUP) lv_label_set_text(status_label,labels[current]);
+    if (current!=SETUP) lv_label_set_text(status_label,current==IDLE && ota[0]?ota:labels[current]);
     bool active=current==CONNECTING || current==LISTENING || current==THINKING || current==SPEAKING;
     if(active) {
         lv_obj_remove_flag(end_button,LV_OBJ_FLAG_HIDDEN);
@@ -543,6 +548,8 @@ static void build_ui(void)
 }
 
 
+static bool screen_idle(void) {return state==IDLE || state==ERROR_STATE;}
+
 // Asks Ghost Server which household modes are on (see build_hat). Only while
 // idle, so it never competes with a conversation for memory or the network.
 static void modes_task(void *arg)
@@ -560,15 +567,30 @@ static void modes_task(void *arg)
         if(!client) continue;
         snprintf(auth,sizeof(auth),"Bearer %.159s",config.key);
         esp_http_client_set_header(client,"Authorization",auth);
+        esp_http_client_set_header(client,"X-Ghost-Firmware",ghost_ota_version());
         int len=-1;
         if(esp_http_client_open(client,0)==ESP_OK && esp_http_client_fetch_headers(client)>=0 &&
             esp_http_client_get_status_code(client)==200)
             len=esp_http_client_read_response(client,body,sizeof(body)-1);
         esp_http_client_cleanup(client);
         if(len<=0) continue;
+        ghost_ota_confirm();   // reached Ghost Server: a version on trial keeps itself
         body[len]=0;
         cJSON *json=cJSON_Parse(body);
         if(!json) continue;
+        // Ghost Server offers an update for this screen (only once it's been approved there).
+        const cJSON *fw=cJSON_GetObjectItemCaseSensitive(json,"firmware");
+        const cJSON *fv=cJSON_GetObjectItemCaseSensitive(fw,"version");
+        const cJSON *fs=cJSON_GetObjectItemCaseSensitive(fw,"sha256");
+        const cJSON *fz=cJSON_GetObjectItemCaseSensitive(fw,"size");
+        if(cJSON_IsString(fv) && cJSON_IsString(fs) && cJSON_IsNumber(fz) && strlen(fv->valuestring)<24 &&
+            strspn(fv->valuestring,"0123456789.")==strlen(fv->valuestring)) {
+            char path[64];snprintf(path,sizeof(path),"/api/v1/firmware/%s/app.bin",fv->valuestring);
+            static char fw_url[200];
+            bool built=secure?ghost_https_url(config.server,port,path,fw_url,sizeof(fw_url)):
+                snprintf(fw_url,sizeof(fw_url),"%.130s%s",config.server,path)<(int)sizeof(fw_url);
+            if(built) ghost_ota_offer(fv->valuestring,fs->valuestring,(int)fz->valuedouble,fw_url,auth,secure?pem:NULL,screen_idle);
+        }
         const cJSON *guard=cJSON_GetObjectItemCaseSensitive(json,"guard");
         const cJSON *unplugged=cJSON_GetObjectItemCaseSensitive(json,"unplugged");
         const cJSON *choice=cJSON_GetObjectItemCaseSensitive(json,"unplugged_hat");
@@ -1018,6 +1040,7 @@ void app_main(void)
 {
     // Do not erase the original NVS partition on initialization failure.
     esp_err_t nvs_result=nvs_flash_init();
+    ghost_ota_init();   // a freshly updated version starts on trial (see ghost_ota.h)
     // Same as bsp_display_start(), but the LVGL task is pinned to core 0 so
     // core 1 is left to the voice task (wake recognizer needs most of a core).
     bsp_display_cfg_t display_cfg={.lvgl_port_cfg=ESP_LVGL_PORT_INIT_CONFIG()};

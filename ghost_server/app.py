@@ -75,7 +75,7 @@ async def _lifespan(_app):
     tools.load()
     from . import camera_media
     camera_media.recover()
-    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering, health
+    from . import routines, breakin, checkins, testcalls, firewatch, morning, watering, health, screen_firmware
     routines.recover()
     breakin.recover()
     checkins.recover()
@@ -90,7 +90,8 @@ async def _lifespan(_app):
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
           asyncio.create_task(morning.morning_loop()),
-          asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop())]
+          asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
+          asyncio.create_task(screen_firmware.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -565,17 +566,70 @@ def spotify_callback(code: str = "", state: str = "", error: str = ""):
 
 
 @app.get("/api/v1/modes")
-async def modes_get(dev: dict = Depends(device_auth)):
-    """The two household modes, for the switches on phones and tablets."""
-    from . import guard
+async def modes_get(dev: dict = Depends(device_auth), x_ghost_firmware: str | None = Header(None)):
+    """The two household modes, for the switches on phones and tablets. Room screens also send
+    their firmware version here and get an approved update offered (screen_firmware.py)."""
+    from . import guard, screen_firmware
     st = guard.state()
     gs = guard.settings()
-    return {"guard": st["on"], "guard_auto": gs["auto_away"], "guard_night": gs["night"],
+    extra = {}
+    if x_ghost_firmware:
+        screen_firmware.seen(dev, x_ghost_firmware)
+        fw = screen_firmware.offer(dev, x_ghost_firmware)
+        if fw:
+            extra["firmware"] = fw
+    return {**extra, "guard": st["on"], "guard_auto": gs["auto_away"], "guard_night": gs["night"],
             "guard_night_hours": f"{gs['night_start']}–{gs['night_end']}", "guard_reason": st.get("reason", ""),
             "guard_since": st["since"],
             "guard_people": len(st["people"]), "unplugged": bool(store.get("unplugged")),
             "unplugged_hat": str(store.get("unplugged_hat") or "plug_beanie"),
             "brain": cloudlog.status(), "brain_summary": cloudlog.summary()}
+
+
+@app.get("/api/v1/firmware/{version}/app.bin")
+def firmware_image(version: str, request: Request, authorization: str | None = Header(None)):
+    """An approved update for a room screen. Any approved room screen may fetch it, whatever its
+    household profile: keeping screens up to date is never a "feature" to restrict."""
+    from . import screen_firmware
+    row = store.device_by_key(_key_from(authorization))
+    if row is None:
+        raise HTTPException(401, "Unknown or revoked device key — pair this device again")
+    _check_device(row, _ip(request), request.url.scheme == "https")
+    if row["kind"] != "room":
+        raise HTTPException(403, "Only room screens take screen firmware")
+    t = screen_firmware.target()
+    path = screen_firmware.image_path(version)
+    if not t or t["version"] != version or path is None:
+        raise HTTPException(404, "That version isn't approved for the screens")
+    store.touch_device(row["id"])
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/admin/api/screen-firmware")
+def admin_screen_firmware(_: bool = Depends(admin_auth)):
+    from . import screen_firmware
+    return screen_firmware.overview()
+
+
+@app.post("/admin/api/screen-firmware")
+async def admin_screen_firmware_set(body: dict, _: bool = Depends(admin_auth)):
+    """{check?: true} look on GitHub now; {approve: "0.4.1"|""} offer that version (or stop
+    offering); {auto: bool} always offer the newest."""
+    from . import screen_firmware
+    if body.get("check"):
+        await asyncio.to_thread(screen_firmware.check, True)
+    if "approve" in body:
+        v = str(body["approve"] or "")
+        if v and not screen_firmware.image_path(v):
+            raise HTTPException(400, "That version hasn't been downloaded")
+        store.put(screen_firmware.APPROVED, v)
+        store.add_security_event(f"room screen firmware {v or 'updates'} {'approved' if v else 'paused'}", level="ok")
+    if "auto" in body:
+        if type(body["auto"]) is not bool:
+            raise HTTPException(400, "auto must be true or false")
+        store.put(screen_firmware.AUTO, body["auto"])
+    return screen_firmware.overview()
 
 
 @app.post("/api/v1/modes")

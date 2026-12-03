@@ -2,6 +2,9 @@ name: Build Ghost Waveshare firmware
 on:
   pull_request:
     paths: ['firmware/waveshare-4b/**', '.github/workflows/waveshare.yml']
+  push:
+    branches: [main]
+    paths: ['firmware/waveshare-4b/**', '.github/workflows/waveshare.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,19 +22,48 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py -C firmware/waveshare-4b set-target esp32s3 build
+      - name: Sign the application (over-the-air updates only accept signed builds)
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.GHOST_FW_SIGNING_KEY }}
+        run: |
+          . "$IDF_PATH/export.sh"
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::GHOST_FW_SIGNING_KEY secret is missing. Run tools_build/make_firmware_key.sh once (see firmware/waveshare-4b/OTA.md)."
+            exit 1
+          fi
+          umask 077; key=$(mktemp); printf '%s\n' "$SIGNING_KEY" > "$key"
+          espsecure.py sign_data --version 2 --keyfile "$key" \
+            --output firmware/waveshare-4b/build/ghost_room_4b.signed.bin firmware/waveshare-4b/build/ghost_room_4b.bin
+          openssl rsa -in "$key" -pubout -out "$RUNNER_TEMP/public.pem" 2>/dev/null
+          rm -f "$key"
+          espsecure.py verify_signature --version 2 --keyfile "$RUNNER_TEMP/public.pem" \
+            firmware/waveshare-4b/build/ghost_room_4b.signed.bin
       - name: Package application and build evidence
         shell: bash
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           mkdir -p firmware-artifact
-          cp firmware/waveshare-4b/build/ghost_room_4b.bin firmware-artifact/
+          # The signed image, under the name the installers have always used.
+          cp firmware/waveshare-4b/build/ghost_room_4b.signed.bin firmware-artifact/ghost_room_4b.bin
+          # For the one-time switch to the over-the-air layout (USB only).
+          cp firmware/waveshare-4b/build/bootloader/bootloader.bin firmware-artifact/
+          cp firmware/waveshare-4b/build/partition_table/partition-table.bin firmware-artifact/
           cp firmware/waveshare-4b/build/project_description.json firmware-artifact/
           cp firmware/waveshare-4b/dependencies.lock firmware-artifact/
           cp firmware/waveshare-4b/partitions.csv firmware-artifact/
           printf '%s\n' "$SOURCE_COMMIT" > firmware-artifact/source-commit.txt
           cd firmware-artifact
-          sha256sum ghost_room_4b.bin > SHA256SUMS
+          sha256sum ghost_room_4b.bin bootloader.bin partition-table.bin > SHA256SUMS
+          python3 - <<'PY'
+          import hashlib, json, os
+          d = json.load(open("project_description.json"))
+          app = open("ghost_room_4b.bin", "rb").read()
+          json.dump({"board": "waveshare-4b", "version": d["project_version"], "size": len(app),
+                     "sha256": hashlib.sha256(app).hexdigest(),
+                     "commit": open("source-commit.txt").read().strip()}, open("firmware.json", "w"))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: ghost-waveshare-4b-application
@@ -45,3 +77,29 @@ jobs:
             firmware/waveshare-4b/build/ghost_room_4b.elf
             firmware/waveshare-4b/build/ghost_room_4b.map
             firmware/waveshare-4b/sdkconfig
+  # Merged builds become a GitHub release Ghost Server picks up and offers to the screens.
+  release:
+    if: github.event_name == 'push'
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ghost-waveshare-4b-application
+          path: fw
+      - name: Publish screen firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('fw/firmware.json'))['version'])")
+          tag="screen-v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag already published; bump the version in firmware/waveshare-4b/CMakeLists.txt for a new release"
+            exit 0
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Room screen firmware $version" \
+            --notes "Signed room screen firmware. Ghost Server offers it to screens after you approve it." \
+            fw/ghost_room_4b.bin fw/firmware.json fw/SHA256SUMS
