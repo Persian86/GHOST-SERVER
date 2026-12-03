@@ -174,12 +174,13 @@ def target(package: str) -> dict | None:
     return next((m for m in available(package) if m["version_code"] == want), None) if want else None
 
 
-def seen(device: dict, package: str, code: int, can_install: bool) -> None:
+def seen(device: dict, package: str, code: int, can_install: bool, problem: str = "") -> None:
     if not _known(package):
         return
     s = dict(store.get(SEEN) or {})
     prev = s.get(device["id"]) or {}
-    now = {"package": package, "version_code": code, "can_install": can_install}
+    problem = re.sub(r"[\x00-\x1f]", " ", str(problem or ""))[:160]
+    now = {"package": package, "version_code": code, "can_install": can_install, "problem": problem}
     if any(prev.get(k) != v for k, v in now.items()) or time.time() - float(prev.get("at") or 0) > 300:
         s[device["id"]] = {**now, "at": time.time()}
         store.put(SEEN, s)
@@ -212,7 +213,7 @@ def overview() -> dict:
     for app in APPS:
         lat, t = latest(app["package"]), target(app["package"])
         devices = [{"id": did, "name": names.get(did, did), "version_code": v.get("version_code"),
-                    "can_install": v.get("can_install", True), "seen": v.get("at") or 0,
+                    "can_install": v.get("can_install", True), "problem": v.get("problem", ""), "seen": v.get("at") or 0,
                     "updating_to": t["version_code"] if t and t["version_code"] > (v.get("version_code") or 0) else 0}
                    for did, v in s.items() if v.get("package") == app["package"] and did in names]
         apps.append({**app, "latest": lat, "approved": approved.get(app["package"]) or 0, "devices": devices,

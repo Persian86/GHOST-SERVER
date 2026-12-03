@@ -159,3 +159,16 @@ def test_limited_devices_still_receive_the_update_nudge(monkeypatch):
     monkeypatch.setattr(access, "limited", lambda did: True)
     assert access.outgoing_allowed("kid-tablet", {"type": "app_update", "package": PKG})
     assert not access.outgoing_allowed("kid-tablet", {"type": "say", "text": "hi"})
+
+
+def test_a_device_reports_what_stopped_its_update(env, monkeypatch):
+    from ghost_server import app as appmod
+    fake_github(monkeypatch, build())
+    au.check(force=True)
+    store.put("approve_new_devices", False)
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Hub", "tablet")
+    c = TestClient(appmod.app)
+    c.get(f"/api/v1/app-update?package={PKG}&version_code=1&problem=Android%20wants%20a%20tap%0A",
+          headers={"Authorization": f"Bearer {key}"})
+    dev = au.overview()["apps"][0]["devices"][0]
+    assert dev["problem"] == "Android wants a tap "

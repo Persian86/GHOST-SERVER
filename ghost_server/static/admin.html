@@ -738,7 +738,7 @@ function appUpdDraw(r) {
     const lat = a.latest ? a.latest.version_code : 0;
     const label = a.latest ? `${esc(a.latest.version_name || "")} build ${lat}` : "no build downloaded yet";
     const devs = a.devices.length ? a.devices.map(d => `<div class="muted" style="margin-left:12px">${esc(d.name)}: build ${esc(String(d.version_code || "?"))} · ${esc(ago(d.seen))}` +
-      `${d.updating_to ? " · updating to " + d.updating_to : ""}${d.can_install ? "" : ' · <b>allow "Install unknown apps" for Ghost on this device</b>'}</div>`).join("")
+      `${d.updating_to ? " · updating to " + d.updating_to : ""}${d.can_install ? "" : ' · <b>allow "Install unknown apps" for Ghost on this device</b>'}${d.problem ? " · <b>" + esc(d.problem) + "</b>" : ""}</div>`).join("")
       : '<div class="muted" style="margin-left:12px">No device has checked in with this app yet.</div>';
     const btn = lat && !r.auto && a.approved !== lat ? ` <button class="b" onclick='appUpdSave({approve: {${JSON.stringify(a.package)}: ${lat}}})'>Update to build ${lat}</button>` : "";
     return `<div style="margin-top:8px"><b>${esc(a.name)}</b> <span class="muted">newest: ${label}${a.approved && a.approved === lat ? " · approved" : ""}</span>${btn}${devs}` +
