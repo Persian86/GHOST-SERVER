@@ -267,6 +267,16 @@
           <div class="status" id="guardSaveState"></div>
           <div class="row" style="margin-top:10px"><button class="b" onclick="guard({on:true})">Guard on</button> <button class="b" onclick="guard({on:false})">Guard off</button></div>
         </div>
+        <div class="card" id="frigateCard"><h3>Frigate (better camera detection)</h3>
+          <div class="muted">Frigate runs beside Ghost on this PC and uses the graphics card. It does Guard mode's seeing: a much better detector, parked cars it knows aren't arriving, the family's faces (trained on Frigate's own page) and number plates. If Frigate stops, Guard watches the cameras by itself again.</div>
+          <label><input type="checkbox" id="frigateOn" style="width:auto" onchange="frigateSave({enabled: this.checked})"> Use Frigate for Guard mode</label>
+          <div class="status" id="frigateState"></div>
+          <label>Family cars (one per line: Name = PLATE). These never count as a visitor pulling up.</label>
+          <textarea id="frigatePlates" rows="3" placeholder="Adam's car = ABC123"></textarea>
+          <div class="row" style="margin-top:8px"><button class="b" onclick="frigateSave({plates: $('#frigatePlates').value})">Save cars</button>
+            <button class="b" onclick="frigatePush(this)">Send camera setup to Frigate</button></div>
+          <div class="muted" style="margin-top:6px">Train faces, draw driveway zones and see what Frigate saw on <a id="frigateLink" target="_blank" rel="noopener">Frigate's page</a>. Zones you draw there are kept when Ghost sends the camera setup again; with zones drawn, Guard only reports things inside them.</div>
+        </div>
         <div class="card"><h3>Gemini Live — device voices</h3>
           <label>Gemini API key (stays on the server)</label><input data-k="gemini_api_key" type="password">
           <label>Live model</label><input data-k="gemini_live_model">
@@ -637,7 +647,7 @@ const CARD_HOME = [
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
   ["Family locations", "People & family"], ["Visual ID", "People & family"], ["Phone presence", "People & family"],
   ["Marquee", "Music & media"], ["Health check", "System & security"], ["Garden watering", "Home & garden"],
-  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
+  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Frigate", "Cameras & safety"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
   ["Music", "Music & media"], ["Calendar", "Home & garden"],
 ];
 // Old tab → new section (its whole content moves).
@@ -728,6 +738,23 @@ async function screenFwSave(body) {
 }
 function screenFwApprove() { if (screenFw && screenFw.latest) screenFwSave({approve: screenFw.latest.version}); }
 async function screenFwCheck(btn) { btn.disabled = true; $("#screenFwStatus").textContent = "Checking…"; await screenFwSave({check: true}); btn.disabled = false; }
+function frigateDraw(r) {
+  $("#frigateOn").checked = r.enabled;
+  if (document.activeElement !== $("#frigatePlates")) $("#frigatePlates").value = r.plates || "";
+  $("#frigateLink").href = "https://" + location.hostname + ":8971/";
+  $("#frigateState").textContent = !r.enabled ? "Off: Guard uses Ghost's own detector."
+    : r.connected ? `Connected. Frigate is watching ${r.cameras.length ? r.cameras.join(", ") : "no cameras yet (send the camera setup)"}.`
+    : "Can't reach Frigate at " + r.url + (r.error ? " (" + r.error + ")" : "") + ". Guard is watching by itself meanwhile.";
+}
+async function frigateLoad() { try { frigateDraw(await api("/admin/api/frigate", {passive: true})); } catch (e) {} }
+async function frigateSave(body) {
+  try { frigateDraw(await api("/admin/api/frigate", {method: "POST", body: JSON.stringify(body)})); }
+  catch (e) { $("#frigateState").textContent = e.message; }
+}
+async function frigatePush(btn) {
+  btn.disabled = true; $("#frigateState").textContent = "Sending the camera setup; Frigate restarts (about a minute)…";
+  await frigateSave({push: true}); btn.disabled = false;
+}
 function appUpdDraw(r) {
   $("#appUpdToken").innerHTML = r.has_token
     ? '<span class="muted">GitHub token saved (read-only).</span> <button class="b" onclick="appUpdToken(true)">Replace</button>'
@@ -846,7 +873,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}

@@ -755,6 +755,34 @@ def admin_guard_set(body: dict, _: bool = Depends(admin_auth)):
     return {**guard.state(), "settings": guard.settings()}
 
 
+@app.get("/admin/api/frigate")
+def admin_frigate_get(_: bool = Depends(admin_auth)):
+    from . import frigate
+    return frigate.status()
+
+
+@app.post("/admin/api/frigate")
+def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
+    """{enabled?: bool, plates?: "Name = PLATE" lines, push?: true (send the camera setup to Frigate)}"""
+    from . import frigate
+    if "plates" in body:
+        try:
+            frigate.save_plates(str(body["plates"])[:2000])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    if "enabled" in body:
+        store.put(frigate.ENABLED, bool(body["enabled"]))
+    out = {}
+    if body.get("push"):
+        try:
+            out = frigate.push()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Couldn't reach Frigate at {frigate.base_url()}: {type(e).__name__}")
+    return {**frigate.status(), **out}
+
+
 @app.get("/api/v1/key")
 def key_info(dev: dict = Depends(device_auth)):
     """How old this device's key is, and how often the server wants it renewed."""

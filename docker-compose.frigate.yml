@@ -1,0 +1,39 @@
+# Frigate beside Ghost Server on the AI PC (docs/FRIGATE.md). Copy to /opt/ghost/docker-compose.override.yml
+# so `docker compose` picks it up with the main file:
+#   cp /opt/ghost/src/docker-compose.frigate.yml /opt/ghost/docker-compose.override.yml
+#   cd /opt/ghost && docker compose up -d frigate
+#
+#   /opt/ghost/frigate/config   Frigate's settings, face library and the detection model (model_cache/)
+#   /opt/ghost/frigate/media    snapshots of what it saw (kept 7 days; recording is off)
+#
+# Ghost writes the camera list into Frigate through Frigate's local API (port 5000, this PC only), so the
+# camera addresses never go into this repository. Frigate's own page is https://<this PC>:8971 (log in).
+services:
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:0.18.3-tensorrt
+    container_name: frigate
+    restart: unless-stopped
+    shm_size: "512mb"
+    stop_grace_period: 30s
+    ports:
+      - "8971:8971"                 # Frigate's page: faces, zones, what it saw (log in)
+      - "127.0.0.1:5000:5000"       # its unauthenticated API: only Ghost Server on this PC
+    environment:
+      - TZ=Australia/Melbourne
+    volumes:
+      - ./frigate/config:/config
+      - ./frigate/media:/media/frigate
+      - /etc/localtime:/etc/localtime:ro
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    security_opt:
+      - no-new-privileges:true
