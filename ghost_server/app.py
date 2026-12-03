@@ -661,10 +661,16 @@ async def admin_app_updates_set(body: dict, _: bool = Depends(admin_auth)):
             appr[pkg] = code
             store.add_security_event(f"{pkg} build {code or 'updates'} {'approved' if code else 'paused'}", level="ok")
         store.put(app_updates.APPROVED, appr)
+        for pkg, code in body["approve"].items():
+            if code:
+                app_updates.nudge(pkg)              # devices that are online update now
     if "auto" in body:
         if type(body["auto"]) is not bool:
             raise HTTPException(400, "auto must be true or false")
         store.put(app_updates.AUTO, body["auto"])
+        if body["auto"]:
+            for a in app_updates.APPS:
+                app_updates.nudge(a["package"])
     if body.get("check") or body.get("token"):
         await asyncio.to_thread(app_updates.check, True)
     return app_updates.overview()

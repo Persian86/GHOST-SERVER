@@ -132,3 +132,30 @@ def test_admin_can_save_token_approve_and_pause(env, monkeypatch):
         assert c.get("/admin/api/app-updates").json()["has_token"] is False
     finally:
         appmod.app.dependency_overrides.clear()
+
+
+def test_approving_tells_the_devices_running_that_app_to_update_now(env, monkeypatch):
+    from ghost_server import app as appmod
+    from ghost_server.hub import hub
+    fake_github(monkeypatch, build())
+    au.check(force=True)
+    store.put(au.SEEN, {"tab": {"package": PKG, "version_code": 1}, "phone": {"package": "com.adam.ghostagent", "version_code": 1},
+                        "gone": {"package": PKG, "version_code": 1}})
+    sent = []
+    monkeypatch.setattr(hub, "conns", {"tab": object(), "phone": object()})
+    monkeypatch.setattr(hub, "send_sync", lambda d, m: sent.append((d, m)) or True)
+    appmod.app.dependency_overrides[appmod.admin_auth] = lambda: True
+    try:
+        TestClient(appmod.app).post("/admin/api/app-updates", json={"approve": {PKG: 29000001}})
+    finally:
+        appmod.app.dependency_overrides.clear()
+    assert sent == [("tab", {"type": "app_update", "package": PKG})]
+
+
+
+def test_limited_devices_still_receive_the_update_nudge(monkeypatch):
+    from ghost_server import access
+    monkeypatch.setattr(access, "enabled", lambda: False)
+    monkeypatch.setattr(access, "limited", lambda did: True)
+    assert access.outgoing_allowed("kid-tablet", {"type": "app_update", "package": PKG})
+    assert not access.outgoing_allowed("kid-tablet", {"type": "say", "text": "hi"})
