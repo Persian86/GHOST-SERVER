@@ -763,7 +763,7 @@ def admin_frigate_get(_: bool = Depends(admin_auth)):
 
 @app.post("/admin/api/frigate")
 def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
-    """{enabled?: bool, plates?: "Name = PLATE" lines, push?: true (send the camera setup to Frigate)}"""
+    """{enabled?: bool, plates?: "Name = PLATE" lines, excluded?: "Camera, Camera", push?: true}"""
     from . import frigate
     if "plates" in body:
         try:
@@ -772,6 +772,8 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
             raise HTTPException(400, str(e))
     if "enabled" in body:
         store.put(frigate.ENABLED, bool(body["enabled"]))
+    if "excluded" in body:
+        frigate.save_excluded(str(body["excluded"]))
     out = {}
     if body.get("push"):
         try:
