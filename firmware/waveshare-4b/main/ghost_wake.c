@@ -126,7 +126,7 @@ bool ghost_wake_init(void)
         nvs_set_u8(handle,"wake_tries",0);nvs_commit(handle);nvs_close(handle);
     }
     ready=true;
-    ESP_LOGW("ghost_wake","Local Hey Ghost phrase recognizer ready (experimental); chunk=%d",chunk);
+    ESP_LOGW("ghost_wake","Local Hey Ghost phrase recognizer ready; chunk=%d",chunk);
     return true;
 failed:
     free(frame);frame=NULL;recognizer->destroy(model);model=NULL;
