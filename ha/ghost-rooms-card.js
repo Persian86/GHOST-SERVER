@@ -717,32 +717,39 @@ class GhostRoomsCard extends HTMLElement {
         : this._call("valve", mins ? "open_valve" : "close_valve", { entity_id: id });
       Promise.resolve(done).catch((e) => { b.disabled = false; alert("Couldn't change the tap: " + (e && e.message ? e.message : e)); });
     }));
-    // Camera snapshots, refreshed every 10 s while shown. They're fetched by the card, one camera at a time,
-    // and kept between redraws: the browser allows only 6 requests at once to Home Assistant, and the room
-    // is redrawn often, so loading each <img> directly left a room of 8 cameras blank and stalled the taps.
+    // Camera snapshots, refreshed every 10 s while shown. The card fetches them itself and keeps them between
+    // redraws (the room is redrawn often), three at a time: the browser allows only 6 requests at once to
+    // Home Assistant, and the cameras send full-size pictures. Every camera is fetched once when the card
+    // opens too, so a room's cameras appear straight away instead of a second or two each.
     const cams = [...root.querySelectorAll("[data-cam]")];
-    const cache = (this._camPics = this._camPics || {});
-    const show = () => cams.forEach((img) => { const u = cache[img.dataset.cam]; if (u && img.src !== u) img.src = u; });
+    const show = () => cams.forEach((img) => { const u = (this._camPics || {})[img.dataset.cam]; if (u && img.src !== u) img.src = u; });
     cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
-    show();
-    const load = async () => {
-      if (this._camBusy) return; this._camBusy = true;
+    this._camShow = show; show();
+    const refresh = () => this._fetchCams(cams.map((img) => img.dataset.cam));
+    if (!this._camsPrimed) { this._camsPrimed = true;
+      const everyCam = this._rooms().flatMap((r) => this._of(r, "camera")).map((x) => x.entity_id).filter((id) => !/map/i.test(id));
+      const here = new Set(cams.map((img) => img.dataset.cam));
+      this._fetchCams([...here, ...everyCam.filter((id) => !here.has(id))]);
+    } else if (cams.length) refresh();
+    if (cams.length) this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) refresh(); }, 10000);
+  }
+
+  /** Fetch these cameras' latest pictures, three at a time, into this._camPics (blob URLs). */
+  async _fetchCams(ids) {
+    if (this._camBusy || !ids.length) return; this._camBusy = true;
+    const cache = (this._camPics = this._camPics || {}), queue = [...new Set(ids)];
+    const one = async (id) => {
+      const st = this._hass.states[id], u = st && st.attributes.entity_picture; if (!u) return;
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
       try {
-        for (const img of cams) {
-          if (!this.isConnected || !img.isConnected) break;
-          const st = this._hass.states[img.dataset.cam], u = st && st.attributes.entity_picture;
-          if (!u) continue;
-          const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
-          try {
-            const r = await fetch(u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(), { signal: stop.signal, cache: "no-store" });
-            if (r.ok) { const old = cache[img.dataset.cam]; cache[img.dataset.cam] = URL.createObjectURL(await r.blob());
-              if (old) setTimeout(() => URL.revokeObjectURL(old), 30000); }
-          } catch (e) { /* slow or offline camera: keep its last picture */ }
-          clearTimeout(t); show();
-        }
-      } finally { this._camBusy = false; }
+        const r = await fetch(u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(), { signal: stop.signal, cache: "no-store" });
+        if (r.ok) { const old = cache[id]; cache[id] = URL.createObjectURL(await r.blob());
+          if (old) setTimeout(() => URL.revokeObjectURL(old), 30000); if (this._camShow) this._camShow(); }
+      } catch (e) { /* slow or offline camera: keep its last picture */ }
+      clearTimeout(t);
     };
-    if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
+    const worker = async () => { while (queue.length && this.isConnected) await one(queue.shift()); };
+    try { await Promise.all([worker(), worker(), worker()]); } finally { this._camBusy = false; }
   }
 
   _overviewRoom() {
