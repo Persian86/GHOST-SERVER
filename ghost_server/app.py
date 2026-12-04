@@ -85,7 +85,7 @@ async def _lifespan(_app):
     guard.boot()                        # back on if it was on; on by itself when everyone leaves
     print(f"[Ghost Server] v{__version__} — data in {config.DATA_DIR}")
     bg = [asyncio.create_task(quiet.quiet_loop()), asyncio.create_task(quiet.safety_loop()),
-          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()),
+          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()), asyncio.create_task(_alarm.loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
@@ -100,6 +100,7 @@ async def _lifespan(_app):
 
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
+from . import alarm as _alarm
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
 
 # plain HTTP stays open for these even in "HTTPS only", so a device can fetch the certificate
@@ -785,6 +786,40 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"Couldn't reach Frigate at {frigate.base_url()}: {type(e).__name__}")
     return {**frigate.status(), **out}
+
+
+# ── The house alarm on the phone (ghost_server/alarm.py) ────────────────────
+@app.get("/api/v1/alarm")
+async def alarm_get(dev: dict = Depends(device_auth)):
+    try:
+        return await asyncio.to_thread(_alarm.status)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@app.post("/api/v1/alarm/arm")
+async def alarm_arm(body: dict, dev: dict = Depends(device_auth)):
+    """{mode: away|home}: turn the alarm on. Phones can't turn it off from here."""
+    try:
+        return await asyncio.to_thread(_alarm.arm, str((body or {}).get("mode") or "away"), dev["name"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@app.get("/admin/api/alarm")
+def admin_alarm_get(_: bool = Depends(admin_auth)):
+    return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}
+
+
+@app.post("/admin/api/alarm")
+def admin_alarm_set(body: dict, _: bool = Depends(admin_auth)):
+    try:
+        _alarm.save_panel((body or {}).get("panel", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"panel": store.get(_alarm.PANEL) or ""}
 
 
 @app.get("/api/v1/away")

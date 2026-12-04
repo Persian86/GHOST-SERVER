@@ -266,6 +266,9 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="saveGuardSchedule(this)">Save night guard &amp; vehicles</button></div>
           <div class="status" id="guardSaveState"></div>
           <div class="row" style="margin-top:10px"><button class="b" onclick="guard({on:true})">Guard on</button> <button class="b" onclick="guard({on:false})">Guard off</button></div>
+          <label style="margin-top:14px">Alarm panel (the phone asks "Everyone's left. Turn the alarm on?" and Nebula shows its card). Empty = the first one called security.</label>
+          <div class="row"><input id="alarmPanel" placeholder="alarm_control_panel.…"> <button class="b" onclick="alarmSave()">Save</button></div>
+          <div class="status" id="alarmState"></div>
         </div>
         <div class="card" id="frigateCard"><h3>Frigate (better camera detection)</h3>
           <div class="muted">Frigate runs beside Ghost on this PC and uses the graphics card. It does Guard mode's seeing: a much better detector, parked cars it knows aren't arriving, the family's faces (trained on Frigate's own page) and number plates. If Frigate stops, Guard watches the cameras by itself again.</div>
@@ -760,6 +763,15 @@ function awayDraw(r) {
   $("#awayState").textContent = r.url && r.has_token && r.devices ? `Ready: ${r.devices} can reach Ghost at ${r.url} once it has been home once.`
     : "Not set up yet.";
 }
+function alarmDraw(r) {
+  if (document.activeElement !== $("#alarmPanel")) $("#alarmPanel").value = r.panel || "";
+  $("#alarmState").textContent = r.state ? `${r.name || "Alarm"}: ${String(r.state).replace(/_/g, " ")} · ${r.home ?? "?"} of ${(r.people || []).length} home` : "";
+}
+async function alarmLoad() { try { alarmDraw(await api("/admin/api/alarm", {passive: true})); } catch (e) {} }
+async function alarmSave() {
+  try { alarmDraw(await api("/admin/api/alarm", {method: "POST", body: JSON.stringify({panel: $("#alarmPanel").value.trim()})})); }
+  catch (e) { $("#alarmState").textContent = e.message; }
+}
 async function awayLoad() { try { awayDraw(await api("/admin/api/away", {passive: true})); } catch (e) {} }
 async function awaySave() {
   const body = {url: $("#awayUrl").value.trim(), devices: $("#awayDevices").value.trim()};
@@ -904,7 +916,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0); setTimeout(awayLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0); setTimeout(awayLoad, 0); setTimeout(alarmLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}
