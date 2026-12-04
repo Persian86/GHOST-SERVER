@@ -571,8 +571,11 @@ class GhostRoomsCard extends HTMLElement {
     const cards = [
       ...this._of(room, "media_player").map((s) => this._mediaCard(s, room)),
       ...this._of(room, "climate").map((s) => this._climateTile(s, room)),
-      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 4).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
+      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 8).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
       ...["alarm_control_panel", "cover", "lock", "vacuum"].flatMap((d) => this._of(room, d)).map((s) => this._simpleTile(s, room)),
+      // Smoke alarms, SOS buttons, doors… (motion only shows as "someone's here"), and any sensor added by hand.
+      ...this._of(room, "binary_sensor").filter((s) => !MOTION.includes(s.attributes.device_class)).map((s) => this._readout(s, room)),
+      ...this._of(room, "sensor").filter((s) => ((this._config.extra || {})[room.id] || []).includes(s.entity_id)).map((s) => this._readout(s, room)),
     ];
     const offCams = this._of(room, "camera").filter((s) => s.state === "unavailable" && !/map/i.test(s.entity_id));
     return `
@@ -732,7 +735,7 @@ class GhostRoomsCard extends HTMLElement {
     const d = s.entity_id.split(".")[0], a = s.attributes, name = this._name(s, room);
     let big = { unavailable: "Offline", unknown: "—" }[s.state] || s.state, small = name, icon = a.icon || "mdi:gauge";
     if (d === "weather") { big = a.temperature != null ? `${Math.round(a.temperature)}°` : "—"; small = `${name} · ${(s.state || "").replace(/-/g, " ")}`; icon = "mdi:weather-partly-cloudy"; }
-    else if (d === "binary_sensor") { const dc = a.device_class; big = s.state === "on" ? ({ door: "Open", window: "Open", garage_door: "Open", motion: "Movement", occupancy: "Occupied", moisture: "Wet", smoke: "Smoke!" }[dc] || "On") : ({ door: "Closed", window: "Closed", garage_door: "Closed", motion: "Clear", occupancy: "Clear", moisture: "Dry", smoke: "Clear" }[dc] || "Off");
+    else if (d === "binary_sensor") { const dc = a.device_class; big = s.state === "on" ? ({ door: "Open", window: "Open", garage_door: "Open", motion: "Movement", occupancy: "Occupied", moisture: "Wet", smoke: "Smoke!", safety: "Help!", gas: "Gas!", carbon_monoxide: "CO!" }[dc] || "On") : ({ door: "Closed", window: "Closed", garage_door: "Closed", motion: "Clear", occupancy: "Clear", moisture: "Dry", smoke: "Clear", safety: "OK", gas: "Clear", carbon_monoxide: "Clear" }[dc] || "Off");
       icon = a.icon || ({ door: "mdi:door", window: "mdi:window-closed-variant", motion: "mdi:motion-sensor", garage_door: "mdi:garage" }[dc] || "mdi:checkbox-blank-circle-outline"); }
     else { const n = parseFloat(s.state); if (!isNaN(n)) big = `${Math.round(n * 10) / 10}${a.unit_of_measurement ? (a.unit_of_measurement === "°C" || a.unit_of_measurement === "°F" ? "°" : " " + a.unit_of_measurement) : ""}`;
       icon = a.icon || ({ temperature: "mdi:thermometer", humidity: "mdi:water-percent", power: "mdi:flash", energy: "mdi:lightning-bolt", battery: "mdi:battery" }[a.device_class] || "mdi:gauge"); }
