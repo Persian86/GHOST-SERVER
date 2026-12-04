@@ -890,8 +890,16 @@ class GhostRoomsCard extends HTMLElement {
       root.querySelectorAll("[data-area]").forEach((sel) => sel.addEventListener("change", async () => {
         if (!sel.value) return;
         sel.disabled = true;
-        try { await this._hass.callWS({ type: "config/entity_registry/update", entity_id: sel.dataset.area, area_id: sel.value }); }
-        catch (e) { sel.disabled = false; alert("Couldn't move it: " + (e && e.message ? e.message : e)); return; }
+        const id = sel.dataset.area, move = (extra) =>
+          this._hass.callWS({ type: "config/entity_registry/update", entity_id: id, area_id: sel.value, ...extra });
+        try { await move({}); }
+        catch (e) {
+          // Home Assistant won't give a room to an entity that borrows its device's name (a device's
+          // main entity, e.g. a Tuya Local remote). Give it its own name, the one shown, and try again.
+          const shown = (this._hass.states[id] && this._hass.states[id].attributes.friendly_name) || id;
+          try { if (!(e && e.code === "invalid_info")) throw e; await move({ name: shown }); }
+          catch (e2) { sel.disabled = false; alert("Couldn't move it: " + (e2 && e2.message ? e2.message : e2)); return; }
+        }
         setTimeout(redraw, 400);
       }));
       root.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => {
