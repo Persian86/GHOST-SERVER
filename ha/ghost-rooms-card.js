@@ -508,7 +508,8 @@ class GhostRoomsCard extends HTMLElement {
     const roomScenes = new Set(rooms.flatMap((r) => this._of(r, "scene")).map((s) => s.entity_id));
     const favs = (this._config.favourites || []).map((id) => h.states[id]).filter(Boolean);
     const scenes = [...favs.filter((s) => s.entity_id.startsWith("scene.")),
-      ...Object.values(h.states).filter((s) => s.entity_id.startsWith("scene.") && !roomScenes.has(s.entity_id) && !(this._config.favourites || []).includes(s.entity_id))].slice(0, 8);
+      ...Object.values(h.states).filter((s) => s.entity_id.startsWith("scene.") && !roomScenes.has(s.entity_id) && !(this._config.favourites || []).includes(s.entity_id)
+        && !(this._config.hidden || []).includes(s.entity_id) && !(h.entities[s.entity_id] || {}).hidden)].slice(0, 8);
     const last = this._lastScene(scenes);
     const taps = all.filter(({ s }) => s.entity_id.startsWith("valve.") && this._isOn(s));
     const tiles = rooms.map((r) => { const t = this._tone(r);
@@ -570,8 +571,11 @@ class GhostRoomsCard extends HTMLElement {
     const cards = [
       ...this._of(room, "media_player").map((s) => this._mediaCard(s, room)),
       ...this._of(room, "climate").map((s) => this._climateTile(s, room)),
-      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 4).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
+      ...this._of(room, "camera").filter((s) => s.state !== "unavailable" && !/map/i.test(s.entity_id + " " + (s.attributes.friendly_name || ""))).slice(0, 8).map((s) => { const n = this._camName(s, room); return `<div class="card cam"><img data-cam="${esc(s.entity_id)}" alt="${esc(n)}, latest snapshot"><span>${esc(n)}</span></div>`; }),
       ...["alarm_control_panel", "cover", "lock", "vacuum"].flatMap((d) => this._of(room, d)).map((s) => this._simpleTile(s, room)),
+      // Smoke alarms, SOS buttons, doors… (motion only shows as "someone's here"), and any sensor added by hand.
+      ...this._of(room, "binary_sensor").filter((s) => !MOTION.includes(s.attributes.device_class)).map((s) => this._readout(s, room)),
+      ...this._of(room, "sensor").filter((s) => ((this._config.extra || {})[room.id] || []).includes(s.entity_id)).map((s) => this._readout(s, room)),
     ];
     const offCams = this._of(room, "camera").filter((s) => s.state === "unavailable" && !/map/i.test(s.entity_id));
     return `
@@ -713,12 +717,49 @@ class GhostRoomsCard extends HTMLElement {
         : this._call("valve", mins ? "open_valve" : "close_valve", { entity_id: id });
       Promise.resolve(done).catch((e) => { b.disabled = false; alert("Couldn't change the tap: " + (e && e.message ? e.message : e)); });
     }));
-    // Camera snapshot, refreshed every 10 s while shown.
+    // Camera snapshots, refreshed every 10 s while shown. The card fetches them itself and keeps them between
+    // redraws (the room is redrawn often), three at a time: the browser allows only 6 requests at once to
+    // Home Assistant, and the cameras send full-size pictures. Every camera is fetched once when the card
+    // opens too, so a room's cameras appear straight away instead of a second or two each.
     const cams = [...root.querySelectorAll("[data-cam]")];
-    const load = () => cams.forEach((img) => { const st = this._hass.states[img.dataset.cam]; const u = st && st.attributes.entity_picture;
-      if (u) img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); });
+    const show = () => cams.forEach((img) => { const u = (this._camPics || {})[img.dataset.cam]; if (u && img.src !== u) img.src = u; });
     cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
-    if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
+    this._camShow = show; show();
+    // Battery cameras wake up for every picture, which drains them: they're never fetched ahead of time
+    // and refresh once a minute instead of every 10 s.
+    let ticks = 0;
+    const refresh = () => { ticks++; this._fetchCams(cams.map((img) => img.dataset.cam).filter((id) => !this._onBattery(id) || ticks % 6 === 1)); };
+    if (!this._camsPrimed) { this._camsPrimed = true;
+      const everyCam = this._rooms().flatMap((r) => this._of(r, "camera")).map((x) => x.entity_id).filter((id) => !/map/i.test(id) && !this._onBattery(id));
+      const here = new Set(cams.map((img) => img.dataset.cam));
+      this._fetchCams([...here, ...everyCam.filter((id) => !here.has(id))]);
+    } else if (cams.length) refresh();
+    if (cams.length) this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) refresh(); }, 10000);
+  }
+
+  /** Is this camera battery powered (its device has a battery sensor)? */
+  _onBattery(id) {
+    const e = this._hass.entities[id]; if (!e || !e.device_id) return false;
+    return Object.values(this._hass.entities).some((x) => x.device_id === e.device_id && x.entity_id.startsWith("sensor.")
+      && /battery/.test(x.entity_id) && !/state/.test(x.entity_id));
+  }
+
+  /** Fetch these cameras' latest pictures, three at a time, into this._camPics (blob URLs). */
+  async _fetchCams(ids) {
+    if (this._camBusy || !ids.length) return; this._camBusy = true;
+    const cache = (this._camPics = this._camPics || {}), queue = [...new Set(ids)];
+    const one = async (id) => {
+      const st = this._hass.states[id], u = st && st.attributes.entity_picture; if (!u) return;
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
+      try {
+        const r = await fetch(u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(), { signal: stop.signal, cache: "no-store" });
+        if (r.ok) { const old = cache[id]; cache[id] = URL.createObjectURL(await r.blob());
+          if (old) setTimeout(() => URL.revokeObjectURL(old), 30000); if (this._camShow) this._camShow(); }
+      } catch (e) { /* slow or offline camera: keep its last picture */ }
+      clearTimeout(t);
+    };
+    const worker = async () => { while (queue.length && this.isConnected) await one(queue.shift()); };
+    try { await Promise.all([worker(), worker(), worker()]); } finally { this._camBusy = false; }
   }
 
   _overviewRoom() {
@@ -731,7 +772,7 @@ class GhostRoomsCard extends HTMLElement {
     const d = s.entity_id.split(".")[0], a = s.attributes, name = this._name(s, room);
     let big = { unavailable: "Offline", unknown: "—" }[s.state] || s.state, small = name, icon = a.icon || "mdi:gauge";
     if (d === "weather") { big = a.temperature != null ? `${Math.round(a.temperature)}°` : "—"; small = `${name} · ${(s.state || "").replace(/-/g, " ")}`; icon = "mdi:weather-partly-cloudy"; }
-    else if (d === "binary_sensor") { const dc = a.device_class; big = s.state === "on" ? ({ door: "Open", window: "Open", garage_door: "Open", motion: "Movement", occupancy: "Occupied", moisture: "Wet", smoke: "Smoke!" }[dc] || "On") : ({ door: "Closed", window: "Closed", garage_door: "Closed", motion: "Clear", occupancy: "Clear", moisture: "Dry", smoke: "Clear" }[dc] || "Off");
+    else if (d === "binary_sensor") { const dc = a.device_class; big = s.state === "on" ? ({ door: "Open", window: "Open", garage_door: "Open", motion: "Movement", occupancy: "Occupied", moisture: "Wet", smoke: "Smoke!", safety: "Help!", gas: "Gas!", carbon_monoxide: "CO!" }[dc] || "On") : ({ door: "Closed", window: "Closed", garage_door: "Closed", motion: "Clear", occupancy: "Clear", moisture: "Dry", smoke: "Clear", safety: "OK", gas: "Clear", carbon_monoxide: "Clear" }[dc] || "Off");
       icon = a.icon || ({ door: "mdi:door", window: "mdi:window-closed-variant", motion: "mdi:motion-sensor", garage_door: "mdi:garage" }[dc] || "mdi:checkbox-blank-circle-outline"); }
     else { const n = parseFloat(s.state); if (!isNaN(n)) big = `${Math.round(n * 10) / 10}${a.unit_of_measurement ? (a.unit_of_measurement === "°C" || a.unit_of_measurement === "°F" ? "°" : " " + a.unit_of_measurement) : ""}`;
       icon = a.icon || ({ temperature: "mdi:thermometer", humidity: "mdi:water-percent", power: "mdi:flash", energy: "mdi:lightning-bolt", battery: "mdi:battery" }[a.device_class] || "mdi:gauge"); }
@@ -890,8 +931,16 @@ class GhostRoomsCard extends HTMLElement {
       root.querySelectorAll("[data-area]").forEach((sel) => sel.addEventListener("change", async () => {
         if (!sel.value) return;
         sel.disabled = true;
-        try { await this._hass.callWS({ type: "config/entity_registry/update", entity_id: sel.dataset.area, area_id: sel.value }); }
-        catch (e) { sel.disabled = false; alert("Couldn't move it: " + (e && e.message ? e.message : e)); return; }
+        const id = sel.dataset.area, move = (extra) =>
+          this._hass.callWS({ type: "config/entity_registry/update", entity_id: id, area_id: sel.value, ...extra });
+        try { await move({}); }
+        catch (e) {
+          // Home Assistant won't give a room to an entity that borrows its device's name (a device's
+          // main entity, e.g. a Tuya Local remote). Give it its own name, the one shown, and try again.
+          const shown = (this._hass.states[id] && this._hass.states[id].attributes.friendly_name) || id;
+          try { if (!(e && e.code === "invalid_info")) throw e; await move({ name: shown }); }
+          catch (e2) { sel.disabled = false; alert("Couldn't move it: " + (e2 && e2.message ? e2.message : e2)); return; }
+        }
         setTimeout(redraw, 400);
       }));
       root.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => {
