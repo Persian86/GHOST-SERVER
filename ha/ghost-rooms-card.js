@@ -508,7 +508,8 @@ class GhostRoomsCard extends HTMLElement {
     const roomScenes = new Set(rooms.flatMap((r) => this._of(r, "scene")).map((s) => s.entity_id));
     const favs = (this._config.favourites || []).map((id) => h.states[id]).filter(Boolean);
     const scenes = [...favs.filter((s) => s.entity_id.startsWith("scene.")),
-      ...Object.values(h.states).filter((s) => s.entity_id.startsWith("scene.") && !roomScenes.has(s.entity_id) && !(this._config.favourites || []).includes(s.entity_id))].slice(0, 8);
+      ...Object.values(h.states).filter((s) => s.entity_id.startsWith("scene.") && !roomScenes.has(s.entity_id) && !(this._config.favourites || []).includes(s.entity_id)
+        && !(this._config.hidden || []).includes(s.entity_id) && !(h.entities[s.entity_id] || {}).hidden)].slice(0, 8);
     const last = this._lastScene(scenes);
     const taps = all.filter(({ s }) => s.entity_id.startsWith("valve.") && this._isOn(s));
     const tiles = rooms.map((r) => { const t = this._tone(r);
