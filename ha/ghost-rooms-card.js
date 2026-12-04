@@ -725,13 +725,23 @@ class GhostRoomsCard extends HTMLElement {
     const show = () => cams.forEach((img) => { const u = (this._camPics || {})[img.dataset.cam]; if (u && img.src !== u) img.src = u; });
     cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
     this._camShow = show; show();
-    const refresh = () => this._fetchCams(cams.map((img) => img.dataset.cam));
+    // Battery cameras wake up for every picture, which drains them: they're never fetched ahead of time
+    // and refresh once a minute instead of every 10 s.
+    let ticks = 0;
+    const refresh = () => { ticks++; this._fetchCams(cams.map((img) => img.dataset.cam).filter((id) => !this._onBattery(id) || ticks % 6 === 1)); };
     if (!this._camsPrimed) { this._camsPrimed = true;
-      const everyCam = this._rooms().flatMap((r) => this._of(r, "camera")).map((x) => x.entity_id).filter((id) => !/map/i.test(id));
+      const everyCam = this._rooms().flatMap((r) => this._of(r, "camera")).map((x) => x.entity_id).filter((id) => !/map/i.test(id) && !this._onBattery(id));
       const here = new Set(cams.map((img) => img.dataset.cam));
       this._fetchCams([...here, ...everyCam.filter((id) => !here.has(id))]);
     } else if (cams.length) refresh();
     if (cams.length) this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) refresh(); }, 10000);
+  }
+
+  /** Is this camera battery powered (its device has a battery sensor)? */
+  _onBattery(id) {
+    const e = this._hass.entities[id]; if (!e || !e.device_id) return false;
+    return Object.values(this._hass.entities).some((x) => x.device_id === e.device_id && x.entity_id.startsWith("sensor.")
+      && /battery/.test(x.entity_id) && !/state/.test(x.entity_id));
   }
 
   /** Fetch these cameras' latest pictures, three at a time, into this._camPics (blob URLs). */
