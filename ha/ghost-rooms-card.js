@@ -719,8 +719,11 @@ class GhostRoomsCard extends HTMLElement {
     }));
     // Camera snapshot, refreshed every 10 s while shown.
     const cams = [...root.querySelectorAll("[data-cam]")];
+    // A slow camera keeps its last picture: the next snapshot is asked for only once the previous one has
+    // arrived, or a camera that takes over 10 s would be restarted forever and never show anything.
     const load = () => cams.forEach((img) => { const st = this._hass.states[img.dataset.cam]; const u = st && st.attributes.entity_picture;
-      if (u) img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); });
+      if (img.src && !img.complete && Date.now() - (img._askedAt || 0) < 60000) return;
+      if (u) { img._askedAt = Date.now(); img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); } });
     cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
     if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
   }
