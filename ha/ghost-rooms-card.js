@@ -721,10 +721,20 @@ class GhostRoomsCard extends HTMLElement {
     const cams = [...root.querySelectorAll("[data-cam]")];
     // A slow camera keeps its last picture: the next snapshot is asked for only once the previous one has
     // arrived, or a camera that takes over 10 s would be restarted forever and never show anything.
-    const load = () => cams.forEach((img) => { const st = this._hass.states[img.dataset.cam]; const u = st && st.attributes.entity_picture;
-      if (img.src && !img.complete && Date.now() - (img._askedAt || 0) < 60000) return;
-      if (u) { img._askedAt = Date.now(); img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(); } });
-    cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
+    // Cameras are asked one at a time too: the browser allows only 6 requests at once to Home Assistant,
+    // so a room of 8 slow cameras would otherwise block every other tap on the page.
+    let busy = false;
+    const load = () => { if (busy) return; busy = true;
+      const next = (i) => {
+        if (i >= cams.length || !this.isConnected) { busy = false; return; }
+        const img = cams[i], st = this._hass.states[img.dataset.cam], u = st && st.attributes.entity_picture;
+        if (!u) return next(i + 1);
+        const done = () => { clearTimeout(img._timer); img.onload = null; next(i + 1); };
+        img.onload = done; img._timer = setTimeout(done, 15000);
+        img.onerror = () => { const card = img.closest(".cam"); if (card && !img.naturalWidth) card.style.display = "none"; done(); };
+        img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now();
+      };
+      next(0); };
     if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
   }
 
