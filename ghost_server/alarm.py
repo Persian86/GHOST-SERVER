@@ -1,0 +1,192 @@
+"""The house alarm on the phone: "everyone's left — turn the alarm on?" and a home-screen card.
+
+Ghost watches who's home (Home Assistant's people) and the alarm panel. When everyone has been away
+for EVERYONE_GONE_FOR seconds and the alarm isn't on (Away), each Ghost phone gets an `alarm_prompt`:
+the phone shows it full screen, over the lock screen, with a "Turn alarm on" button. Someone coming
+home clears it (`alarm_prompt_clear`). Every change of the alarm or of who's home goes to the phones
+as `alarm_status`, which the phone also hands to the Nebula launcher's security card.
+
+The button calls POST /api/v1/alarm/arm. Ghost arms the panel, waits for it to report "armed", and
+tells the phone how it went (`alarm_result`). Phones can only turn the alarm ON from here — turning it
+off stays with the panel, its own app and Home Assistant.
+
+Admin page → Guard card → "Alarm panel": the alarm_control_panel entity (empty = the first one whose
+name says security, then the first one that isn't a call button).
+"""
+from __future__ import annotations
+
+import re
+import threading
+import time
+
+from . import store
+
+PANEL = "alarm_panel"
+PHONE_APP = "com.adam.ghostagent"
+EVERYONE_GONE_FOR = 120         # s away before asking (a GPS blip isn't "everyone left")
+CHECK_EVERY = 10                # s between looks at Home Assistant
+ARM_WAIT = 90                   # s for the panel to say it's armed (exit delay included)
+ON = {"armed_away", "arming", "pending", "triggered"}   # already on (or on its way): don't ask
+MODES = {"away": "alarm_arm_away", "home": "alarm_arm_home"}
+
+_state = {"away_since": None, "asked": False, "sig": None, "last": {}}
+_lock = threading.Lock()
+
+
+# ── reading Home Assistant ──────────────────────────────────────────────────
+def _ha_states() -> list[dict]:
+    from .tools.home import _req
+    return _req("GET", "/api/states").json()
+
+
+def panel_entity(states: list[dict]) -> str:
+    want = str(store.get(PANEL) or "").strip()
+    panels = [s["entity_id"] for s in states if str(s.get("entity_id", "")).startswith("alarm_control_panel.")]
+    if want:
+        return want if want in panels else ""
+    try:
+        from . import callers
+        buttons = {r["entity"] for r in callers.rules()}
+    except Exception:  # noqa: BLE001
+        buttons = set()
+    usable = [p for p in panels if p not in buttons]
+    return next((p for p in usable if "security" in p), usable[0] if usable else "")
+
+
+def status(states: list[dict] | None = None) -> dict:
+    """{panel, name, state, on, people: [{name, home}], everyone_away, asking}."""
+    states = states if states is not None else _ha_states()
+    ent = panel_entity(states)
+    st = next((s for s in states if s.get("entity_id") == ent), None)
+    people = [{"name": (p.get("attributes") or {}).get("friendly_name") or p["entity_id"].split(".", 1)[1].title(),
+               "home": p.get("state") == "home"}
+              for p in states if str(p.get("entity_id", "")).startswith("person.")
+              and p.get("state") not in ("unknown", "unavailable", None)]
+    state = (st or {}).get("state") or "unknown"
+    return {"panel": ent, "name": ((st or {}).get("attributes") or {}).get("friendly_name") or "Alarm",
+            "state": state, "on": state.startswith("armed") or state in ON,
+            "people": people, "home": sum(1 for p in people if p["home"]),
+            "everyone_away": bool(people) and not any(p["home"] for p in people),
+            "asking": _state["asked"]}
+
+
+# ── talking to the phones ───────────────────────────────────────────────────
+def phones() -> list[str]:
+    from . import app_updates
+    from .hub import hub
+    seen = store.get(app_updates.SEEN) or {}
+    return [d for d, v in seen.items() if v.get("package") == PHONE_APP and d in hub.conns]
+
+
+def _send(message: dict) -> int:
+    try:
+        from .hub import hub
+        return sum(1 for d in phones() if hub.send_sync(d, message))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _words(s: dict) -> str:
+    st = s["state"].replace("_", " ")
+    return f"The {s['name']} is {st}." if s["panel"] else "No alarm panel found in Home Assistant."
+
+
+# ── the rule ─────────────────────────────────────────────────────────────────
+def tick(states: list[dict] | None = None, now: float | None = None) -> str:
+    """One look: returns 'ask', 'clear', 'status' or '' (what was sent)."""
+    now = now or time.time()
+    s = status(states)
+    sent = ""
+    with _lock:
+        if s["everyone_away"]:
+            if _state["away_since"] is None:
+                _state["away_since"] = now
+            if (not _state["asked"] and s["panel"] and s["state"] not in ON
+                    and now - _state["away_since"] >= EVERYONE_GONE_FOR):
+                _state["asked"] = True
+                s["asking"] = True
+                sent = "ask"
+        else:
+            _state["away_since"] = None
+            if _state["asked"]:
+                _state["asked"] = False
+                s["asking"] = False
+                sent = "clear"
+        if _state["asked"] and s["state"] in ON:       # turned on some other way: stop asking
+            _state["asked"] = False
+            s["asking"] = False
+            sent = sent or "clear"
+        sig = (s["state"], s["home"], len(s["people"]), s["asking"])
+        changed = sig != _state["sig"]
+        _state["sig"], _state["last"] = sig, s
+    if sent == "ask":
+        _send({"type": "alarm_prompt", "title": "Everyone has left home",
+               "text": _words(s) + " Turn it on?", "status": s})
+    elif sent == "clear":
+        _send({"type": "alarm_prompt_clear", "status": s})
+    if changed:
+        _send({"type": "alarm_status", "status": s})
+        sent = sent or "status"
+    return sent
+
+
+def arm(mode: str = "away", by: str = "") -> dict:
+    """Arm the panel and, in the background, tell the phones once it has armed (or hasn't)."""
+    service = MODES.get(mode)
+    if not service:
+        raise ValueError("mode must be away or home")
+    states = _ha_states()
+    ent = panel_entity(states)
+    if not ent:
+        raise ValueError("There's no alarm panel in Home Assistant to turn on.")
+    from .tools.home import _req
+    r = _req("POST", f"/api/services/alarm_control_panel/{service}", json={"entity_id": ent})
+    if r.status_code >= 400:
+        raise ValueError(f"Home Assistant didn't arm it ({r.status_code}).")
+    with _lock:
+        _state["asked"] = False
+    _send({"type": "alarm_prompt_clear", "status": status(states)})
+    store.add_security_event(f"Alarm turned on ({mode}) from {by or 'a phone'}", level="ok")
+    threading.Thread(target=_confirm, args=(ent, mode), daemon=True, name="alarm-confirm").start()
+    return {"ok": True, "panel": ent, "mode": mode}
+
+
+def _confirm(ent: str, mode: str, wait: float = ARM_WAIT, every: float = 3.0) -> None:
+    want = "armed_away" if mode == "away" else "armed_home"
+    end, st = time.time() + wait, ""
+    while time.time() < end:
+        try:
+            s = status()
+            st = s["state"]
+            if st == want:
+                _send({"type": "alarm_result", "ok": True, "title": "Alarm is on",
+                       "text": f"{s['name']} armed ({mode.title()}) at {time.strftime('%-I:%M %p')}.", "status": s})
+                tick()
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(every)
+    _send({"type": "alarm_result", "ok": False, "title": "The alarm didn't turn on",
+           "text": f"It's {st.replace('_', ' ') or 'not answering'}. Check it in Home Assistant."})
+
+
+def save_panel(entity: str) -> None:
+    entity = str(entity or "").strip()
+    if entity and not re.fullmatch(r"alarm_control_panel\.[a-z0-9_]+", entity):
+        raise ValueError("Write it as alarm_control_panel.something, or leave it empty.")
+    store.put(PANEL, entity)
+
+
+def last() -> dict:
+    return dict(_state["last"])
+
+
+async def loop() -> None:
+    import asyncio
+    while True:
+        try:
+            if store.get("ha_token"):
+                await asyncio.to_thread(tick, await asyncio.to_thread(_ha_states))
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(CHECK_EVERY)
