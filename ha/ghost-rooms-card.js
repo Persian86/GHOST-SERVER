@@ -717,24 +717,31 @@ class GhostRoomsCard extends HTMLElement {
         : this._call("valve", mins ? "open_valve" : "close_valve", { entity_id: id });
       Promise.resolve(done).catch((e) => { b.disabled = false; alert("Couldn't change the tap: " + (e && e.message ? e.message : e)); });
     }));
-    // Camera snapshot, refreshed every 10 s while shown.
+    // Camera snapshots, refreshed every 10 s while shown. They're fetched by the card, one camera at a time,
+    // and kept between redraws: the browser allows only 6 requests at once to Home Assistant, and the room
+    // is redrawn often, so loading each <img> directly left a room of 8 cameras blank and stalled the taps.
     const cams = [...root.querySelectorAll("[data-cam]")];
-    // A slow camera keeps its last picture: the next snapshot is asked for only once the previous one has
-    // arrived, or a camera that takes over 10 s would be restarted forever and never show anything.
-    // Cameras are asked one at a time too: the browser allows only 6 requests at once to Home Assistant,
-    // so a room of 8 slow cameras would otherwise block every other tap on the page.
-    let busy = false;
-    const load = () => { if (busy) return; busy = true;
-      const next = (i) => {
-        if (i >= cams.length || !this.isConnected) { busy = false; return; }
-        const img = cams[i], st = this._hass.states[img.dataset.cam], u = st && st.attributes.entity_picture;
-        if (!u) return next(i + 1);
-        const done = () => { clearTimeout(img._timer); img.onload = null; next(i + 1); };
-        img.onload = done; img._timer = setTimeout(done, 15000);
-        img.onerror = () => { const card = img.closest(".cam"); if (card && !img.naturalWidth) card.style.display = "none"; done(); };
-        img.src = u + (u.includes("?") ? "&" : "?") + "t=" + Date.now();
-      };
-      next(0); };
+    const cache = (this._camPics = this._camPics || {});
+    const show = () => cams.forEach((img) => { const u = cache[img.dataset.cam]; if (u && img.src !== u) img.src = u; });
+    cams.forEach((img) => (img.onerror = () => { const card = img.closest(".cam"); if (card) card.style.display = "none"; }));
+    show();
+    const load = async () => {
+      if (this._camBusy) return; this._camBusy = true;
+      try {
+        for (const img of cams) {
+          if (!this.isConnected || !img.isConnected) break;
+          const st = this._hass.states[img.dataset.cam], u = st && st.attributes.entity_picture;
+          if (!u) continue;
+          const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12000);
+          try {
+            const r = await fetch(u + (u.includes("?") ? "&" : "?") + "t=" + Date.now(), { signal: stop.signal, cache: "no-store" });
+            if (r.ok) { const old = cache[img.dataset.cam]; cache[img.dataset.cam] = URL.createObjectURL(await r.blob());
+              if (old) setTimeout(() => URL.revokeObjectURL(old), 30000); }
+          } catch (e) { /* slow or offline camera: keep its last picture */ }
+          clearTimeout(t); show();
+        }
+      } finally { this._camBusy = false; }
+    };
     if (cams.length) { load(); this._camTimer = setInterval(() => { if (this.isConnected && !document.hidden) load(); }, 10000); }
   }
 
