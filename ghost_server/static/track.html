@@ -90,7 +90,7 @@ const G = {
     this.map.addListener("dragstart",()=>setFollow(false));
     class Pin extends google.maps.OverlayView{constructor(el){super();this.el=el;this.ll=null}
       onAdd(){this.getPanes().overlayMouseTarget.appendChild(this.el)}
-      draw(){if(!this.ll)return;const p=this.getProjection().fromLatLngToDivPixel(this.ll);if(p){this.el.style.left=p.x+"px";this.el.style.top=p.y+"px"}}
+      draw(){const pr=this.getProjection&&this.getProjection();if(!this.ll||!pr)return;const p=pr.fromLatLngToDivPixel(this.ll);if(p){this.el.style.left=p.x+"px";this.el.style.top=p.y+"px"}}
       onRemove(){this.el.remove()}set(ll){this.ll=new google.maps.LatLng(ll[0],ll[1]);this.draw()}}
     this.Pin=Pin;
   },
