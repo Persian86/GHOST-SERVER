@@ -1582,6 +1582,7 @@ async def track_live(tok: str):
 @app.get("/cam/{tok}", response_class=HTMLResponse)
 async def cam_page(tok: str, request: Request):
     if tok.startswith("today-"):                       # "Seen today" (ghost_server/today.py)
+        import asyncio
         from . import today
         if not today.valid(tok):
             return HTMLResponse("<body style='background:#0f1216;color:#9aa4b2;font-family:sans-serif;padding:40px'>"
@@ -1594,7 +1595,8 @@ async def cam_page(tok: str, request: Request):
                             "This camera link has expired — ask Ghost to show the cameras again.</body>", 410)
     # Away from home (through Cloudflare) the direct WebRTC video can't connect: go straight to the
     # picture stream that works through the tunnel, instead of trying WebRTC for 12 s first.
-    away_view = _away.via_tunnel({k.lower(): v for k, v in request.headers.items()})
+    from .away import via_tunnel                       # (imported here: tests/rtc_smoke.py runs this route alone)
+    away_view = via_tunnel({k.lower(): v for k, v in request.headers.items()})
     return HTMLResponse(cameras.page(tok, cams, direct=not away_view), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
