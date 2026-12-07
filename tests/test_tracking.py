@@ -122,7 +122,7 @@ def test_routes(ha):
     client = TestClient(app)
     tok = tracking.issue("person.adam")
     page = client.get(f"/track/{tok}")
-    assert page.status_code == 200 and tok in page.text and "maps.google.com" in page.text
+    assert page.status_code == 200 and tok in page.text and "google.com/maps/dir" in page.text and "leaflet" in page.text
     assert page.headers["cache-control"] == "no-store"
     live = client.get(f"/track/{tok}/live")
     assert live.status_code == 200 and live.json()["name"] == "Adam"
