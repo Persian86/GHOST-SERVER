@@ -203,6 +203,12 @@ def trail(entity: str) -> list[list[float]]:
         return [[round(la, 6), round(lo, 6)] for _, la, lo in _trails.get(entity, [])]
 
 
+def trail_times(entity: str) -> list[int]:
+    """When each trail point was recorded (the map draws the last 10 minutes brighter)."""
+    with _trail_lock:
+        return [int(t) for t, _, _ in _trails.get(entity, [])]
+
+
 def speed_kmh(entity: str, p: dict) -> float | None:
     """From the phone if it reports speed, else from the last two positions."""
     a = p.get("attributes") or {}
@@ -263,6 +269,11 @@ def snapshot(p: dict, states: list[dict], with_place: bool = True) -> dict:
     out["place"] = ("home" if state == "home" else zone or (place_name(*pt) if pt and with_place else ""))
     spd = speed_kmh(p["entity_id"], p)
     out["kmh"] = round(spd) if spd is not None else None
+    try:                                                 # the phone's direction of travel, degrees from north
+        course = float(a.get("course"))
+        out["course"] = round(course) if 0 <= course <= 360 else None
+    except (TypeError, ValueError):
+        out["course"] = None
     out["moving"] = bool(spd and spd > 7)
     if pt and home and state != "home":
         out["km"] = round(distance_km(pt, home), 1)
@@ -331,6 +342,7 @@ def live(tok: str) -> dict | None:
     else:
         threading.Thread(target=ping, args=(p,), daemon=True).start()
     s["trail"] = trail(ln.entity)
+    s["trail_t"] = trail_times(ln.entity)
     s["expires_in"] = int(ln.until - time.time())
     return s
 
