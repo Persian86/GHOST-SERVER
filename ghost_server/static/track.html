@@ -42,9 +42,6 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 .pin .arrow{position:absolute;left:-14px;top:-14px;width:28px;height:28px;transition:transform .8s ease;display:none}
 .pin.moving .arrow{display:block}.pin.moving .dot{display:none}
 .home{font-size:22px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5));transform:translate(-50%,-50%);position:absolute}
-.leaflet-container{background:var(--bg)!important}
-.leaflet-control-attribution{font-size:10px!important;background:rgba(0,0,0,.35)!important;color:#ccc!important}
-.leaflet-control-attribution a{color:#ddd!important}
 </style></head>
 <body>
 <div id="map"></div>
@@ -76,13 +73,12 @@ const ease = t => t<.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2;
 const ARROW = `<svg class="arrow" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="#FFB347" stroke="#fff" stroke-width="3"/><path d="M14 5 L20 19 L14 16 L8 19 Z" fill="#1a1205"/></svg>`;
 function pinEl(){const d=document.createElement("div");d.className="pin";d.innerHTML=`<div class="halo"></div><div class="dot"></div>${ARROW}`;return d}
 
-/* Two map engines with the same look: Google Maps (with a Maps key, admin page → Brain & keys) or,
-   without one, OpenStreetMap tiles through Leaflet. Both draw the same pulsing dot / heading arrow,
-   glide it between updates and keep a fading trail. */
+/* Google Maps. With a Maps JavaScript API key (admin page → Brain & keys → Google Maps key) the map is
+   fully live: a pulsing dot that turns into a heading arrow, glides between updates, and a fading trail. */
 const G = {
   load(cb){window.__gm=()=>cb();const s=document.createElement("script");s.async=true;
     s.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GKEY)}&callback=__gm&loading=async`;
-    s.onerror=()=>{L_.load(cb,true)};document.head.appendChild(s)},
+    s.onerror=()=>{engine=E;cb()};document.head.appendChild(s)},
   init(){
     const DARK=[{elementType:"geometry",stylers:[{color:"#1b1e24"}]},{elementType:"labels.text.fill",stylers:[{color:"#9aa4b2"}]},
       {elementType:"labels.text.stroke",stylers:[{color:"#111317"}]},{featureType:"road",elementType:"geometry",stylers:[{color:"#2b3039"}]},
@@ -111,31 +107,16 @@ const G = {
     const b=new google.maps.LatLngBounds();pts.forEach(q=>b.extend({lat:q[0],lng:q[1]}));this.map.fitBounds(b,{top:90,right:70,bottom:230,left:40})},
   layer(sat){this.map.setMapTypeId(sat?"hybrid":"roadmap");this.map.setOptions({styles:sat?null:this.styles})},
 };
-const L_ = {
-  load(cb,fallback){G.off=true;const c=document.createElement("link");c.rel="stylesheet";c.href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";document.head.appendChild(c);
-    const s=document.createElement("script");s.src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";s.onload=()=>{engine=L_;cb()};
-    s.onerror=()=>{$(".msg").textContent="The map couldn't load. Check the internet connection."};document.head.appendChild(s)},
-  init(){
-    this.map=L.map("map",{zoomControl:false,attributionControl:true}).setView([-37.58,144.73],13);
-    this.street=L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?"dark_all":"rastertiles/voyager"}/{z}/{x}/{y}{r}.png`,
-      {subdomains:"abcd",maxZoom:20,attribution:'© OpenStreetMap © CARTO'}).addTo(this.map);
-    this.sat=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"© Esri"});
-    this.map.on("dragstart",()=>setFollow(false));
-  },
-  person(){const el=pinEl();this.pin=L.marker([0,0],{icon:L.divIcon({html:el.outerHTML,className:"",iconSize:[0,0]}),interactive:false}).addTo(this.map);
-    this.ring=L.circle([0,0],{radius:30,color:"#FFB347",weight:1,opacity:.5,fillOpacity:.1,interactive:false}).addTo(this.map);
-    this.old=L.polyline([],{color:"#FFB347",weight:4,opacity:.35,interactive:false}).addTo(this.map);
-    this.recent=L.polyline([],{color:"#FFB347",weight:5,opacity:.9,interactive:false}).addTo(this.map);
-    return null},
-  pinEl(){return this.pin.getElement()&&this.pin.getElement().querySelector(".pin")},
-  move(p,acc){this.pin.setLatLng(p);this.ring.setLatLng(p);this.ring.setRadius(acc||30)},
-  trail(o,r){this.old.setLatLngs(o);this.recent.setLatLngs(r)},
-  home(h){L.marker(h,{icon:L.divIcon({html:'<div class="home" style="position:static;transform:none">🏠</div>',className:"",iconSize:[24,24],iconAnchor:[12,12]}),interactive:false}).addTo(this.map)},
-  pan(p,zoom){this.map.panTo(p,{animate:true,duration:.8});if(zoom&&Math.abs(this.map.getZoom()-zoom)>1)this.map.setZoom(zoom)},
-  fit(pts){if(pts.length<2){this.map.setView(pts[0],16);return}this.map.fitBounds(pts,{paddingTopLeft:[40,90],paddingBottomRight:[70,230]})},
-  layer(sat){if(sat){this.map.removeLayer(this.street);this.sat.addTo(this.map)}else{this.map.removeLayer(this.sat);this.street.addTo(this.map)}},
+/* Without a Maps key: Google's plain embedded map, re-centred when they've moved ~30 m (no smooth dot). */
+const E = {
+  load(cb){cb()}, init(){$("#follow").hidden=true;$("#layer").hidden=true;$("#fit").hidden=true},
+  person(){this.pin=true;return null}, pinEl(){return null},
+  move(p){const z=last&&last.moving?14:16;
+    if(this.at&&metres(this.at,p)<30&&this.z===z)return;this.at=p;this.z=z;
+    $("#map").innerHTML=`<iframe title="Map" referrerpolicy="no-referrer" loading="eager" src="https://maps.google.com/maps?q=${p[0]},${p[1]}&z=${z}${satellite?"&t=k":""}&output=embed"></iframe>`},
+  trail(){}, home(){}, pan(){}, fit(pts){this.move(pts[0])}, layer(){},
 };
-let engine = GKEY ? G : L_;
+let engine = GKEY ? G : E;
 let pinNode = null;
 const pinNow = () => pinNode || (engine.pinEl && engine.pinEl());
 
@@ -146,6 +127,7 @@ function zoomFor(d){if(!d)return 16;const k=d.kmh||0;return k>80?13:k>40?14:k>12
 function glide(to,acc,ms){
   if(anim)cancelAnimationFrame(anim.id);
   const from=pos||to;
+  if(engine===E){pos=to;engine.move(to,acc);return}
   if(!pos||metres(from,to)>5000){pos=to;engine.move(to,acc);return}
   const t0=performance.now();
   anim={};
