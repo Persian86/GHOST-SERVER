@@ -55,7 +55,7 @@ def via_tunnel(headers) -> bool:
     return any(k.lower() in ("cf-connecting-ip", "cf-ray") for k in headers)
 
 
-_OPEN = re.compile(r"^/(cam|files)/[A-Za-z0-9_./=-]+$")
+_OPEN = re.compile(r"^/(cam|files|track)/[A-Za-z0-9_./=-]+$")
 
 
 def permitted(path: str, query: str, headers: dict) -> bool:

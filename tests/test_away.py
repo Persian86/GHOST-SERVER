@@ -56,3 +56,11 @@ def test_secrets_are_masked_and_the_address_must_be_https(env):
     assert away.CF_SECRET in store.SECRET_KEYS and away.CF_ID in store.SECRET_KEYS
     store.put(away.URL, "http://ghostai.jp.net")
     assert away.url() == ""
+
+
+def test_a_live_map_link_opens_through_cloudflare(env):
+    c, _, _ = env
+    # The link's own token protects it (like /cam/): an unknown one is refused by the page, not the tunnel.
+    assert away.permitted("/track/abc123", "", {}) and away.permitted("/track/abc123/live", "", {})
+    assert c.get("/track/nonsense", headers=CF).status_code != 403
+    assert not away.permitted("/track/../admin", "", {})
