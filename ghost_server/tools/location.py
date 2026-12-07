@@ -53,3 +53,21 @@ def where_is(args: dict, ctx: Ctx) -> str:
         path = "/track/" + tracking.issue(p["entity_id"], ctx.device_name)
         text += _show(path, f"{snap['name']} · live", str(args.get("device") or "").strip(), ctx)
     return text
+
+
+@tool("seen_today", """What happened at home today, as a timeline: who left and got home, who the cameras saw (faces
+and family cars by name, number plates), doorbell presses, call buttons, Guard mode's alerts and the alarm going
+on and off — "what happened today?", "who came by?", "has anyone been at the door?", "when did Hayley get home?".
+Speaks a short summary and opens the full timeline (with pictures) on this screen, or on device. show = false to
+only speak it.""",
+      {"type": "OBJECT", "properties": {
+          "device": {"type": "STRING", "description": "Optional: which screen shows the timeline"},
+          "show": {"type": "BOOLEAN", "description": "Open the timeline page (default true)"}}})
+def seen_today(args: dict, ctx: Ctx) -> str:
+    from .. import today
+    items = today.gather()
+    text = today.summary(items)
+    if args.get("show", True) is not False:
+        text += _show("/cam/" + today.issue(), "Seen today", str(args.get("device") or "").strip(), ctx) \
+            .replace("live map", "timeline")
+    return text

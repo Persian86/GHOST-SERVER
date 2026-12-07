@@ -456,3 +456,10 @@ def watering_schedule(args: dict, ctx: Ctx) -> str:
         return "There's no watering schedule yet."
     return "Watering: " + "; ".join(describe(w) for w in items) + "." + (
         "" if store.get("watering_rain_skip") is not False else " Rain skip is off.")
+
+
+@tool("battery_status", """Which batteries are low around the house — sensors, buttons, smoke alarms and battery
+cameras Home Assistant can see ("any batteries low?", "how's the backyard camera battery?"). Phones aren't included.""")
+def battery_status(args: dict, ctx: Ctx) -> str:
+    from .. import battery
+    return battery.report(_req("GET", "/api/states").json())

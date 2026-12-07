@@ -85,7 +85,7 @@ async def _lifespan(_app):
     guard.boot()                        # back on if it was on; on by itself when everyone leaves
     print(f"[Ghost Server] v{__version__} — data in {config.DATA_DIR}")
     bg = [asyncio.create_task(quiet.quiet_loop()), asyncio.create_task(quiet.safety_loop()),
-          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()), asyncio.create_task(_alarm.loop()),
+          asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()), asyncio.create_task(_alarm.loop()), asyncio.create_task(_battery.loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
@@ -101,6 +101,7 @@ async def _lifespan(_app):
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
 from . import alarm as _alarm
+from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
 
 # plain HTTP stays open for these even in "HTTPS only", so a device can fetch the certificate
@@ -1579,12 +1580,33 @@ async def track_live(tok: str):
 
 
 @app.get("/cam/{tok}", response_class=HTMLResponse)
-async def cam_page(tok: str):
+async def cam_page(tok: str, request: Request):
+    if tok.startswith("today-"):                       # "Seen today" (ghost_server/today.py)
+        from . import today
+        if not today.valid(tok):
+            return HTMLResponse("<body style='background:#0f1216;color:#9aa4b2;font-family:sans-serif;padding:40px'>"
+                                "This link has ended. Ask Ghost what happened today again.</body>", 410)
+        items = await asyncio.to_thread(today.gather)
+        return HTMLResponse(today.page(tok, items), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     cams = cameras.view(tok)
     if cams is None:
         return HTMLResponse("<body style='background:#000;color:#aaa;font-family:sans-serif;padding:40px'>"
                             "This camera link has expired — ask Ghost to show the cameras again.</body>", 410)
-    return HTMLResponse(cameras.page(tok, cams), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    # Away from home (through Cloudflare) the direct WebRTC video can't connect: go straight to the
+    # picture stream that works through the tunnel, instead of trying WebRTC for 12 s first.
+    away_view = _away.via_tunnel({k.lower(): v for k, v in request.headers.items()})
+    return HTMLResponse(cameras.page(tok, cams, direct=not away_view), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/cam/{tok}/pic/{pic}")
+async def today_picture(tok: str, pic: str):
+    from . import today
+    if not tok.startswith("today-") or not today.valid(tok) or not re.fullmatch(r"(fr-[0-9.]+-[a-z0-9]+|f-[A-Za-z0-9_-]+)", pic):
+        raise HTTPException(404, "expired")
+    jpg = await asyncio.to_thread(today.picture, pic)
+    if not jpg:
+        raise HTTPException(404, "no picture")
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
 @app.post("/cam/{tok}/webrtc/{i}")
