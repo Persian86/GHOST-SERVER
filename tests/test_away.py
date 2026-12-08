@@ -64,3 +64,13 @@ def test_a_live_map_link_opens_through_cloudflare(env):
     assert away.permitted("/track/abc123", "", {}) and away.permitted("/track/abc123/live", "", {})
     assert c.get("/track/nonsense", headers=CF).status_code != 403
     assert not away.permitted("/track/../admin", "", {})
+
+
+def test_away_the_camera_page_skips_webrtc_and_uses_the_picture_stream(env, monkeypatch):
+    from ghost_server import camera_rtc, cameras
+    c, _, _ = env
+    monkeypatch.setattr(camera_rtc, "options", lambda cams: [{"enabled": True, "main": True} for _ in cams])
+    tok = cameras.issue([cameras.Cam("camera.door", "Door", "ha")])
+    home = c.get(f"/cam/{tok}").text
+    away_page = c.get(f"/cam/{tok}", headers=CF).text
+    assert '"enabled": true' in home and '"enabled": false' in away_page

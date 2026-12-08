@@ -275,13 +275,16 @@ def describe(cam: Cam, question: str) -> str:
 
 
 # ── the viewer page ──────────────────────────────────────────────────────────
-def page(tok: str, cams: list[Cam]) -> str:
+def page(tok: str, cams: list[Cam], direct: bool = True) -> str:
     import json
     from pathlib import Path
     template = Path(__file__).with_name("camera_viewer.html").read_text(encoding="utf-8")
     from . import camera_rtc
     data = json.dumps([c.name for c in cams]).replace("<", "\\u003c")
-    options = json.dumps(camera_rtc.options(cams))
+    opts = camera_rtc.options(cams)
+    if not direct:                       # away from home: no WebRTC, the picture stream only
+        opts = [{**o, "enabled": False, "main": False} for o in opts]
+    options = json.dumps(opts)
     template = template.replace("__CAMERA_OPTIONS__", options).replace("__CAMERA_LIFETIME__", str(int(remaining(tok) * 1000)))
     template = template.replace("__CAMERA_RTC__", Path(__file__).with_name("camera_rtc.js").read_text(encoding="utf-8"))
     template = template.replace("__CAMERA_WALL__", Path(__file__).with_name("camera_wall.js").read_text(encoding="utf-8"))
