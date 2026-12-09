@@ -789,6 +789,19 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
     return {**frigate.status(), **out}
 
 
+# ── Announcements in Ghost's voice when no conversation is open (ghost_server/speech.py) ──
+@app.get("/api/v1/speech")
+async def speech_get(text: str = "", dev: dict = Depends(device_auth)):
+    from . import speech
+    try:
+        audio = await asyncio.to_thread(speech.make, text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001 — the device falls back to its own voice
+        raise HTTPException(503, f"Ghost's voice isn't available ({type(e).__name__}).")
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
+
+
 # ── The house alarm on the phone (ghost_server/alarm.py) ────────────────────
 @app.get("/api/v1/alarm")
 async def alarm_get(dev: dict = Depends(device_auth)):
