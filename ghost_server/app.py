@@ -122,8 +122,8 @@ async def _https_only(request: Request, call_next):
 STATIC = Path(__file__).parent / "static"
 
 
-from .auth import (WAITING, _admin_password_check, _check_device, _close_device_link, _ip, _key_from,  # noqa: F401
-                   _pw_hash, _pw_ok, access, admin_auth, device_auth)
+from .auth import (WAITING, _check_device, _close_device_link, _ip, _key_from, _pw_hash, _pw_ok, access,
+                   admin_auth, device_auth)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

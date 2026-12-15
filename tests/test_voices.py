@@ -105,14 +105,14 @@ def test_device_profiles_coexist_and_do_not_compete_as_two_people(setup):
 def test_http_requires_pairing_owner_and_bound_ticket(setup, monkeypatch):
     from fastapi.testclient import TestClient
     from ghost_server.app import app, device_auth, admin_auth
-    import ghost_server.app as api
     client = TestClient(app)
     assert client.post('/api/v1/voices/enroll/start', json={"name": "Alice"}).status_code == 401
     app.dependency_overrides[device_auth] = lambda: {"id": "tablet"}
     def deny(*_):
         from fastapi import HTTPException
         raise HTTPException(403, "Owner approval required")
-    monkeypatch.setattr(api, '_admin_password_check', deny)
+    import ghost_server.routes_home as routes
+    monkeypatch.setattr(routes, '_admin_password_check', deny)
     try:
         assert client.post('/api/v1/voices/enroll/start', json={"name": "Alice"}).status_code == 403
         other = voices.ticket("phone", setup)
