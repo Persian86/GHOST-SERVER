@@ -48,7 +48,7 @@ _FILLER = {                       # may surround them
     "brilliant", "good", "fine", "sweet", "yeah", "yep", "yes", "so", "and", "just",
     "you", "very", "much", "heaps", "mate", "ghost", "hey", "please", "for", "now",
     "thats", "that", "is", "ill", "be", "will", "thatll", "im", "i", "am", "were", "we",
-    "else", "see", "ya", "you", "soon", "never", "have", "a", "nice", "night", "sleep",
+    "else", "see", "ya", "soon", "never", "have", "a", "nice", "night", "sleep",
     "well", "tonight", "today", "really", "appreciate", "it", "the", "help", "go",
 }
 

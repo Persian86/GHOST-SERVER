@@ -52,7 +52,6 @@ model and hears/speaks with Whisper and Piper on the AI PC — or back on again.
       {"type": "OBJECT", "properties": {"action": {"type": "STRING", "description": "on | off | status"}},
        "required": ["action"]})
 def unplugged_mode(args: dict, ctx: Ctx) -> str:
-    from .. import local_voice
     act = str(args.get("action") or "status").lower()
     if act in ("on", "start", "enable"):
         if not (store.get("local_llm_url") or "").strip():
