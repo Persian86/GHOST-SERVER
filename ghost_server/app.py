@@ -831,6 +831,14 @@ async def security_summary(dev: dict = Depends(device_auth)):
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).") from e
 
 
+@app.get("/api/v1/today")
+async def seen_today_link(dev: dict = Depends(device_auth)):
+    """A tablet's "Seen today" button: a fresh one-hour link to the timeline page, plus the spoken summary."""
+    from . import today
+    items = await asyncio.to_thread(today.gather)
+    return {"path": "/cam/" + today.issue(), "summary": today.summary(items)}
+
+
 @app.get("/admin/api/alarm")
 def admin_alarm_get(_: bool = Depends(admin_auth)):
     return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}

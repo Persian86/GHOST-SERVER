@@ -234,6 +234,55 @@ def summary(states: list[dict] | None = None) -> dict:
             "problems": sum(1 for c in cs if not c["ok"]) + len(low)}
 
 
+# ── sensors that go quiet ───────────────────────────────────────────────────
+QUIET = "alarm_quiet"               # {entity: {"since": t, "warned": bool}}
+QUIET_FOR = 3 * 3600                # s "not reporting" before telling anyone (a Zigbee blip isn't a fault)
+
+
+def quiet_check(states: list[dict], now: float | None = None) -> list[str]:
+    """Warn once when the alarm panel, a smoke alarm, an SOS button or a door sensor has been
+    "not reporting" for QUIET_FOR, and once more when it's back. Returns the messages sent."""
+    now = time.time() if now is None else now
+    by_id = {s.get("entity_id"): s for s in states}
+    watch = {c["entity"]: c["name"] for c in checks(states)}
+    ent = panel_entity(states)
+    if ent:
+        watch[ent] = _name(by_id[ent]) if ent in by_id else ent
+    seen = dict(store.get(QUIET) or {})
+    gone_long, back = [], []
+    for eid, name in watch.items():
+        st = str((by_id.get(eid) or {}).get("state") or "unavailable")
+        rec = seen.get(eid)
+        if st in _GONE:
+            rec = rec or {"since": now, "warned": False}
+            if not rec["warned"] and now - rec["since"] >= QUIET_FOR:
+                rec["warned"] = True
+                gone_long.append(name)
+            seen[eid] = rec
+        elif rec:
+            if rec.get("warned"):
+                back.append(name)
+            seen.pop(eid, None)
+    for eid in [e for e in seen if e not in watch]:        # removed from Home Assistant: forget it
+        seen.pop(eid, None)
+    store.put(QUIET, seen)
+    sent = []
+    from . import security
+    if gone_long:
+        hours = QUIET_FOR // 3600
+        text = (f"{', '.join(gone_long)} {'has' if len(gone_long) == 1 else 'have'} not reported for over {hours} hours. "
+                "Check the battery or that it's still paired.")
+        store.add_security_event(text, level="warn")
+        security.notify(text, title="A sensor has gone quiet")
+        sent.append(text)
+    if back:
+        text = f"{', '.join(back)} {'is' if len(back) == 1 else 'are'} reporting again."
+        store.add_security_event(text, level="ok")
+        security.notify(text, title="Sensor back", data={"urgent": False, "level": "info"})
+        sent.append(text)
+    return sent
+
+
 def save_panel(entity: str) -> None:
     entity = str(entity or "").strip()
     if entity and not re.fullmatch(r"alarm_control_panel\.[a-z0-9_]+", entity):
@@ -250,7 +299,11 @@ async def loop() -> None:
     while True:
         try:
             if store.get("ha_token"):
-                await asyncio.to_thread(tick, await asyncio.to_thread(_ha_states))
+                states = await asyncio.to_thread(_ha_states)
+                await asyncio.to_thread(tick, states)
+                if time.time() - _state.get("quiet_at", 0) >= 300:      # every 5 minutes is plenty
+                    _state["quiet_at"] = time.time()
+                    await asyncio.to_thread(quiet_check, states)
         except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(CHECK_EVERY)
