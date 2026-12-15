@@ -31,7 +31,7 @@ for folder, name, sha in MODELS:
 name = "wespeaker_en_voxceleb_resnet34_LM.onnx"
 url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" + name
 data = urllib.request.urlopen(url, timeout=300).read()
-if hashlib.sha256(data).hexdigest() != "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012":
+if hashlib.sha256(data).hexdigest() != "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b":
     sys.exit("Speaker model checksum mismatch")
 with open(os.path.join(dest, name), "wb") as f:
     f.write(data)
