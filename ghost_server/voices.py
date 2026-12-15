@@ -16,7 +16,9 @@ import numpy as np
 from . import config, store
 
 MODEL = "wespeaker_en_voxceleb_resnet34_LM.onnx"
-MODEL_SHA = "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012"
+MODEL_SHA = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+# Voice prints are tied to the exact model file: prints made with another file never match.
+MODEL_TAG = f"{MODEL}@{MODEL_SHA[:12]}"
 RATE = 16000
 THRESHOLD = .90
 MARGIN = .08
@@ -178,7 +180,7 @@ def enroll(token: str, device: str, index: int, encoded: str):
             center = unit(np.mean(held.vectors, axis=0))
             store.x("INSERT INTO voice_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(person_id,device_id) DO UPDATE SET "
                     "model=excluded.model,embedding=excluded.embedding,samples=excluded.samples,updated_at=excluded.updated_at",
-                    (held.person_id, held.device, MODEL, center.astype("<f4").tobytes(), len(PHRASES), time.time()))
+                    (held.person_id, held.device, MODEL_TAG, center.astype("<f4").tobytes(), len(PHRASES), time.time()))
             held.complete = True
             held.vectors.clear()
         return _progress(token, held)
@@ -219,7 +221,7 @@ def match(vector, rows):
 
 def identify(encoded: str, device: str):
     _schema()
-    rows = store.q("SELECT v.*,p.name FROM voice_profiles v JOIN people p ON p.id=v.person_id WHERE v.model=?", (MODEL,))
+    rows = store.q("SELECT v.*,p.name FROM voice_profiles v JOIN people p ON p.id=v.person_id WHERE v.model=?", (MODEL_TAG,))
     if not rows:
         return {"person": None, "reason": "not_enrolled"}
     with _lock:
