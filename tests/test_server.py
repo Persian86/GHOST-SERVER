@@ -1051,7 +1051,7 @@ def test_settings_log_names_not_values(server, admin):
 def test_front_door_bell_names_and_rooms(server, admin, tmp_path, monkeypatch):
     """A doorbell press: Ghost looks, names a known face (or describes the visitor), the owner's phone
     gets it with the picture (through Do Not Disturb), and Home Assistant speakers get it 'near' you."""
-    from ghost_server import cameras, door, store
+    from ghost_server import cameras, door
     cam = cameras.Cam("camera.front_door", "Front door", "ha")
     monkeypatch.setattr(cameras, "all_cameras", lambda: [cam])
     monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=15: b"JPEGDATA")

@@ -47,7 +47,6 @@ def test_device_rooms_and_where_you_are():
 
 
 def test_the_prompt_tells_ghost_the_room():
-    from ghost_server import prompt
     line = rooms.prompt_line({"id": "x", "name": "Kitchen Tablet", "kind": "tablet"})
     assert "Kitchen" in line and "the lights" in line
     assert rooms.prompt_line({"id": "y", "name": "Adam Phone", "kind": "phone"}) == ""
