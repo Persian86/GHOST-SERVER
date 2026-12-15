@@ -4,11 +4,10 @@ import sys
 import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import pytest
 from fastapi.testclient import TestClient
-from ghost_server import store,access,security,tools,prompt,live
+from ghost_server import store,access,security,tools,live
 from ghost_server.app import app
 
 
@@ -232,7 +231,7 @@ def test_cookie_and_csrf_needed_for_approval_and_mode_changes(env):
 
 def test_restricted_socket_snapshots_pushes_and_result_sender_binding(env):
     c,owner,oh,child,ch=env
-    from ghost_server.hub import hub,Hub
+    from ghost_server.hub import Hub
     key=ch['Authorization'].split(' ',1)[1]
     with c.websocket_connect('/api/v1/agent?key='+key) as ws:
         assert ws.receive_json()['type']=='welcome'

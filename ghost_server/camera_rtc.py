@@ -52,7 +52,8 @@ def _mapping(setting):
 def _rtsp(url):
     try:
         p = urlsplit(url)
-        return p.scheme in ('rtsp', 'rtsps') and bool(p.hostname) and bool(p.port or 554)
+        _ = p.port                  # raises ValueError for a bad port number
+        return p.scheme in ('rtsp', 'rtsps') and bool(p.hostname)
     except ValueError:
         return False
 

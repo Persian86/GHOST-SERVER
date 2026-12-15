@@ -1,6 +1,5 @@
 """Guard mode with Frigate: its detections, faces and number plates; Ghost decides what's news."""
 import json
-import threading
 
 import pytest
 import yaml

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse
 from ghost_server import cameras, store
 
 

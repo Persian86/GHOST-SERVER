@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from ghost_server import store, prompt, faces, household, meals, access
+from ghost_server import store, prompt, faces, household, meals
 
 def test_raw_transcripts_do_not_cross_devices(tmp_path,monkeypatch):
     for module in (faces,household,meals):monkeypatch.setattr(module,'_ready',False)

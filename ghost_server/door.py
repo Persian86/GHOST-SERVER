@@ -243,7 +243,7 @@ async def door_loop(every: float = 2.0) -> None:
                 await asyncio.to_thread(sync_watch)
             ents = bell_entities()
             if ents and store.get("ha_url") and store.get("ha_token"):
-                def fetch():
+                def fetch(ents=ents):
                     from .tools.home import _req
                     got = {}
                     for e in ents:

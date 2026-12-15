@@ -1,0 +1,535 @@
+"""The household API for Ghost's own devices: announcements in Ghost's voice, the house alarm and
+Security page, timers, lists, notes, Visual ID, the front door and the meal planner.
+Included by app.py at the same place these routes always were, so the route order is unchanged."""
+from __future__ import annotations
+import asyncio
+import secrets
+import time
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from . import (chat, door, faces, household, live, meals, prompt, quiet, security, store, tools, voices)
+from fastapi import APIRouter
+from .auth import _admin_password_check, _ip, admin_auth, device_auth
+from . import access
+from . import alarm as _alarm
+from . import away as _away
+
+router = APIRouter()
+
+
+# ── Announcements in Ghost's voice when no conversation is open (ghost_server/speech.py) ──
+@router.get("/api/v1/speech")
+async def speech_get(text: str = "", dev: dict = Depends(device_auth)):
+    from . import speech
+    try:
+        audio = await asyncio.to_thread(speech.make, text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001 — the device falls back to its own voice
+        raise HTTPException(503, f"Ghost's voice isn't available ({type(e).__name__}).")
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
+
+
+# ── The house alarm on the phone (ghost_server/alarm.py) ────────────────────
+@router.get("/api/v1/alarm")
+async def alarm_get(dev: dict = Depends(device_auth)):
+    try:
+        return await asyncio.to_thread(_alarm.status)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@router.post("/api/v1/alarm/arm")
+async def alarm_arm(body: dict, dev: dict = Depends(device_auth)):
+    """{mode: away|home}: turn the alarm on. Phones can't turn it off from here."""
+    try:
+        return await asyncio.to_thread(_alarm.arm, str((body or {}).get("mode") or "away"), dev["name"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@router.get("/api/v1/security")
+async def security_summary(dev: dict = Depends(device_auth)):
+    """A tablet's Security page: the alarm, smoke/SOS/door checks and low batteries."""
+    try:
+        return await asyncio.to_thread(_alarm.summary)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).") from e
+
+
+@router.get("/api/v1/today")
+async def seen_today_link(dev: dict = Depends(device_auth)):
+    """A tablet's "Seen today" button: a fresh one-hour link to the timeline page, plus the spoken summary."""
+    from . import today
+    items = await asyncio.to_thread(today.gather)
+    return {"path": "/cam/" + today.issue(), "summary": today.summary(items)}
+
+
+@router.get("/admin/api/alarm")
+def admin_alarm_get(_: bool = Depends(admin_auth)):
+    return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}
+
+
+@router.post("/admin/api/alarm")
+def admin_alarm_set(body: dict, _: bool = Depends(admin_auth)):
+    try:
+        _alarm.save_panel((body or {}).get("panel", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"panel": store.get(_alarm.PANEL) or ""}
+
+
+@router.get("/api/v1/away")
+def away_config(request: Request, dev: dict = Depends(device_auth)):
+    """The away address and Cloudflare token, for a phone allowed away — handed out at home only."""
+    return _away.config_for(store.device(dev["id"]), _away.via_tunnel(request.headers))
+
+
+@router.get("/admin/api/away")
+def admin_away_get(_: bool = Depends(admin_auth)):
+    return {"url": _away.url(), "devices": store.get(_away.DEVICES) or "",
+            "has_token": bool(store.get(_away.CF_ID) and store.get(_away.CF_SECRET))}
+
+
+@router.post("/admin/api/away")
+def admin_away_set(body: dict, _: bool = Depends(admin_auth)):
+    """{url?, devices?: "Adam Mobile", client_id?, client_secret?}"""
+    import re as _re
+    if "url" in body:
+        u = str(body["url"] or "").strip().rstrip("/")
+        if u and not u.startswith("https://"):
+            u = "https://" + u
+        store.put(_away.URL, u)
+        if u and not _away.url():
+            raise HTTPException(400, "Use the plain address, e.g. https://ghostai.jp.net")
+    if "devices" in body:
+        store.put(_away.DEVICES, ", ".join(n.strip() for n in str(body["devices"]).split(",") if n.strip())[:300])
+    for k, key in (("client_id", _away.CF_ID), ("client_secret", _away.CF_SECRET)):
+        if k in body:
+            v = str(body[k] or "").strip()
+            if v and not _re.fullmatch(r"[A-Za-z0-9._-]{8,200}", v):
+                raise HTTPException(400, "That doesn't look like a Cloudflare service token value")
+            store.put(key, v)
+    store.add_security_event("Away-from-home settings changed", level="warn")
+    return admin_away_get(True)
+
+
+@router.get("/api/v1/key")
+def key_info(dev: dict = Depends(device_auth)):
+    """How old this device's key is, and how often the server wants it renewed."""
+    d = store.device(dev["id"])
+    return {"rotate_days": int(store.get("key_rotate_days") or 30),
+            "age_days": round((time.time() - float(d["key_at"] or d["created_at"] or 0)) / 86400, 1)}
+
+
+@router.post("/api/v1/devices/{did}/approve")
+def device_approve_from_owner(did: str, body: dict, request: Request, dev: dict = Depends(device_auth)):
+    """Approve or reject a waiting device from the owner's own phone or PC (the app asks for the
+    fingerprint / phone PIN first). Only for devices still waiting — never to undo a removal or
+    approve something already removed."""
+    if access.enabled() and access.role(dev["id"]) != "owner":
+        raise HTTPException(403,"Only an owner-profile device can approve devices")
+    allowed = [x.strip().lower() for x in str(store.get("approve_from") or "").split(",") if x.strip()]
+    ok = (any(a == dev["name"].lower() or a in dev["name"].lower() for a in allowed) if allowed
+          else quiet.is_mine(dev["kind"], dev["name"]))
+    if access.enabled(): ok = access.role(dev["id"]) == "owner"
+    if dev["kind"] not in ("phone", "desktop", "laptop") or not ok:
+        raise HTTPException(403, "Only the owner's own phone or PC can approve devices")
+    cur = store.device(did)
+    if cur is None or cur["revoked"]:
+        raise HTTPException(404, "That device has already been removed")
+    if cur["approved"]:
+        return {"ok": True, "already": True, "name": cur["name"]}
+    ip = _ip(request)
+    if body.get("approve"):
+        store.approve_device(did)
+        store.x("UPDATE devices SET key_at = ? WHERE id = ? AND key_at = 0", (time.time(), did))
+        security.log(f"{cur['name']} approved from {dev['name']}", ip, "ok", did)
+    else:
+        store.revoke_device(did)
+        security.log(f"{cur['name']} rejected from {dev['name']}", ip, "ok", did)
+    return {"ok": True, "approved": bool(body.get("approve")), "name": cur["name"]}
+
+
+@router.post("/api/v1/key/rotate")
+def key_rotate(request: Request, dev: dict = Depends(device_auth)):
+    """The device swaps its key for a fresh one (apps do this every key_rotate_days). The old
+    key keeps working for a day in case this reply is lost."""
+    key = store.rotate_key(dev["id"])
+    security.log(f"{dev['name']} renewed its key", _ip(request), "ok", dev["id"])
+    return {"device_key": key, "rotate_days": int(store.get("key_rotate_days") or 30)}
+
+
+@router.get("/api/v1/session")
+async def session(dev: dict = Depends(device_auth)):
+    d = dict(store.device(dev["id"]))
+    creds = await asyncio.to_thread(live.credentials)
+    out = {
+        "device": {"id": d["id"], "name": d["name"], "kind": d["kind"]},
+        "assistant_name": store.get("assistant_name"),
+        "owner_name": store.get("owner_name"),
+        "system_instruction": prompt.build(d),
+        "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"])],
+        "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
+        "gemini": creds,
+        "server_time": time.time(),
+        "key": {"rotate_days": int(store.get("key_rotate_days") or 30),
+                "age_days": round((time.time() - float(d.get("key_at") or d.get("created_at") or 0)) / 86400, 1)},
+    }
+    if access.limited(d["id"]) and "api_key" in creds:
+        creds.pop("api_key",None)
+        creds["error"] = "A short-lived voice token is required for this restricted device."
+    if access.limited(d["id"]):
+        out["owner_name"] = ""
+        if not creds.get("token"):
+            out["gemini"] = {"model":creds.get("model"),"voice":creds.get("voice"),
+                             "api_version":creds.get("api_version"),"error":"Restricted devices require a short-lived voice token."}
+    # Away mode: phones and tablets keep a copy of the Gemini key so they can still
+    # talk (with their own tools + web search) when they can't reach the server.
+    key = str(store.get("gemini_api_key") or "").strip()
+    out["unplugged"] = bool(store.get("unplugged"))
+    if not out["unplugged"] and not access.limited(d["id"]) and store.get("away_mode") and key \
+            and d.get("kind") in ("phone", "tablet"):
+        out["offline"] = {"api_key": key, "model": store.get("gemini_live_model"),
+                          "voice": store.get("gemini_voice")}
+    return out
+
+
+@router.post("/api/v1/tools/call")
+async def tool_call(body: dict, dev: dict = Depends(device_auth)):
+    name = str(body.get("name", ""))
+    ctx = tools.Ctx(dev["id"], dev["name"], "live", extra={"request_id": body.get("request_id", "")})
+    result = await asyncio.to_thread(tools.run, name, body.get("args") or {}, ctx)
+    from . import action_feedback
+    return {"name": name, "result": result, "feedback": action_feedback.public(ctx)}
+
+
+@router.post("/api/v1/chat")
+async def chat_ep(body: dict, dev: dict = Depends(device_auth)):
+    text = str(body.get("text", "")).strip()
+    if not text:
+        raise HTTPException(400, "text is empty")
+    try:
+        return await asyncio.to_thread(chat.reply, dev, text)
+    except RuntimeError as e:
+        return {"text": str(e), "tools": []}
+
+
+@router.post("/api/v1/assist")
+async def assist_ep(body: dict, dev: dict = Depends(device_auth)):
+    """A spoken request from a room speaker behind a hub (the Home Assistant
+    integration): answered for speech, aware of the room, with its own history."""
+    text = str(body.get("text", "")).strip()
+    if not text:
+        raise HTTPException(400, "text is empty")
+    room_dev = chat.room_device(dev, str(body.get("room") or ""), str(body.get("satellite") or ""))
+    try:
+        out = await asyncio.to_thread(chat.reply, room_dev, text, True)
+    except RuntimeError as e:
+        out = {"text": str(e), "tools": []}
+    out["conversation_id"] = body.get("conversation_id") or room_dev["id"]
+    return out
+
+
+# ── household: timers, lists, notes ──────────────────────────────────────────
+@router.get("/api/v1/timers")
+async def timers_get(dev: dict = Depends(device_auth)):
+    return await asyncio.to_thread(household.timers_snapshot)
+
+
+@router.post("/api/v1/timers")
+async def timers_set(body: dict, dev: dict = Depends(device_auth)):
+    """From a screen: {seconds, label} for a timer, or {alarm: '6:30am', days, label}."""
+    if body.get("alarm"):
+        r = await asyncio.to_thread(household.set_alarm, str(body["alarm"]), str(body.get("label") or ""),
+                                    str(body.get("days") or ""), dev["id"], "")
+        if not r:
+            raise HTTPException(400, "I couldn't read that alarm time")
+        return r
+    secs = float(body.get("seconds") or 0)
+    if secs <= 0:
+        raise HTTPException(400, "seconds must be more than 0")
+    return await asyncio.to_thread(household.set_timer, secs, str(body.get("label") or ""), dev["id"], "")
+
+
+@router.post("/api/v1/timers/{tid}")
+async def timers_edit(tid: str, body: dict, dev: dict = Depends(device_auth)):
+    """{action: stop | cancel | add, seconds}"""
+    a = str(body.get("action") or "stop")
+    if a == "add":
+        ok = await asyncio.to_thread(household.add_time, tid, float(body.get("seconds") or 60))
+    elif a == "cancel":
+        await asyncio.to_thread(household.cancel_alarm_forever, tid)
+        ok = True
+    else:
+        ok = await asyncio.to_thread(household.stop, tid)
+    return {"ok": ok}
+
+
+@router.get("/api/v1/lists")
+async def lists_get(dev: dict = Depends(device_auth)):
+    return await asyncio.to_thread(household.lists_snapshot)
+
+
+@router.post("/api/v1/lists")
+async def lists_add(body: dict, dev: dict = Depends(device_auth)):
+    added = await asyncio.to_thread(household.add_items, str(body.get("list") or "shopping"),
+                                    str(body.get("text") or ""), str(body.get("by") or dev["name"]))
+    return {"added": added}
+
+
+@router.post("/api/v1/lists/item/{iid}")
+async def lists_item(iid: int, body: dict, dev: dict = Depends(device_auth)):
+    ok = await asyncio.to_thread(household.set_item, iid, bool(body.get("done")), bool(body.get("delete")))
+    return {"ok": ok}
+
+
+@router.get("/api/v1/notes")
+async def notes_get(dev: dict = Depends(device_auth), who: str = ""):
+    return {"type": "notes", "items": await asyncio.to_thread(household.notes, who)}
+
+
+@router.post("/api/v1/notes")
+async def notes_add(body: dict, dev: dict = Depends(device_auth)):
+    """A note: typed or dictated text, and/or a handwritten drawing (base64 PNG in "ink")."""
+    from . import ink
+    text = str(body.get("text") or "").strip()
+    ink_name = ""
+    if body.get("ink"):
+        try:
+            png = ink.decode_png(str(body["ink"]))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        ink_name = await asyncio.to_thread(ink.save_ink, png)
+        if not text:          # Ghost reads the handwriting once so it can say what the note says
+            text = await asyncio.to_thread(ink.read_handwriting, png, "note") or "Handwritten note"
+    if not text:
+        raise HTTPException(400, "the note is empty")
+    return await asyncio.to_thread(household.leave_note, text, str(body.get("to") or ""),
+                                   str(body.get("from") or ""), ink_name, str(body.get("color") or ""))
+
+
+@router.get("/api/v1/notes/ink/{name}")
+async def notes_ink(name: str, dev: dict = Depends(device_auth)):
+    from . import ink
+    p = ink.ink_path(name)
+    if not p:
+        raise HTTPException(404, "no such drawing")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.post("/api/v1/handwriting")
+async def handwriting(body: dict, dev: dict = Depends(device_auth)):
+    """Read handwriting from the tablet: {"png": base64, "mode": "list"|"note"} → text (+ items for a list)."""
+    from . import ink
+    try:
+        png = ink.decode_png(str(body.get("png") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    mode = "list" if body.get("mode") == "list" else "note"
+    text = await asyncio.to_thread(ink.read_handwriting, png, mode)
+    if not text:
+        raise HTTPException(503, "Couldn't read the handwriting just now — try again, or type it")
+    return {"text": text, "items": ink.list_items(text) if mode == "list" else []}
+
+
+@router.get("/api/v1/calendar")
+async def calendar_range(start: str = "", days: int = 7, dev: dict = Depends(device_auth)):
+    """The family calendar for the tablet: each day's events with who they belong to and their colour."""
+    import datetime as dt
+    from . import family_calendar
+    from .tools.web import today
+    try:
+        first = dt.date.fromisoformat(start) if start else today()
+    except ValueError:
+        raise HTTPException(400, "start must be YYYY-MM-DD")
+    return await asyncio.to_thread(family_calendar.days, first, days)
+
+
+@router.get("/api/v1/pantry")
+async def pantry_get(dev: dict = Depends(device_auth)):
+    from . import ink
+    return await asyncio.to_thread(ink.pantry)
+
+
+@router.post("/api/v1/pantry")
+async def pantry_add(body: dict, dev: dict = Depends(device_auth)):
+    """Add your own item to the pantry picker: {name, category, emoji}."""
+    from . import ink
+    try:
+        return await asyncio.to_thread(ink.add_custom, str(body.get("name") or ""), str(body.get("category") or ""),
+                                       str(body.get("emoji") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/api/v1/notes/{nid}")
+async def notes_done(nid: int, dev: dict = Depends(device_auth)):
+    return {"ok": await asyncio.to_thread(household.done_note, nid)}
+
+
+# ── Visual ID ────────────────────────────────────────────────────────────────
+def _personal(name: str) -> dict:
+    """What the tablet shows when it recognises someone: their notes and their own calendar."""
+    out = {"notes": household.notes(name)}
+    p = faces.person(name)
+    if p and p.get("calendar"):
+        import httpx
+        from .tools.web import events_on, today
+        try:
+            ics = httpx.get(p["calendar"].replace("webcal://", "https://"), timeout=8, follow_redirects=True).text
+            out["agenda"] = [{"time": t, "title": s} for t, s in events_on(ics, today())[:8]]
+        except Exception:  # noqa: BLE001
+            out["agenda"] = []
+    return out
+
+
+@router.post("/api/v1/faces/identify")
+async def faces_identify(body: dict, dev: dict = Depends(device_auth)):
+    if not store.get("faces_enabled"):
+        return {"people": [], "guests": 0, "faces": 0, "disabled": True}
+    try:
+        r = await asyncio.to_thread(faces.identify, body.get("image") or "", dev)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001 — models missing or broken
+        raise HTTPException(503, f"Visual ID isn't working on the server: {e}")
+    if r.get("for"):
+        r.update(await asyncio.to_thread(_personal, r["for"]))
+    return r
+
+
+# ── front door ───────────────────────────────────────────────────────────────
+@router.get("/api/v1/door")
+def door_history(limit: int = 20, dev: dict = Depends(device_auth)):
+    """Who came to the door lately: [{at, camera, summary, picture, kind}] newest first."""
+    st = door.status()
+    return {"items": door.history(max(1, min(int(limit), 60))), "cameras": st["cameras"], "bells": st["bells"]}
+
+
+# ── meal planner ─────────────────────────────────────────────────────────────
+@router.get("/api/v1/meals")
+def meals_week(days: int = 7, dev: dict = Depends(device_auth)):
+    return {"days": meals.week(days=max(1, min(int(days), 14)))}
+
+
+@router.post("/api/v1/meals")
+async def meals_set(body: dict, dev: dict = Depends(device_auth)):
+    """{"day": "thursday", "title": "Tacos"} (ingredients looked up), or {"day": …, "clear": true}."""
+    d = meals.parse_day(str(body.get("day") or "today"))
+    if d is None:
+        raise HTTPException(400, "Which day?")
+    if body.get("clear") or not str(body.get("title") or "").strip():
+        await asyncio.to_thread(meals.clear, d)
+    else:
+        ing = body.get("ingredients")
+        await asyncio.to_thread(meals.set_meal, d, str(body["title"]),
+                                [str(x) for x in ing] if isinstance(ing, list) else None, dev["name"])
+    return {"days": meals.week()}
+
+
+@router.post("/api/v1/meals/shop")
+async def meals_shop(body: dict, dev: dict = Depends(device_auth)):
+    """Put the coming week's (or the given days') ingredients on the shopping list."""
+    days = [meals.parse_day(x) for x in (body.get("days") or [])] or \
+        [meals.today() + __import__("datetime").timedelta(days=i) for i in range(7)]
+    r = await asyncio.to_thread(meals.shop, [d for d in days if d], dev["name"])
+    return {**r, "days": meals.week()}
+
+
+_enrol_tickets: dict[str, tuple[str, float]] = {}
+
+
+@router.post("/api/v1/faces/enroll")
+async def faces_enroll(body: dict, request: Request, dev: dict = Depends(device_auth)):
+    """Adding a person needs the admin password, so a visitor can't teach Ghost to call them you."""
+    # the first photo needs the password (+ code); the rest of that session uses the ticket it gets back,
+    # because a two-step code can only be used once
+    tk = str(body.get("ticket") or "")
+    held = _enrol_tickets.get(tk)
+    if not (held and held[0] == dev["id"] and held[1] > time.time()):
+        await asyncio.to_thread(_admin_password_check, str(body.get("admin_password") or ""),
+                                str(body.get("admin_code") or ""), _ip(request), "adding a person")
+        tk = secrets.token_urlsafe(16)
+        for k in [k for k, v in _enrol_tickets.items() if v[1] < time.time()]:
+            _enrol_tickets.pop(k, None)
+        _enrol_tickets[tk] = (dev["id"], time.time() + 600)
+    try:
+        r = await asyncio.to_thread(faces.enroll, str(body.get("name") or ""), body.get("image") or "")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Visual ID isn't working on the server: {e}")
+    if r.get("ok"):
+        security.log(f"Visual ID: {str(body.get('name') or 'someone')[:40]} added on {dev['name']}", _ip(request), "ok",
+                     dev["id"])
+    if r.get("ok") and not store.get("faces_enabled"):
+        store.put("faces_enabled", True)
+    if r.get("ok"):
+        person = faces.person(str(body.get("name") or ""))
+        if person:
+            r["voice_ticket"] = voices.ticket(dev["id"], person["id"])
+            r["voice_enrolled"] = any(p["person_id"] == person["id"] and p["device_id"] == dev["id"] for p in voices.profiles())
+    return {**r, "ticket": tk}
+
+
+# Voice ID is household personalisation, not proof of identity for permissions.
+@router.post("/api/v1/voices/enroll/start")
+async def voice_enroll_start(body: dict, request: Request, dev: dict = Depends(device_auth)):
+    name = str(body.get("name") or "").strip()
+    person = await asyncio.to_thread(faces.person, name)
+    if not person:
+        raise HTTPException(400, "Add this person with Visual ID first")
+    token = str(body.get("ticket") or "")
+    try:
+        if not token:
+            await asyncio.to_thread(_admin_password_check, str(body.get("admin_password") or ""),
+                                    str(body.get("admin_code") or ""), _ip(request), "voice enrolment")
+            token = voices.ticket(dev["id"], person["id"])
+        return await asyncio.to_thread(voices.begin, token, dev["id"], name)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, f"Voice ID is unavailable: {exc}")
+
+
+@router.post("/api/v1/voices/enroll/sample")
+async def voice_enroll_sample(body: dict, dev: dict = Depends(device_auth)):
+    try:
+        if body.get("sample_rate", 16000) != 16000:
+            raise ValueError("Use 16 kHz mono PCM")
+        return await asyncio.to_thread(voices.enroll, str(body.get("ticket") or ""), dev["id"],
+                                       int(body.get("index", -1)), body.get("pcm") or "")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise HTTPException(503, f"Voice ID is unavailable: {exc}")
+
+
+@router.post("/api/v1/voices/identify")
+async def voice_identify(body: dict, dev: dict = Depends(device_auth)):
+    try:
+        if body.get("sample_rate", 16000) != 16000:
+            raise ValueError("Use 16 kHz mono PCM")
+        return await asyncio.to_thread(voices.identify, body.get("pcm") or "", dev["id"])
+    except ValueError:
+        return {"person": None, "reason": "unclear_audio"}
+    except Exception:
+        # A missing model never turns an unrecognised voice into a known person.
+        return {"person": None, "reason": "unavailable"}
+
+
+@router.post("/admin/api/people/{pid}/voice/delete")
+def voice_delete(pid: int, _: bool = Depends(admin_auth)):
+    voices.delete(pid)
+    return {"ok": True}
+
+

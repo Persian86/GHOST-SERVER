@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from ghost_server import local_llm
-from ghost_server.claude import FunctionCall
 from ghost_server.local_llm import OllamaLLM, ResilientLLM, to_ollama_messages, to_ollama_tools
 
 

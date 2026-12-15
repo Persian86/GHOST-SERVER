@@ -112,7 +112,7 @@ async def loop(every: float = 1.5) -> None:
         try:
             ents = [r["entity"] for r in rules()]
             if ents and store.get("ha_token"):
-                def fetch():
+                def fetch(ents=ents):
                     from .tools.home import _req
                     got = {}
                     for e in ents:

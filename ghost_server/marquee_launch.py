@@ -11,7 +11,7 @@ def public_launch() -> dict:
         valid=(url.scheme in ('http','https') and bool(url.hostname) and url.username is None
                and url.password is None and not url.query and not url.fragment
                and not any(ord(c)<32 for c in raw))
-        url.port
+        _ = url.port               # raises ValueError for a bad port number
         if url.hostname and url.hostname.lower()=='localhost':valid=False
         try:
             host=ip_address(url.hostname or '')

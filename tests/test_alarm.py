@@ -107,3 +107,37 @@ def test_security_page_lists_problems_first(env):
     assert len(names) == 4                                   # motion and unrelated sensors aren't checks
     assert out["low_batteries"] == [{"name": "Door sensor", "words": "8%"}] or out["low_batteries"][0]["words"] == "8%"
     assert out["problems"] == 2
+
+
+def test_a_sensor_that_goes_quiet_is_reported_once_and_again_when_back(env, monkeypatch):
+    from ghost_server import security
+    told = []
+    monkeypatch.setattr(security, "notify", lambda text, title="", data=None: told.append(title) or 1)
+    smoke = {"entity_id": "binary_sensor.hall_smoke", "state": "off", "attributes": {"device_class": "smoke", "friendly_name": "Hall smoke"}}
+    gone = dict(smoke, state="unavailable")
+    assert alarm.quiet_check(world() + [smoke], now=0) == []
+    assert alarm.quiet_check(world() + [gone], now=100) == []                       # just dropped out
+    assert alarm.quiet_check(world() + [gone], now=100 + alarm.QUIET_FOR - 1) == []
+    sent = alarm.quiet_check(world() + [gone], now=100 + alarm.QUIET_FOR)
+    assert len(sent) == 1 and "Hall smoke" in sent[0]
+    assert alarm.quiet_check(world() + [gone], now=100 + 2 * alarm.QUIET_FOR) == []  # once, not every check
+    back = alarm.quiet_check(world() + [smoke], now=200 + 2 * alarm.QUIET_FOR)
+    assert back == ["Hall smoke is reporting again."]
+    assert told == ["A sensor has gone quiet", "Sensor back"]
+
+
+def test_a_short_dropout_is_forgotten_without_a_message(env, monkeypatch):
+    from ghost_server import security
+    monkeypatch.setattr(security, "notify", lambda *a, **k: pytest.fail("no message for a blip"))
+    smoke = {"entity_id": "binary_sensor.hall_smoke", "state": "off", "attributes": {"device_class": "smoke"}}
+    alarm.quiet_check(world() + [dict(smoke, state="unavailable")], now=0)
+    assert alarm.quiet_check(world() + [smoke], now=60) == []
+    assert store.get(alarm.QUIET) == {}
+
+
+def test_the_alarm_panel_itself_is_watched(env, monkeypatch):
+    from ghost_server import security
+    monkeypatch.setattr(security, "notify", lambda *a, **k: 1)
+    sent = alarm.quiet_check(world(panel="unavailable"), now=0)
+    sent = alarm.quiet_check(world(panel="unavailable"), now=alarm.QUIET_FOR)
+    assert sent and "Security Panel" in sent[0]

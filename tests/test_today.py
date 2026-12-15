@@ -79,3 +79,34 @@ def test_the_voice_tool(env, monkeypatch):
     load()
     out = TOOLS["seen_today"].handler({"show": False}, Ctx())
     assert out.startswith("Today: ")
+
+
+def test_tablets_get_a_fresh_link_for_the_seen_today_button(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from ghost_server import app as appmod, store, today
+    store.init(tmp_path / "t2.db")
+    monkeypatch.setattr(today, "gather", lambda now=None: [])
+    appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "Kitchen"}
+    try:
+        r = TestClient(appmod.app).get("/api/v1/today")
+        body = r.json()
+        assert r.status_code == 200 and body["path"].startswith("/cam/today-")
+        assert body["summary"].startswith("Nothing to report today")
+    finally:
+        appmod.app.dependency_overrides.clear()
+
+
+def test_security_page_endpoint(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from ghost_server import alarm, app as appmod, store
+    store.init(tmp_path / "t3.db")
+    monkeypatch.setattr(alarm, "_ha_states", lambda: [])
+    appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "Kitchen"}
+    try:
+        c = TestClient(appmod.app)
+        body = c.get("/api/v1/security").json()
+        assert body["checks"] == [] and body["alarm"]["panel"] == ""
+        monkeypatch.setattr(alarm, "_ha_states", lambda: (_ for _ in ()).throw(ConnectionError()))
+        assert c.get("/api/v1/security").status_code == 502
+    finally:
+        appmod.app.dependency_overrides.clear()
