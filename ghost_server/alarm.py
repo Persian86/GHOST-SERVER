@@ -273,7 +273,7 @@ def quiet_check(states: list[dict], now: float | None = None) -> list[str]:
         text = (f"{', '.join(gone_long)} {'has' if len(gone_long) == 1 else 'have'} not reported for over {hours} hours. "
                 "Check the battery or that it's still paired.")
         store.add_security_event(text, level="warn")
-        security.notify(text, title="A sensor has gone quiet")
+        security.notify(text, title="A sensor has gone quiet", data={"urgent": False, "level": "info"})  # not a 3 am wake-up
         sent.append(text)
     if back:
         text = f"{', '.join(back)} {'is' if len(back) == 1 else 'are'} reporting again."
