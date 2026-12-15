@@ -10,6 +10,10 @@ The button calls POST /api/v1/alarm/arm. Ghost arms the panel, waits for it to r
 tells the phone how it went (`alarm_result`). Phones can only turn the alarm ON from here — turning it
 off stays with the panel, its own app and Home Assistant.
 
+The Ghost tablets (kitchen, bedroom hub) get `alarm_status` and `alarm_result` too, and have a
+Security page with the same "turn on" buttons (GET /api/v1/security → summary()). Nobody's home to see
+an "everyone has left" prompt on a wall tablet, so prompts go to phones only.
+
 Admin page → Guard card → "Alarm panel": the alarm_control_panel entity (empty = the first one whose
 name says security, then the first one that isn't a call button).
 """
@@ -23,6 +27,7 @@ from . import store
 
 PANEL = "alarm_panel"
 PHONE_APP = "com.adam.ghostagent"
+TABLET_APP = "com.adam.ghosttablet"        # kitchen tablet and bedroom hub
 EVERYONE_GONE_FOR = 120         # s away before asking (a GPS blip isn't "everyone left")
 CHECK_EVERY = 10                # s between looks at Home Assistant
 ARM_WAIT = 90                   # s for the panel to say it's armed (exit delay included)
@@ -71,17 +76,26 @@ def status(states: list[dict] | None = None) -> dict:
 
 
 # ── talking to the phones ───────────────────────────────────────────────────
-def phones() -> list[str]:
+def _devices(package: str) -> list[str]:
     from . import app_updates
     from .hub import hub
     seen = store.get(app_updates.SEEN) or {}
-    return [d for d, v in seen.items() if v.get("package") == PHONE_APP and d in hub.conns]
+    return [d for d, v in seen.items() if v.get("package") == package and d in hub.conns]
 
 
-def _send(message: dict) -> int:
+def phones() -> list[str]:
+    return _devices(PHONE_APP)
+
+
+def tablets() -> list[str]:
+    return _devices(TABLET_APP)
+
+
+def _send(message: dict, tablets_too: bool = False) -> int:
     try:
         from .hub import hub
-        return sum(1 for d in phones() if hub.send_sync(d, message))
+        to = phones() + (tablets() if tablets_too else [])
+        return sum(1 for d in to if hub.send_sync(d, message))
     except Exception:  # noqa: BLE001
         return 0
 
@@ -125,7 +139,7 @@ def tick(states: list[dict] | None = None, now: float | None = None) -> str:
     elif sent == "clear":
         _send({"type": "alarm_prompt_clear", "status": s})
     if changed:
-        _send({"type": "alarm_status", "status": s})
+        _send({"type": "alarm_status", "status": s}, tablets_too=True)
         sent = sent or "status"
     return sent
 
@@ -160,14 +174,64 @@ def _confirm(ent: str, mode: str, wait: float = ARM_WAIT, every: float = 3.0) ->
             st = s["state"]
             if st == want:
                 _send({"type": "alarm_result", "ok": True, "title": "Alarm is on",
-                       "text": f"{s['name']} armed ({mode.title()}) at {time.strftime('%-I:%M %p')}.", "status": s})
+                       "text": f"{s['name']} armed ({mode.title()}) at {time.strftime('%-I:%M %p')}.", "status": s},
+                      tablets_too=True)
                 tick()
                 return
         except Exception:  # noqa: BLE001
             pass
         time.sleep(every)
     _send({"type": "alarm_result", "ok": False, "title": "The alarm didn't turn on",
-           "text": f"It's {st.replace('_', ' ') or 'not answering'}. Check it in Home Assistant."})
+           "text": f"It's {st.replace('_', ' ') or 'not answering'}. Check it in Home Assistant."}, tablets_too=True)
+
+
+# ── the Security page on the tablets ────────────────────────────────────────
+_DOORS = {"door", "garage_door", "opening", "window"}
+_GONE = {"unavailable", "unknown"}
+
+
+def _name(s: dict) -> str:
+    return (s.get("attributes") or {}).get("friendly_name") or s["entity_id"].split(".", 1)[1].replace("_", " ").title()
+
+
+def checks(states: list[dict]) -> list[dict]:
+    """Smoke alarms, SOS buttons, door/window sensors: [{kind, name, ok, words}], problems first."""
+    out = []
+    for s in states:
+        eid = str(s.get("entity_id") or "")
+        if not eid.startswith("binary_sensor."):
+            continue
+        dc = str((s.get("attributes") or {}).get("device_class") or "")
+        st = str(s.get("state") or "")
+        low = eid.lower()
+        if dc == "smoke" or "smoke" in low:
+            kind, alarm = "smoke", "Smoke!"
+        elif "sos" in low.split(".", 1)[1].split("_"):
+            kind, alarm = "sos", "Pressed"
+        elif dc in _DOORS:
+            kind, alarm = "door", "Open"
+        else:
+            continue
+        if st in _GONE:
+            ok, words = False, "Not reporting"
+        elif st == "on":
+            ok, words = kind == "door", alarm          # an open door isn't a fault, just worth seeing
+        else:
+            ok, words = True, {"smoke": "OK", "sos": "Ready", "door": "Closed"}[kind]
+        out.append({"kind": kind, "name": _name(s), "ok": ok, "words": words, "entity": eid})
+    order = {"smoke": 0, "sos": 1, "door": 2}
+    out.sort(key=lambda c: (c["ok"], order[c["kind"]], c["name"]))
+    return out[:24]
+
+
+def summary(states: list[dict] | None = None) -> dict:
+    """GET /api/v1/security: the alarm, the checks and any low batteries, for a tablet's Security page."""
+    states = states if states is not None else _ha_states()
+    from . import battery
+    low = [{"name": b["name"], "words": b["words"]} for b in battery.scan(states) if b["low"]]
+    cs = checks(states)
+    return {"alarm": status(states), "checks": cs, "low_batteries": low,
+            "problems": sum(1 for c in cs if not c["ok"]) + len(low)}
 
 
 def save_panel(entity: str) -> None:

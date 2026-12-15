@@ -6,6 +6,7 @@ Only duration-capable Home Assistant sirens are accepted in live plans.
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 import threading
@@ -14,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from . import store, access
 from .hub import hub
 from .tools import home
+
+log = logging.getLogger("ghost.breakin")
 
 DEFAULT={'enabled':False,'test_mode':True,'initiators':[],'recipients':[],
          'lights':[],'sirens':[],'duration_s':120,'home_address':''}
@@ -213,7 +216,8 @@ def _notify(token,closed=False):
             _phone(target)
             sent=hub.send_sync(target,{'type':'notify','action':'breakin_request','breakin_id':token,
                                      'title':'Ghost safety alert','text':'Open Ghost to review this request.'})
-        except Exception:pass
+        except Exception as e:  # noqa: BLE001 -- recorded as not_confirmed below
+            log.warning('Break-in alert %s not delivered to a recipient: %s', token[:7], type(e).__name__)
         if not closed:store.x('UPDATE breakin_deliveries SET transport=? WHERE incident=? AND recipient=?',('sent_to_connection' if sent else 'not_confirmed',token,target))
 
 def _service(domain,action,entities,**extra):
@@ -329,7 +333,8 @@ def tick():
 async def deadline_loop():
     while True:
         try:await asyncio.to_thread(tick)
-        except Exception:pass
+        except Exception as e:  # noqa: BLE001
+            log.warning('Break-in deadline check failed: %s', e)
         await asyncio.sleep(2)
 
 def admin_snapshot():

@@ -822,6 +822,15 @@ async def alarm_arm(body: dict, dev: dict = Depends(device_auth)):
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
 
 
+@app.get("/api/v1/security")
+async def security_summary(dev: dict = Depends(device_auth)):
+    """A tablet's Security page: the alarm, smoke/SOS/door checks and low batteries."""
+    try:
+        return await asyncio.to_thread(_alarm.summary)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).") from e
+
+
 @app.get("/admin/api/alarm")
 def admin_alarm_get(_: bool = Depends(admin_auth)):
     return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}

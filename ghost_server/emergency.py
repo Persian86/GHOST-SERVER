@@ -1,5 +1,6 @@
 """Manual help requests. No model tool, calls, home actions, or automatic escalation."""
 import hashlib
+import logging
 import json
 import math
 import re
@@ -8,6 +9,8 @@ import threading
 import time
 from . import store, access
 from .hub import hub
+
+log = logging.getLogger("ghost.emergency")
 
 _lock = threading.RLock()
 DEFAULT = {'enabled': False, 'test_mode': True, 'initiators': [], 'recipients': [], 'home_address': ''}
@@ -131,7 +134,8 @@ def start(did,body):
             if current['enabled'] and did in current['initiators'] and target in current['recipients']:
                 _device(target)
                 sent=hub.send_sync(target,_message(token,is_test))
-        except Exception: pass
+        except Exception as e:  # noqa: BLE001 -- recorded as not_confirmed below
+            log.warning('Help request %s not delivered to a recipient: %s', token[:7], type(e).__name__)
         store.x('UPDATE help_deliveries SET transport=? WHERE incident=? AND recipient=?',('sent_to_connection' if sent else 'not_confirmed',token,target))
     return view(token,did)
 
@@ -196,7 +200,8 @@ def mark(token,did,action):
             try:
                 if d['recipient'] in settings()['recipients']:
                     _device(d['recipient']);hub.send_sync(d['recipient'],_message(token,row['is_test'],True))
-            except Exception: pass
+            except Exception as e:  # noqa: BLE001
+                log.warning('Help request %s: cancel not delivered: %s', token[:7], type(e).__name__)
     return view(token,did)
 
 
