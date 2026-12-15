@@ -20,7 +20,7 @@ def env(tmp_path, monkeypatch):
     store.put(callers.SETTING, f"{CALLER} = Kids Camera")
     alarm._state.update(away_since=None, asked=False, sig=None, last={})
     sent = []
-    monkeypatch.setattr(alarm, "_send", lambda m: sent.append(m) or 1)
+    monkeypatch.setattr(alarm, "_send", lambda m, tablets_too=False: sent.append(dict(m, _tablets=tablets_too)) or 1)
     return sent
 
 
@@ -77,3 +77,33 @@ def test_arm_turns_it_on_and_confirms(env, monkeypatch):
     assert res["ok"] and res["title"] == "Alarm is on"
     with pytest.raises(ValueError):
         alarm.arm("disarm")                                   # phones can only turn it on
+
+
+def test_prompts_go_to_phones_only_but_status_reaches_the_tablets(env):
+    sent = env
+    alarm.tick(world(adam="not_home"), now=1000)
+    alarm.tick(world(adam="not_home"), now=1000 + alarm.EVERYONE_GONE_FOR)
+    prompt = next(m for m in sent if m["type"] == "alarm_prompt")
+    status = next(m for m in sent if m["type"] == "alarm_status")
+    assert prompt["_tablets"] is False and status["_tablets"] is True
+
+
+def test_security_page_lists_problems_first(env):
+    states = world() + [
+        {"entity_id": "binary_sensor.hall_smoke", "state": "off", "attributes": {"device_class": "smoke", "friendly_name": "Hall smoke"}},
+        {"entity_id": "binary_sensor.kitchen_smoke", "state": "unavailable", "attributes": {"device_class": "smoke", "friendly_name": "Kitchen smoke"}},
+        {"entity_id": "binary_sensor.sos_button", "state": "off", "attributes": {"friendly_name": "SOS"}},
+        {"entity_id": "binary_sensor.front_door", "state": "on", "attributes": {"device_class": "door", "friendly_name": "Front door"}},
+        {"entity_id": "binary_sensor.motion_hall", "state": "on", "attributes": {"device_class": "motion"}},
+        {"entity_id": "binary_sensor.prosody", "state": "on", "attributes": {}},
+        {"entity_id": "sensor.door_battery", "state": "8", "attributes": {"device_class": "battery", "unit_of_measurement": "%", "friendly_name": "Door sensor battery"}},
+    ]
+    out = alarm.summary(states)
+    assert out["alarm"]["panel"] == PANEL
+    names = [(c["name"], c["ok"], c["words"]) for c in out["checks"]]
+    assert names[0] == ("Kitchen smoke", False, "Not reporting")
+    assert ("Hall smoke", True, "OK") in names and ("SOS", True, "Ready") in names
+    assert ("Front door", True, "Open") in names
+    assert len(names) == 4                                   # motion and unrelated sensors aren't checks
+    assert out["low_batteries"] == [{"name": "Door sensor", "words": "8%"}] or out["low_batteries"][0]["words"] == "8%"
+    assert out["problems"] == 2
