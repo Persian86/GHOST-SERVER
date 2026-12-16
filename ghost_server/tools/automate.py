@@ -50,7 +50,10 @@ def make_automation(args: dict, ctx: Ctx) -> str:
     if denial:
         return denial
     name = str(args.get("name") or "Automation")
-    automations.save(name, cfg, str(args.get("request") or plan))
+    try:
+        automations.save(name, cfg, str(args.get("request") or plan))
+    except Exception as e:  # noqa: BLE001
+        return f"Home Assistant didn't save it: {e} (Ghost's Home Assistant token needs to belong to an admin user.)"
     return f"Done — saved in Home Assistant as \"Ghost: {name}\". {plan}"
 
 
@@ -74,5 +77,8 @@ def ghost_automations(args: dict, ctx: Ctx) -> str:
     denial = access.authorize_action(ctx.device_id, "home_automation_remove", {"id": hits[0]["id"]})
     if denial:
         return denial
-    automations.remove(hits[0]["id"])
+    try:
+        automations.remove(hits[0]["id"])
+    except Exception as e:  # noqa: BLE001
+        return f"Home Assistant didn't remove it: {e}"
     return f"Removed \"{hits[0]['name']}\" from Home Assistant."

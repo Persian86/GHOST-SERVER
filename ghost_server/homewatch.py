@@ -32,7 +32,7 @@ PARCEL_PROMPT = ("This is a front-door security camera. Is there a delivered par
                  "Reply with only YES or NO.")
 
 _lock = threading.Lock()
-_state: dict = {"parcel_at": {}, "sound_at": {}, "sound_after": 0.0, "checking": set()}
+_state: dict = {"parcel_at": {}, "parcel_there": set(), "sound_at": {}, "sound_after": 0.0, "checking": set()}
 
 
 def _recent(seen: dict, key: str, now: float, gap: float) -> bool:
@@ -123,15 +123,19 @@ def check_parcel(cam: str, fcam: str, now: float | None = None) -> bool:
     if not jpeg:
         return False
     try:
-        if not _looks_like_parcel(jpeg):
-            return False
+        there = _looks_like_parcel(jpeg)
     except Exception:  # noqa: BLE001 — no vision model right now: say nothing rather than guess
         return False
     now = time.time() if now is None else now
     with _lock:
-        if _recent(_state["parcel_at"], cam, now, PARCEL_GAP):
+        if not there:
+            _state["parcel_there"].discard(cam)       # gone (collected): the next one is news
+            return False
+        # The same parcel still sitting there when someone else walks past isn't a new parcel.
+        if cam in _state["parcel_there"] or _recent(_state["parcel_at"], cam, now, PARCEL_GAP):
             return False
         _state["parcel_at"][cam] = now
+        _state["parcel_there"].add(cam)
     from .watcher import save_picture
     pic = save_picture(cam, jpeg, prefix="parcel")
     text = f"A parcel was left at the {cam} at {time.strftime('%-I:%M %p', time.localtime(now)).lower()}."
