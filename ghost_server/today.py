@@ -219,15 +219,19 @@ def history(days: int = 1, about: str = "everything", now: float | None = None, 
     days = max(1, min(int(days or 1), HISTORY_DAYS))
     now = time.time() if now is None else now
     since = midnight(now) - (days - 1) * 86400
-    kinds = {"family": {"home", "left", "place"}, "people": {"seen", "guard_sighting", "home", "left"},
-             "cars": {"seen", "guard_vehicle"}, "parcels": {"parcel"}, "pets": {"seen"}, "sounds": {"seen", "sound_alert"},
-             "door": {"camera_alert", "parcel", "seen"}, "alarm": {"alarm", "note"}}
-    want = kinds.get(str(about or "").lower())
-    icons = {"cars": "🚙", "pets": "🐾", "sounds": "🔊"}
-    items = [i for i in reversed(gather(now, since, everyone=True))
-             if (want is None or i["kind"] in want) and (str(about).lower() not in icons or i["icon"] == icons[str(about).lower()])]
-    if str(about).lower() == "door":
-        items = [i for i in items if i["kind"] != "seen" or re.search(r"door", i["text"], re.I)]
+    seen = lambda i, *icons: i["kind"] == "seen" and i["icon"] in icons   # noqa: E731
+    topics = {
+        "family": lambda i: i["kind"] in ("home", "left", "place") or seen(i, "🙂"),
+        "people": lambda i: i["kind"] in ("home", "left", "guard_sighting") or seen(i, "🙂", "👤"),
+        "cars": lambda i: i["kind"] == "guard_vehicle" or seen(i, "🚙"),
+        "parcels": lambda i: i["kind"] == "parcel",
+        "pets": lambda i: seen(i, "🐾"),
+        "sounds": lambda i: i["kind"] == "sound_alert" or seen(i, "🔊"),
+        "door": lambda i: i["kind"] in ("camera_alert", "parcel") or (i["kind"] == "seen" and re.search(r"door", i["text"], re.I)),
+        "alarm": lambda i: i["kind"] in ("alarm", "note"),
+    }
+    keep = topics.get(str(about or "").lower(), lambda i: True)
+    items = [i for i in reversed(gather(now, since, everyone=True)) if keep(i)]
     if not items:
         return f"Nothing about {about} in the last {days} day{'s' if days != 1 else ''}."
     more = len(items) - limit

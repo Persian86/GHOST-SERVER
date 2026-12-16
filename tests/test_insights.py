@@ -39,6 +39,17 @@ def test_history_can_be_narrowed(env, monkeypatch):  # noqa: F811
     assert today.history(99, "everything")                              # capped at a week, not an error
 
 
+def test_history_topics_keep_to_their_subject(env, monkeypatch):  # noqa: F811
+    from tests import test_today
+    monkeypatch.setattr(test_today, "FRIGATE", test_today.FRIGATE + PETS_AND_SOUNDS)
+    store.add_event("", "guard_vehicle", {"text": "A car pulled into the driveway while Guard was on"})
+    cars, people = today.history(1, "cars"), today.history(1, "people")
+    assert "Guard was on" in cars and "XYZ987" in cars and "dog" not in cars
+    assert "dog" not in people and "Smoke alarm" not in people and "XYZ987" not in people
+    assert "Someone the cameras didn't know" in people and "Hayley" in people
+    assert "Hayley at the Driveway" in today.history(1, "family")            # a family face counts as family
+
+
 def test_the_history_tool(env):  # noqa: F811
     from ghost_server.tools import TOOLS, Ctx, load
     load()
@@ -53,7 +64,7 @@ def sent(tmp_path, monkeypatch):
     store.put(frigate.MAP, {"door_bell": "Door Bell", "driveway": "Driveway"})
     out = []
     monkeypatch.setattr(homewatch, "_send", lambda msg, everyone=False: out.append(dict(msg, _everyone=everyone)) or 1)
-    homewatch._state.update(parcel_at={}, sound_at={}, sound_after=0.0, checking=set())
+    homewatch._state.update(parcel_at={}, parcel_there=set(), sound_at={}, sound_after=0.0, checking=set())
     return out
 
 
@@ -74,6 +85,21 @@ def test_a_parcel_left_at_the_door(sent, monkeypatch):
     assert store.recent_events(5, "parcel")
     assert homewatch.check_parcel("Door Bell", "door_bell", now=1000 + 60) is False     # not again straight away
     assert len(sent) == 1
+
+
+def test_the_same_parcel_isnt_reported_again_when_someone_else_walks_past(sent, monkeypatch):
+    import ghost_server.watcher as watcher
+    seen = {"parcel": True}
+    monkeypatch.setattr(homewatch, "_frame", lambda fcam: b"\xff\xd8jpeg")
+    monkeypatch.setattr(homewatch, "_looks_like_parcel", lambda jpeg: seen["parcel"])
+    monkeypatch.setattr(watcher, "save_picture", lambda cam, jpeg, device_id="", prefix="": "/files/p")
+    assert homewatch.check_parcel("Door Bell", "door_bell", now=1000)
+    assert not homewatch.check_parcel("Door Bell", "door_bell", now=1000 + 5 * homewatch.PARCEL_GAP)  # still sitting there
+    seen["parcel"] = False
+    assert not homewatch.check_parcel("Door Bell", "door_bell", now=1000 + 6 * homewatch.PARCEL_GAP)  # collected
+    seen["parcel"] = True
+    assert homewatch.check_parcel("Door Bell", "door_bell", now=1000 + 7 * homewatch.PARCEL_GAP)      # a new one
+    assert len(sent) == 2
 
 
 def test_no_parcel_no_message(sent, monkeypatch):
