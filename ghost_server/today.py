@@ -5,6 +5,10 @@
   · Guard mode's sightings, doorbell presses and call buttons (Ghost's own camera events);
   · Ghost's security log (alarm turned on from a phone, low batteries…).
 
+History (camera_history): the same sources over up to a week, with everyone the cameras saw — strangers,
+cars, dogs and cats, parcels and sounds — so "did a parcel come today?" or "when did the car leave yesterday?"
+can be answered.
+
 "What happened today?" speaks a short summary and opens the page on the screen you asked from. The
 page lives under /cam/today-<token> (a short-lived link, like a camera view) so the phone and tablet
 apps open it in their camera viewer, and it works away from home through Cloudflare.
@@ -21,6 +25,10 @@ from . import store
 
 LINK_TTL = 3600
 FACE_GAP = 15 * 60          # the same person on the same camera within this counts once
+HISTORY_DAYS = 7            # Ghost keeps its own events a week; Frigate keeps snapshots a week
+PETS = {"dog": "A dog", "cat": "A cat"}
+SOUNDS = {"smoke_detector": "Smoke alarm sound", "fire_alarm": "Fire alarm sound", "glass": "Glass breaking",
+          "shatter": "Something shattering", "scream": "Screaming"}
 _links: dict[str, float] = {}
 _lock = threading.Lock()
 
@@ -86,13 +94,16 @@ def from_home_assistant(since: float, states: list[dict]) -> list[dict]:
     return out
 
 
-def from_frigate(since: float) -> list[dict]:
+def from_frigate(since: float, everyone: bool = False) -> list[dict]:
+    """Faces Frigate knew, family cars and plates it read. everyone=True (history) adds strangers,
+    other cars, dogs and cats and sounds, one line per camera per quarter hour."""
     from . import frigate
     if not frigate.enabled():
         return []
     names = frigate.camera_names()
     with frigate._http() as c:
-        evs = c.get("/api/events", params={"after": int(since), "limit": 300, "include_thumbnails": 0}).json()
+        evs = c.get("/api/events", params={"after": int(since), "limit": 1000 if everyone else 300,
+                                           "include_thumbnails": 0}).json()
     out, last = [], {}
     for e in sorted(evs or [], key=lambda e: e.get("start_time") or 0):
         cam = names.get(str(e.get("camera") or ""))
@@ -107,6 +118,14 @@ def from_frigate(since: float) -> list[dict]:
             text, icon, key = f"{who} at the {cam}", "🙂", ("face", who, cam)
         elif label in ("car", "motorcycle") and (who or plate):
             text, icon, key = (f"{who} at the {cam}" if who else f"Car {plate} at the {cam}"), "🚙", ("car", who or plate, cam)
+        elif everyone and label == "person":
+            text, icon, key = f"Someone the cameras didn't know at the {cam}", "👤", ("person", "", cam)
+        elif everyone and label in ("car", "motorcycle"):
+            text, icon, key = f"A {label} at the {cam}", "🚙", ("car", "", cam)
+        elif everyone and label in PETS:
+            text, icon, key = f"{PETS[label]} at the {cam}", "🐾", ("pet", label, cam)
+        elif everyone and label in SOUNDS:
+            text, icon, key = f"{SOUNDS[label]} heard at the {cam}", "🔊", ("sound", label, cam)
         else:
             continue
         if at - last.get(key, 0) < FACE_GAP:
@@ -121,8 +140,8 @@ def from_frigate(since: float) -> list[dict]:
 
 def from_ghost(since: float) -> list[dict]:
     out = []
-    kinds = {"guard_sighting": "👀", "guard_vehicle": "🚗", "camera_alert": "🔔"}
-    for e in store.recent_events(400):
+    kinds = {"guard_sighting": "👀", "guard_vehicle": "🚗", "camera_alert": "🔔", "parcel": "📦", "sound_alert": "🔊"}
+    for e in store.recent_events(2000):
         if e["at"] < since:
             break
         if e["type"] not in kinds:
@@ -137,13 +156,13 @@ def from_ghost(since: float) -> list[dict]:
                     "pic": ("f-" + pic.rsplit("/", 1)[-1]) if pic.startswith("/files/") else ""})
     for s in store.security_events(100, since):
         w = str(s.get("what") or "")
-        if re.search(r"alarm turned on|battery low|guard", w, re.I):
+        if re.search(r"alarm turned on|battery low|guard|not reported for|reporting again", w, re.I):
             out.append({"at": s["at"], "kind": "note", "icon": "🔋" if "attery" in w else "🛡", "text": w})
     return out
 
 
-def gather(now: float | None = None) -> list[dict]:
-    since = midnight(now)
+def gather(now: float | None = None, since: float | None = None, everyone: bool = False) -> list[dict]:
+    since = midnight(now) if since is None else since
     items: list[dict] = []
     try:
         states = _ha("/api/states")
@@ -151,7 +170,7 @@ def gather(now: float | None = None) -> list[dict]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        items += from_frigate(since)
+        items += from_frigate(since, everyone)
     except Exception:  # noqa: BLE001
         pass
     items += from_ghost(since)
@@ -172,6 +191,7 @@ def summary(items: list[dict]) -> str:
     comings = [i for i in items if i["kind"] in ("home", "left", "place")]
     seen = [i for i in items if i["kind"] == "seen"]
     alerts = [i for i in items if i["kind"] in ("guard_sighting", "guard_vehicle", "camera_alert")]
+    parcels = [i for i in items if i["kind"] == "parcel"]
     bits = []
     if comings:
         bits.append("; ".join(f"{i['text']} at {_clock(i['at'])}" for i in reversed(comings[:4])))
@@ -181,6 +201,9 @@ def summary(items: list[dict]) -> str:
     if alerts:
         bits.append(f"{len(alerts)} doorbell or guard alert{'s' if len(alerts) != 1 else ''} — "
                     f"the latest: {alerts[0]['text'].rstrip('.')}")
+    if parcels:
+        bits.append(f"{'a parcel was' if len(parcels) == 1 else f'{len(parcels)} parcels were'} left — "
+                    f"the latest at {_clock(parcels[0]['at'])}")
     alarm = next((i for i in items if i["kind"] == "alarm"), None)
     if alarm:
         bits.append(f"{alarm['text'].lower()} at {_clock(alarm['at'])}")
@@ -189,6 +212,30 @@ def summary(items: list[dict]) -> str:
 
 def _clock(t: float) -> str:
     return time.strftime("%-I:%M %p", time.localtime(t)).lower()
+
+
+def history(days: int = 1, about: str = "everything", now: float | None = None, limit: int = 150) -> str:
+    """The last `days` days (today = 1), oldest first, one line each — for Ghost to answer questions from."""
+    days = max(1, min(int(days or 1), HISTORY_DAYS))
+    now = time.time() if now is None else now
+    since = midnight(now) - (days - 1) * 86400
+    kinds = {"family": {"home", "left", "place"}, "people": {"seen", "guard_sighting", "home", "left"},
+             "cars": {"seen", "guard_vehicle"}, "parcels": {"parcel"}, "pets": {"seen"}, "sounds": {"seen", "sound_alert"},
+             "door": {"camera_alert", "parcel", "seen"}, "alarm": {"alarm", "note"}}
+    want = kinds.get(str(about or "").lower())
+    icons = {"cars": "🚙", "pets": "🐾", "sounds": "🔊"}
+    items = [i for i in reversed(gather(now, since, everyone=True))
+             if (want is None or i["kind"] in want) and (str(about).lower() not in icons or i["icon"] == icons[str(about).lower()])]
+    if str(about).lower() == "door":
+        items = [i for i in items if i["kind"] != "seen" or re.search(r"door", i["text"], re.I)]
+    if not items:
+        return f"Nothing about {about} in the last {days} day{'s' if days != 1 else ''}."
+    more = len(items) - limit
+    items = items[-limit:]
+    lines = [time.strftime("%a %-d %b %-I:%M %p", time.localtime(i["at"])).replace("AM", "am").replace("PM", "pm")
+             + " — " + i["text"] for i in items]
+    head = f"({more} earlier events left out)\n" if more > 0 else ""
+    return head + "\n".join(lines)
 
 
 # ── the page ─────────────────────────────────────────────────────────────────
@@ -214,7 +261,7 @@ def picture(pic: str) -> bytes:
         return frigate.snapshot(pic[3:], crop=True)
     if pic.startswith("f-"):
         row = store.file(pic[2:])
-        if row and re.search(r"(guard|door|watch)-", str(row.get("name") or "")):
+        if row and re.search(r"(guard|door|watch|parcel)-", str(row.get("name") or "")):
             try:
                 from pathlib import Path
                 return Path(row["path"]).read_bytes()

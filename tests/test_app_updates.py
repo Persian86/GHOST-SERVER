@@ -73,7 +73,7 @@ def test_no_token_means_no_check(env, monkeypatch):
 
 def test_token_is_never_shown_back(env):
     from ghost_server import app as appmod
-    c = TestClient(appmod.app)
+    TestClient(appmod.app)
     assert au.TOKEN in store.SECRET_KEYS
     assert au.overview()["has_token"] is True and "github_pat_test" not in json.dumps(au.overview())
 

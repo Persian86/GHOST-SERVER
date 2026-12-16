@@ -82,13 +82,15 @@ async def _lifespan(_app):
     hub.loop = asyncio.get_running_loop()
     from . import guard
     guard.boot()                        # back on if it was on; on by itself when everyone leaves
+    from . import homewatch, daily
+    homewatch.boot()                    # parcels at the door, smoke alarms and breaking glass
     print(f"[Ghost Server] v{__version__} — data in {config.DATA_DIR}")
     bg = [asyncio.create_task(quiet.quiet_loop()), asyncio.create_task(quiet.safety_loop()),
           asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()), asyncio.create_task(_alarm.loop()), asyncio.create_task(_battery.loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
-          asyncio.create_task(morning.morning_loop()),
+          asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop())]
     yield
@@ -682,6 +684,8 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
         store.put(frigate.ENABLED, bool(body["enabled"]))
     if "excluded" in body:
         frigate.save_excluded(str(body["excluded"]))
+    if "no_audio" in body:
+        frigate.save_no_audio(str(body["no_audio"]))
     out = {}
     if body.get("push"):
         try:

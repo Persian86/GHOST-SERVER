@@ -32,7 +32,7 @@ def execute(jobs):routines._execute(*jobs.pop(0))
 
 def test_configuration_never_runs_and_start_is_checkpointed(env):
     c,a,ah,b,bh,jobs=env
-    rid=save([{'kind':'message','text':'Hello'},{'kind':'timer','seconds':60,'label':'Focus'}])
+    save([{'kind':'message','text':'Hello'},{'kind':'timer','seconds':60,'label':'Focus'}])
     assert jobs==[] and household.timers()==[]
     run=routines.start('focus',a);execute(jobs)
     result=routines.get_run(run['id'],a)
@@ -165,7 +165,7 @@ def test_exact_home_target_missing_does_not_infer_another_action(env,monkeypatch
 
 def test_agent_cannot_replace_saved_steps_in_a_start_request(env):
     c,a,ah,b,bh,jobs=env
-    rid=save([{'kind':'message','text':'Saved message'}])
+    save([{'kind':'message','text':'Saved message'}])
     result=tools.run('routines',{'action':'start','name':'Focus','steps':[{'kind':'home','entity_id':'light.other','action':'toggle'}]},tools.Ctx(a,'PC'))
     run=routines.get_run(json.loads(result)['id'],a)
     assert run['steps']==[{'kind':'message','text':'Saved message'}]
