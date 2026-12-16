@@ -30,6 +30,7 @@ URL = "frigate_url"
 PLATES = "frigate_plates"              # "Adam's car = ABC123" lines
 MAP = "frigate_cameras"                # {frigate camera name: Ghost camera name}
 EXCLUDE = "frigate_exclude"            # cameras Frigate never gets (comma-separated names); Guard watches them itself
+NO_AUDIO = "frigate_no_audio"         # cameras whose microphone Frigate shouldn't listen to (comma-separated names)
 DEFAULT_URL = "http://127.0.0.1:5000"
 MODEL_PATH = "/config/model_cache/yolov9-s-320.onnx"
 STALE = 180                            # no word from Frigate for this long: Guard watches by itself again
@@ -103,7 +104,10 @@ def managed(cams: list | None = None) -> dict:
     from . import camera_rtc
     cams = cams if cams is not None else cameras.all_cameras()
     cfg_cams, names = {}, {}
+    from . import homewatch
     skip = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in excluded()}
+    # cameras without a microphone (or ones you'd rather didn't listen): "Camera A, Camera B"
+    no_audio = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in str(store.get(NO_AUDIO) or "").split(",") if n.strip()}
     for cam in cams:
         if re.sub(r"[^a-z0-9]", "", cam.name.lower()) in skip:
             continue                                   # left out on purpose (an indoor or private camera)
@@ -114,9 +118,12 @@ def managed(cams: list | None = None) -> dict:
         while name in names and names[name] != cam.name:
             name += "_2"
         names[name] = cam.name
+        listen = re.sub(r"[^a-z0-9]", "", cam.name.lower()) not in no_audio
         cfg_cams[name] = {
-            "ffmpeg": {"inputs": [{"path": for_frigate(detect), "roles": ["detect"]}]},
+            "ffmpeg": {"inputs": [{"path": for_frigate(detect), "roles": ["detect", "audio"] if listen else ["detect"]}]},
             "detect": {"enabled": True, "width": 1280, "height": 720, "fps": 5},
+            # its microphone: smoke alarms and breaking glass (homewatch.py reads these)
+            "audio": {"enabled": listen, **({"listen": homewatch.LISTEN} if listen else {})},
         }
     known = plates()
     return {
@@ -127,9 +134,11 @@ def managed(cams: list | None = None) -> dict:
             "model": {"model_type": "yolo-generic", "width": 320, "height": 320, "input_tensor": "nchw",
                       "input_dtype": "float", "path": MODEL_PATH, "labelmap_path": "/labelmap/coco-80.txt"},
             "ffmpeg": {"hwaccel_args": "preset-nvidia", "input_args": "preset-rtsp-generic"},
-            "objects": {"track": ["person", "car", "motorcycle"],
+            "objects": {"track": ["person", "car", "motorcycle", "dog", "cat"],
                         "filters": {"person": {"min_score": 0.5, "threshold": 0.75},
-                                    "car": {"min_score": 0.5, "threshold": 0.75}}},
+                                    "car": {"min_score": 0.5, "threshold": 0.75},
+                                    "dog": {"min_score": 0.5, "threshold": 0.7},
+                                    "cat": {"min_score": 0.5, "threshold": 0.7}}},
             "record": {"enabled": False},
             "snapshots": {"enabled": True, "bounding_box": True, "retain": {"default": 7}},
             "face_recognition": {"enabled": True, "model_size": "large"},
@@ -292,7 +301,11 @@ def _listen() -> None:
 def status() -> dict:
     return {"enabled": enabled(), "connected": healthy(), "error": "" if healthy() else _state["error"],
             "url": base_url(), "cameras": sorted(camera_names().values()), "plates": str(store.get(PLATES) or ""),
-            "excluded": ", ".join(excluded())}
+            "excluded": ", ".join(excluded()), "no_audio": str(store.get(NO_AUDIO) or "")}
+
+
+def save_no_audio(text: str) -> None:
+    store.put(NO_AUDIO, ", ".join(n.strip()[:60] for n in str(text or "").split(",") if n.strip())[:500])
 
 
 def boot() -> None:

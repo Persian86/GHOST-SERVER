@@ -71,3 +71,49 @@ def seen_today(args: dict, ctx: Ctx) -> str:
         text += _show("/cam/" + today.issue(), "Seen today", str(args.get("device") or "").strip(), ctx) \
             .replace("live map", "timeline")
     return text
+
+
+@tool("camera_history", """Answer questions about what happened at home over the last few days, from the cameras and
+Home Assistant: "did a parcel come today?", "when did the car leave yesterday?", "was anyone at the door while we
+were out?", "has the dog been in the front yard?", "did the smoke alarm go off?". Returns a timeline (oldest first)
+to answer from — strangers, family faces, cars and plates, parcels, dogs and cats, sounds, doorbell presses, the
+alarm and who came and went. days: 1 = today (up to 7). about: everything, family, people, cars, parcels, pets,
+sounds, door or alarm. Answer the question in a sentence or two; don't read the list out.""",
+      {"type": "OBJECT", "properties": {
+          "days": {"type": "INTEGER", "description": "How many days back, today = 1 (max 7)"},
+          "about": {"type": "STRING", "description": "everything | family | people | cars | parcels | pets | sounds | door | alarm"}}})
+def camera_history(args: dict, ctx: Ctx) -> str:
+    from .. import today
+    try:
+        return today.history(int(args.get("days") or 1), str(args.get("about") or "everything"))
+    except (TypeError, ValueError):
+        return today.history(1, "everything")
+
+
+@tool("home_summary", """The evening home summary (what happened today, the alarm, who's home, low batteries and
+sensors that stopped reporting), sent to the owner's phone each evening. action: now (say it now), set_time
+(with time "HH:MM", 24-hour, house time), off, on, status.""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "now | set_time | off | on | status"},
+          "time": {"type": "STRING", "description": "With set_time: HH:MM, e.g. 21:00"}}, "required": ["action"]})
+def home_summary(args: dict, ctx: Ctx) -> str:
+    import re
+    from .. import access, daily, store, today
+    act = str(args.get("action") or "now").lower()
+    if act == "now":
+        from .. import alarm
+        return daily.compose(alarm._ha_states(), today.gather())
+    if act in ("set_time", "off", "on") and access.enabled() and access.role(ctx.device_id) != "owner":
+        return "Only the owner's devices can change the evening summary."
+    if act == "set_time":
+        t = str(args.get("time") or "").strip()
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
+            return "Give the time as HH:MM, like 21:00."
+        store.put(daily.TIME, t)
+        store.put(daily.ON, "on")
+        return f"The home summary will come to your phone at {t} each evening."
+    if act in ("off", "on"):
+        store.put(daily.ON, act)
+        return "The evening home summary is " + ("off." if act == "off" else f"on, at {'%d:%02d' % daily.at_time()}.")
+    on = str(store.get(daily.ON) if store.get(daily.ON) is not None else "on").lower() not in ("off", "0", "false", "no")
+    return f"The evening summary is {'on, at %d:%02d' % daily.at_time() if on else 'off'}."

@@ -126,7 +126,7 @@ def test_stop_queued_activation_and_stop_during_verification(env,monkeypatch):
 
 def test_slow_notification_queue_cannot_delay_home_commands(env):
     e=env;breakin.configure({**e['cfg'],'test_mode':False})
-    item=breakin.start(e['a'],e['prepare']());fn,args=e['jobs'].pop(0);fn(*args)
+    breakin.start(e['a'],e['prepare']());fn,args=e['jobs'].pop(0);fn(*args)
     assert len([c for c in e['calls'] if c[0]=='POST'])==2
     assert e['sent']==[]  # Notification work remains separate, rather than blocking ON.
     e['drain']();assert len(e['sent'])==1

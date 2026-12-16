@@ -540,7 +540,7 @@ def test_camera_watch_alerts_only_on_real_change(server, admin, tmp_path, monkey
     phone = _agent(server, admin, "Watch Phone", "phone", tmp_path)
     pid = st.device_by_key(phone.key)["id"]
     cam = cameras.Cam("rtsp:front-gate", "Front Gate", "rtsp", "rtsp://x")
-    w = watcher.start(cam, 5, "people", [pid], pid, poll=0.02)
+    watcher.start(cam, 5, "people", [pid], pid, poll=0.02)
     for _ in range(200):
         if sent:
             break
