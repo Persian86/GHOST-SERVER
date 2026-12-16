@@ -114,6 +114,54 @@ def test_a_malformed_request_is_not_hidden_by_the_fallback():
         ResilientLLM(Rejects(), local_ok()).complete(HISTORY)
 
 
+class OutOfCredit:
+    """What Anthropic really sends when the account is empty: a 400, about billing, not the request."""
+    def complete(self, *a, **k):
+        raise RuntimeError("400 Your credit balance is too low to access the Anthropic API. "
+                           "Please go to Plans & Billing to upgrade or purchase credits.")
+
+
+def test_running_out_of_credit_falls_back_to_the_local_model():
+    local_llm._state["offline_until"] = 0.0
+    llm = ResilientLLM(OutOfCredit(), local_ok())
+    assert llm.complete(HISTORY)[0] == "from local"
+    assert llm.last_brain == "local"
+    assert local_llm.status()["claude_unreachable"]          # and it doesn't keep paying the round trip
+    local_llm._state["offline_until"] = 0.0
+
+
+def test_the_owner_hears_once_that_credit_ran_out(tmp_path, monkeypatch):
+    from ghost_server import security, store
+    store.init(tmp_path / "c.db")
+    told = []
+    monkeypatch.setattr(security, "notify", lambda text, title="", data=None: told.append((title, data)) or 1)
+    for _ in range(3):
+        local_llm._state["offline_until"] = 0.0
+        ResilientLLM(OutOfCredit(), local_ok()).complete(HISTORY)
+    assert told == [("Ghost needs Claude credit", {"urgent": False, "level": "info"})]
+    local_llm._state["offline_until"] = 0.0
+    ResilientLLM(Down(), local_ok()).complete(HISTORY)                     # a network blip isn't a billing message
+    assert len(told) == 1
+    local_llm._state["offline_until"] = 0.0
+
+
+@pytest.mark.parametrize("msg,falls_back", [
+    ("400 Your credit balance is too low to access the Anthropic API.", True),
+    ("400 API key not valid. Please pass a valid API key.", True),           # Gemini's bad-key answer
+    ("400 This organization has been disabled.", True),
+    ("400 You have reached your specified API usage limits.", True),
+    ("401 invalid x-api-key", True),
+    ("429 rate_limit_error", True),
+    ("529 overloaded_error", True),
+    ("400 messages: roles must alternate", False),                          # a real bug: don't hide it
+    ("400 max_tokens: must be at most 8192", False),
+    ("413 request_too_large", False),
+    ("422 tools.0.input_schema: invalid", False),
+])
+def test_which_errors_fall_back(msg, falls_back):
+    assert local_llm.should_fall_back(RuntimeError(msg)) is falls_back
+
+
 def test_modes():
     assert ResilientLLM(Up(), local_ok(), "only").complete(HISTORY)[0] == "from local"
     with pytest.raises(RuntimeError, match="Network"):

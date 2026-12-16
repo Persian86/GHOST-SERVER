@@ -248,13 +248,45 @@ def _mark(brain: str, error: str = "", offline: bool = False) -> None:
             _state["offline_until"] = 0.0
 
 
+# Errors that come back as a 400 but are about the ACCOUNT, not the request: Anthropic says
+# "Your credit balance is too low to access the Anthropic API…" with a 400, and a bad or
+# disabled key can come back as a 400 too. The local model can answer those.
+_ACCOUNT_PROBLEM = re.compile(
+    r"credit balance|insufficient (credit|fund|balance)|out of credit|billing|purchase credits|"
+    r"quota|spend(ing)? limit|usage limit|payment|api[ _-]?key|unauthori[sz]ed|permission|"
+    r"organi[sz]ation (has been )?disabled|account", re.I)
+
+
+_OUT_OF_CREDIT = re.compile(r"credit balance|purchase credits|out of credit|insufficient (credit|fund|balance)|"
+                            r"usage limit|spend(ing)? limit|billing", re.I)
+CREDIT_WARNED = "claude_credit_warned_at"
+CREDIT_WARN_EVERY = 12 * 3600
+
+
+def _warn_out_of_credit(msg: str) -> None:
+    """Tell the owner (once every 12 hours) that Claude's account needs credit, so the slower,
+    simpler local answers make sense — and so it gets topped up."""
+    if not _OUT_OF_CREDIT.search(msg):
+        return
+    try:
+        from . import security, store
+        if time.time() - float(store.get(CREDIT_WARNED) or 0) < CREDIT_WARN_EVERY:
+            return
+        store.put(CREDIT_WARNED, time.time())
+        security.notify("Claude's account is out of credit, so Ghost is answering with the local model on the AI PC. "
+                        "Top it up at console.anthropic.com → Billing.", title="Ghost needs Claude credit",
+                        data={"urgent": False, "level": "info"})
+    except Exception:  # noqa: BLE001 — a warning that can't be sent mustn't stop the answer
+        pass
+
+
 def should_fall_back(err: Exception) -> bool:
     """Claude couldn't answer for a reason the local model can fix: no network,
     timeouts, Anthropic overloaded/down, out of credit, no key. NOT for a
     request Claude rejected as malformed — the local model would fail too and
     hide a real bug."""
     msg = str(err)
-    if re.match(r"^\s*(400|404|413|422)\b", msg):
+    if re.match(r"^\s*(400|404|413|422)\b", msg) and not _ACCOUNT_PROBLEM.search(msg):
         return False
     return True
 
@@ -304,6 +336,7 @@ class ResilientLLM:
                 raise
             print(f"[brain] Claude unavailable ({str(e)[:120]}) — answering with the local model")
             _mark("local", error=str(e), offline=True)
+            _warn_out_of_credit(str(e))
             try:
                 return self._local(messages, tools, timeout, temperature, max_tokens, str(e))
             except Exception as le:
