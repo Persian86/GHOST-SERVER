@@ -227,32 +227,6 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('claude', this)">Test</button></div>
           <div class="status"></div>
         </div>
-        <div class="card"><h3>Local AI — offline backup</h3>
-          <div class="status">A model running on your own PC (Ollama). When Claude can't be reached — internet down, Anthropic outage, out of credit — Ghost answers with this instead, with all the same tools (smart home, Marquee, timers…). It retries Claude every couple of minutes.</div>
-          <label>Mode</label>
-          <select data-k="local_llm_mode">
-            <option value="fallback">Backup: Claude first, local when Claude can't answer</option>
-            <option value="only">Local only: never use the cloud</option>
-            <option value="off">Off: Claude only</option>
-          </select>
-          <label>Ollama address</label><input data-k="local_llm_url" placeholder="http://127.0.0.1:11434">
-          <label>Model</label><input data-k="local_llm_model" placeholder="qwen3.5:9b">
-          <label><input type="checkbox" data-k="local_llm_think" style="width:auto"> Let it think before answering (smarter, slower)</label>
-          <div class="row" style="margin-top:10px"><button class="b" onclick="test('local', this)">Test</button></div>
-          <div class="status"></div>
-        </div>
-        <div class="card"><h3>Ghost Unplugged — no cloud at all</h3>
-          <div class="status">Thinking with the local model above, hearing with Whisper and speaking with Piper — all on the AI PC. Nothing goes to Claude or Gemini while this is on. Room screens keep talking; phones and tablets need their Unplugged update for voice (typed chat works now). Say "Ghost, go unplugged" or tick it here.</div>
-          <label><input type="checkbox" data-k="unplugged" style="width:auto"> Unplugged</label>
-          <label>Whisper (speech-to-text) address</label><input data-k="wyoming_stt" placeholder="empty = Ollama's PC, port 10300">
-          <label>Piper (text-to-speech) address</label><input data-k="wyoming_tts" placeholder="empty = Ollama's PC, port 10200">
-          <label>Room screens' hat while unplugged</label>
-          <select data-k="unplugged_hat"><option value="plug_beanie">Plug beanie</option><option value="tinfoil_hat">Tinfoil hat</option><option value="bucket_hat">Off-grid bucket hat</option><option value="miner_helmet">Miner's lamp helmet</option><option value="none">No hat</option></select>
-          <label>Piper voice</label><input data-k="piper_voice" placeholder="e.g. en_GB-alan-medium (empty = Piper's default)">
-          <div class="status" id="brainProof" style="color:#ffc77a">Who's answering: …</div>
-          <div class="row" style="margin-top:10px"><button class="b" onclick="test('speech', this)">Test</button> <button class="b" onclick="brainProof()">Check who's answering</button></div>
-          <div class="status"></div>
-        </div>
         <div class="card"><h3>Security Guard mode</h3>
           <div class="status" id="guardState">Ghost watches every camera and reports anyone who isn't family, following them from camera to camera.</div>
           <label><input type="checkbox" id="guardAuto" style="width:auto" onchange="guard({settings:{auto_away:this.checked}})"> Turn on by itself when everyone leaves home (Home Assistant locations)</label>
@@ -605,7 +579,7 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="changePw()">Change password</button></div>
           <div class="status" id="pwStatus"></div></div>
         <div class="card"><h3>Backup &amp; transfer</h3>
-          <div class="muted">Every setting and key on this server — Claude, Gemini, Home Assistant, Marquee, calendars, cameras, local AI, themes, Do Not Disturb — in one file locked with a password you choose. Import it on another Ghost Server (a new PC, a rebuilt container, a newer version) and nothing needs retyping. Your admin password and two-step login are never in the file: each server keeps its own. Devices pair with the new server as usual.</div>
+          <div class="muted">Every setting and key on this server — Claude, Gemini, Home Assistant, Marquee, calendars, cameras, themes, Do Not Disturb — in one file locked with a password you choose. Import it on another Ghost Server (a new PC, a rebuilt container, a newer version) and nothing needs retyping. Your admin password and two-step login are never in the file: each server keeps its own. Devices pair with the new server as usual.</div>
           <label>Choose a backup password (8+ characters — you'll need it to import)</label>
           <input id="bkPw" type="password" autocomplete="new-password">
           <div class="row" style="margin-top:10px"><button class="b" onclick="backupExport()">Download backup</button></div>
@@ -659,8 +633,7 @@ const SECTION_SUB = {
 };
 // Settings card title (start of it) → section.
 const CARD_HOME = [
-  ["Household", "People & family"], ["Claude", "Voice & AI"], ["Local AI", "Voice & AI"],
-  ["Ghost Unplugged", "Voice & AI"], ["Gemini Live", "Voice & AI"], ["Security Guard", "Cameras & safety"],
+  ["Household", "People & family"], ["Claude", "Voice & AI"], ["Gemini Live", "Voice & AI"], ["Security Guard", "Cameras & safety"],
   ["Home Assistant", "Home & garden"], ["Google Maps", "People & family"], ["Security cameras", "Cameras & safety"],
   ["Front door", "Cameras & safety"], ["Meal planner", "Home & garden"], ["Seasonal themes", "Home & garden"],
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
@@ -923,7 +896,7 @@ async function boot() {
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}
-  show("app"); drawTabs(); await refresh(); go(tab); guard().catch(() => {}); brainProof().catch(() => {});
+  show("app"); drawTabs(); await refresh(); go(tab); guard().catch(() => {});
   if (!refreshTimer) refreshTimer = setInterval(() => refresh(true), 8000);
 }
 
@@ -1330,10 +1303,6 @@ async function saveSettings() {
   } catch (e) {
     $("#saveStatus").innerHTML = `<span class="bad">Not saved: ${esc(e.message)}</span>`;
   }
-}
-async function brainProof() {
-  const r = await api("/admin/api/brain-status");
-  if (r && r.summary) $("#brainProof").textContent = (r.unplugged ? "🔌 " : "☁️ ") + r.summary;
 }
 function guardList(v) { return v.split(",").map(x => x.trim()).filter(Boolean); }
 async function saveGuardSchedule(btn) {

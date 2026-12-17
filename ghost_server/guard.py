@@ -26,7 +26,7 @@ WHAT IT DOES
     the person still reviews and confirms a plan there (breakin.py). Guard never starts it.
 
     Everything here runs on the AI PC. The optional one-line description ("a man in a dark
-    hoodie") comes from the brain — Claude, or the local model when Ghost is unplugged.
+    hoodie") comes from the brain (Claude).
 
 HONEST LIMITS
     Outdoor cameras often can't see a face clearly. A family member whose face isn't visible

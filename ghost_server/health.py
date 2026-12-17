@@ -113,11 +113,13 @@ def check_disk(path: Path | None = None) -> list[dict]:
 
 
 def check_brain() -> list[dict]:
-    from .local_llm import status
+    from .claude import status
     s = status()
-    return [_check("AI brain", not s["claude_unreachable"],
-                   "Claude unreachable: Ghost is answering with the local model." if s["claude_unreachable"] else "online",
-                   "Check the AI PC's internet connection." if s["claude_unreachable"] else "")]
+    fix = ("Top up Claude's credit at console.anthropic.com → Billing." if s["out_of_credit"] else
+           "Check the AI PC's internet connection and the Anthropic key.")
+    return [_check("AI brain", s["answering"],
+                   "online" if s["answering"] else f"Claude isn't answering: {s['error'][:120]}",
+                   "" if s["answering"] else fix)]
 
 
 def _ago(seconds: float) -> str:

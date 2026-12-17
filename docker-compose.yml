@@ -7,7 +7,6 @@
 #   /opt/ghost/photos         the tablet photo frame (read-only)
 #
 # Update:  cd /opt/ghost && sudo git -C src pull --rebase && docker compose up -d --build ghost-server
-# Ollama (the local brain) runs on the PC itself at 127.0.0.1:11434, not in a container.
 # Everything uses host networking: 8780/8781 Ghost, 8123 Home Assistant, 10300 Whisper, 10200 Piper.
 services:
   ghost-server:
@@ -36,7 +35,7 @@ services:
       - ./homeassistant:/config
       - /run/dbus:/run/dbus:ro
 
-  # Ghost Unplugged (docs/UNPLUGGED.md) — also usable by Home Assistant Assist (Wyoming integration)
+  # Local speech for Home Assistant Assist (Wyoming integration). Ghost itself doesn't use these.
   whisper:                                 # hearing: speech → text, port 10300
     image: rhasspy/wyoming-whisper:latest
     container_name: whisper

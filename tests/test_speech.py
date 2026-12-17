@@ -1,4 +1,4 @@
-"""Announcements in Ghost's voice: made once, cached, Piper when unplugged."""
+"""Announcements in Ghost's voice: made once, cached."""
 import io
 import wave
 
@@ -14,7 +14,6 @@ def env(tmp_path, monkeypatch):
     speech._cache.clear()
     calls = []
     monkeypatch.setattr(speech, "_gemini", lambda text: calls.append(("gemini", text)) or speech.wav(b"\0\0" * 2400, 24000))
-    monkeypatch.setattr(speech, "_piper", lambda text: calls.append(("piper", text)) or speech.wav(b"\0\0" * 1600, 16000))
     return calls
 
 
@@ -27,12 +26,6 @@ def test_made_once_in_ghosts_voice(env):
     store.put("gemini_voice", "Puck")                      # a new voice is a new clip
     speech.make("Someone is at the front door.")
     assert len(env) == 2
-
-
-def test_unplugged_uses_piper(env):
-    store.put("unplugged", True)
-    speech.make("Hello")
-    assert env == [("piper", "Hello")]
 
 
 def test_the_endpoint(env, monkeypatch):

@@ -33,7 +33,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
-from . import (__version__, callers, cameras, chat, cloudlog, config, dashboard, door, faces, household, live, meals, modes, photos,
+from . import (__version__, callers, cameras, chat, config, dashboard, door, faces, household, live, meals, modes, photos,
                quiet, security, store, theme, tools)
 from .hub import AgentConn, hub
 
@@ -163,9 +163,10 @@ def admin_themes(_: bool = Depends(admin_auth)):
 
 @app.get("/api/v1/health")
 def health():
-    from .local_llm import status as brain_status
+    from .claude import status as brain_status
+    b = brain_status()
     return {"ok": True, "app": "ghost-server", "version": __version__, "online": len(hub.conns),
-            "brain": "local (Claude unreachable)" if brain_status()["claude_unreachable"] else "claude"}
+            "brain": "claude" if b["answering"] else "claude (not answering)"}
 
 
 @app.post("/api/v1/pair")
@@ -491,9 +492,7 @@ async def modes_get(dev: dict = Depends(device_auth), x_ghost_firmware: str | No
     return {**extra, "guard": st["on"], "guard_auto": gs["auto_away"], "guard_night": gs["night"],
             "guard_night_hours": f"{gs['night_start']}–{gs['night_end']}", "guard_reason": st.get("reason", ""),
             "guard_since": st["since"],
-            "guard_people": len(st["people"]), "unplugged": bool(store.get("unplugged")),
-            "unplugged_hat": str(store.get("unplugged_hat") or "plug_beanie"),
-            "brain": cloudlog.status(), "brain_summary": cloudlog.summary()}
+            "guard_people": len(st["people"])}
 
 
 @app.get("/api/v1/firmware/{version}/app.bin")
@@ -615,20 +614,15 @@ async def admin_screen_firmware_set(body: dict, _: bool = Depends(admin_auth)):
 
 @app.post("/api/v1/modes")
 async def modes_set(body: dict, dev: dict = Depends(device_auth)):
-    """{guard?: bool, guard_auto?: bool, guard_night?: bool, unplugged?: bool} — whole-household switches, not for restricted devices."""
+    """{guard?: bool, guard_auto?: bool, guard_night?: bool} — whole-household switches, not for restricted devices."""
     from . import guard
     if access.limited(dev["id"]):
         raise HTTPException(403, "This device can't change household modes")
-    for k in ("guard", "guard_auto", "guard_night", "unplugged"):
+    if "unplugged" in body:
+        raise HTTPException(400, "Ghost Unplugged has been removed: Ghost always uses Claude and Gemini")
+    for k in ("guard", "guard_auto", "guard_night"):
         if k in body and type(body[k]) is not bool:
             raise HTTPException(400, f"{k} must be true or false")
-    if "unplugged" in body:
-        if body["unplugged"] and not str(store.get("local_llm_url") or "").strip():
-            raise HTTPException(400, "Set the local model's address on the admin page first")
-        if body["unplugged"] and not store.get("unplugged"):
-            cloudlog.reset()
-        store.put("unplugged", body["unplugged"])
-        modes.broadcast()
     if "guard_auto" in body:
         guard.save_settings({"auto_away": body["guard_auto"]})
     if "guard_night" in body:
@@ -636,12 +630,6 @@ async def modes_set(body: dict, dev: dict = Depends(device_auth)):
     if "guard" in body:
         await asyncio.to_thread(guard.start if body["guard"] else guard.stop, dev["name"])
     return await modes_get(dev)
-
-
-@app.get("/admin/api/brain-status")
-def admin_brain_status(_: bool = Depends(admin_auth)):
-    """Proof of who's answering: local vs cloud counts, and blocked cloud attempts while unplugged."""
-    return {**cloudlog.status(), "summary": cloudlog.summary()}
 
 
 @app.get("/admin/api/guard")
@@ -1469,13 +1457,6 @@ def _check_settings(body: dict) -> None:
         raise HTTPException(400,"Conversation handoff must be on or off")
     if "camera_webrtc_enabled" in body and type(body["camera_webrtc_enabled"]) is not bool:
         raise HTTPException(400, "Direct camera playback must be on or off")
-    if "local_llm_mode" in body and body["local_llm_mode"] not in ("off", "fallback", "only"):
-        raise HTTPException(400, "Local AI mode must be off, fallback or only")
-    if "unplugged_hat" in body and body["unplugged_hat"] not in ("plug_beanie", "tinfoil_hat", "bucket_hat",
-                                                                 "miner_helmet", "none"):
-        raise HTTPException(400, "Unknown unplugged hat")
-    if "unplugged" in body and type(body["unplugged"]) is not bool:
-        raise HTTPException(400, "Unplugged must be on or off")
 
 
 def _apply_settings(body: dict, request: Request, how: str = "Settings changed") -> list[str]:
@@ -1498,10 +1479,6 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
         handoff.clear()
     if any(k.startswith("theme_") for k in changed):
         theme.push_soon()                 # the new look on every screen now
-    if "unplugged" in body:
-        if body["unplugged"]:
-            cloudlog.reset()
-        modes.broadcast()                 # Ghost changes hats
     if "household_access" in changed:
         access.invalidate()
         for conn in list(hub.conns.values()):
@@ -1635,16 +1612,6 @@ async def test(what: str, _: bool = Depends(admin_auth)):
                 t, _ = AnthropicLLM({"api_key": key, "routing": "", "model": store.get("claude_fast_model")}).complete(
                     [{"role": "user", "content": "Reply with: ok"}], timeout=20, max_tokens=5)
                 return True, f"Claude answered: {t.strip()}"
-            if what == "local":
-                from .local_llm import OllamaLLM, DEFAULT_MODEL
-                return OllamaLLM({"url": store.get("local_llm_url"),
-                                  "model": store.get("local_llm_model") or DEFAULT_MODEL}).probe()
-            if what == "speech":
-                from . import local_voice
-                r = asyncio.run(local_voice.probe())
-                ok = r.get("stt") == "ok" and r.get("tts") == "ok"
-                return ok, ("Whisper and Piper both answered." if ok else
-                            f"Hearing (Whisper): {r.get('stt')}. Speaking (Piper): {r.get('tts')}.")
             if what == "gemini":
                 c = live.credentials()
                 return ("error" not in c), c.get("error") or ("Ephemeral token OK" if c.get("token") else c.get("note"))
