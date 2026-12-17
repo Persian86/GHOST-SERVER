@@ -252,13 +252,13 @@ def test_settings_backup_and_restore(server, admin):
     # A backup carrying an invalid value is refused as a whole.
     from ghost_server import backup
     orig = backup.stored_settings
-    backup.stored_settings = lambda: {"local_llm_mode": "turbo"}
+    backup.stored_settings = lambda: {"household_access": "maybe"}
     try:
         bad = backup.export("correct horse")[0]
     finally:
         backup.stored_settings = orig
     r = admin.post("/admin/api/backup/import", json={**auth, "backup_password": "correct horse", "file": bad})
-    assert r.status_code == 400 and "Local AI mode" in r.json()["detail"]
+    assert r.status_code == 400 and "Household access" in r.json()["detail"]
     admin.put("/admin/api/settings", json={"anthropic_api_key": "", "ha_token": "", "ha_url": "http://ha"})
     security.reset_all()
 
@@ -1391,14 +1391,17 @@ def test_household_modes_switches(server, admin, tmp_path):
     phone = _agent(server, admin, "Modes Phone", "phone", tmp_path)
     H = {"Authorization": "Bearer " + phone.key}
     m = httpx.get(server + "/api/v1/modes", headers=H).json()
-    assert m["guard"] is False and m["unplugged"] is False
-    assert httpx.post(server + "/api/v1/modes", headers=H, json={"unplugged": "yes"}).status_code == 400
-    m = httpx.post(server + "/api/v1/modes", headers=H, json={"unplugged": True, "guard_auto": False}).json()
-    assert m["unplugged"] is True and m["guard_auto"] is False
+    assert m["guard"] is False and "unplugged" not in m
+    # Ghost Unplugged was removed: an app that still has the old switch is told so.
+    r = httpx.post(server + "/api/v1/modes", headers=H, json={"unplugged": True})
+    assert r.status_code == 400 and "removed" in r.json()["detail"]
+    assert httpx.post(server + "/api/v1/modes", headers=H, json={"guard": "yes"}).status_code == 400
+    m = httpx.post(server + "/api/v1/modes", headers=H, json={"guard_auto": False}).json()
+    assert m["guard_auto"] is False
     s = httpx.get(server + "/api/v1/session", headers=H).json()
-    assert s["unplugged"] is True and "token" not in s["gemini"] and "offline" not in s
-    m = httpx.post(server + "/api/v1/modes", headers=H, json={"unplugged": False, "guard": True}).json()
-    assert m["guard"] is True and m["unplugged"] is False
+    assert "unplugged" not in s
+    m = httpx.post(server + "/api/v1/modes", headers=H, json={"guard": True}).json()
+    assert m["guard"] is True
     assert httpx.post(server + "/api/v1/modes", headers=H, json={"guard": False}).json()["guard"] is False
     guard.save_settings({"auto_away": True})
 
@@ -1602,3 +1605,33 @@ def test_update_button_only_drops_a_request_file(server, admin):
     assert st["installed"] and st["pending"] and st["version"] == "abc1234"
     assert httpx.post(server + "/admin/api/update").status_code == 401        # not without the admin login
     req.unlink(); status.unlink()
+
+
+def test_claude_status_and_the_out_of_credit_warning(tmp_path, monkeypatch):
+    from ghost_server import claude, health, security, store as st
+    st.init(tmp_path / "c.db")
+    told = []
+    monkeypatch.setattr(security, "notify", lambda text, title="", data=None: told.append(title) or 1)
+    claude._status.update(ok_at=0.0, error="", error_at=0.0)
+    assert claude.status()["answering"]
+    for _ in range(3):
+        claude.note_error("400 Your credit balance is too low to access the Anthropic API.")
+    s = claude.status()
+    assert not s["answering"] and s["out_of_credit"] and told == ["Ghost needs Claude credit"]   # once, not 3 times
+    chk = health.check_brain()[0]
+    assert chk["ok"] is False and "credit" in chk["fix"]
+    claude.note_ok()
+    assert claude.status()["answering"] and health.check_brain()[0]["ok"]
+    claude.note_error("ConnectError: network unreachable")
+    assert not claude.status()["out_of_credit"] and len(told) == 1
+
+
+def test_the_brain_is_claude_only(tmp_path):
+    from ghost_server import store as st
+    from ghost_server.claude import AnthropicLLM
+    from ghost_server.tools.brain import claude
+    st.init(tmp_path / "b.db")
+    with pytest.raises(RuntimeError, match="Anthropic key"):
+        claude()
+    st.put("anthropic_api_key", "sk-test")
+    assert isinstance(claude(fast=True), AnthropicLLM)

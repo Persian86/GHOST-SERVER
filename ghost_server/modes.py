@@ -1,18 +1,16 @@
 """The household modes every screen should know about, so Ghost can dress for them:
-a guard's cap in Security Guard mode, the chosen hat when Ghost is Unplugged.
+a guard's cap in Security Guard mode.
 
-    {"type": "modes", "guard": bool, "unplugged": bool}
+    {"type": "modes", "guard": bool}
 
 Sent to each app when it connects and to every connected app whenever a mode changes.
 """
 from __future__ import annotations
 
-from . import store
-
 
 def snapshot() -> dict:
     from . import guard
-    return {"type": "modes", "guard": bool(guard._status.get("on")), "unplugged": bool(store.get("unplugged"))}
+    return {"type": "modes", "guard": bool(guard._status.get("on"))}
 
 
 def broadcast() -> None:

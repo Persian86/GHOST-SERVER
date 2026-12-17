@@ -6,12 +6,11 @@ voice open, so it used to fall back to Android's built-in text-to-speech: a diff
 
 Now the device asks Ghost Server for the announcement as audio: GET /api/v1/speech?text=… returns a WAV
 in the same Gemini voice (admin setting gemini_voice, e.g. Fenrir), made with Gemini's text-to-speech
-model. The same sentence going to several screens is made once (cached). Unplugged, Piper on the AI PC
-speaks it instead. If neither is possible the device still uses its own voice, so nothing is lost.
+model. The same sentence going to several screens is made once (cached). If that isn't possible the device
+still uses its own voice, so nothing is lost.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import threading
@@ -47,8 +46,6 @@ def _gemini(text: str) -> bytes:
     key = str(store.get("gemini_api_key") or "").strip()
     if not key:
         raise RuntimeError("no Gemini key")
-    from . import cloudlog
-    cloudlog.cloud("gemini", "announcement voice")
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=key, http_options={"timeout": 30000})
@@ -78,22 +75,12 @@ def _gemini(text: str) -> bytes:
     raise RuntimeError(f"no text-to-speech model answered ({type(err).__name__ if err else 'none'})")
 
 
-def _piper(text: str) -> bytes:
-    from . import local_voice
-
-    async def run():
-        return b"".join([c async for c in local_voice.speak(text)])
-    return wav(asyncio.run(run()), 16000)
-
-
 def make(text: str) -> bytes:
     """The sentence as WAV audio in Ghost's voice (cached). Raises if it can't be made."""
     text = " ".join(str(text or "").split())[:MAX_CHARS]
     if not text:
         raise ValueError("nothing to say")
-    from . import local_voice
-    unplugged = local_voice.on()
-    k = hashlib.sha256(f"{'piper' if unplugged else voice()}|{text}".encode()).hexdigest()
+    k = hashlib.sha256(f"{voice()}|{text}".encode()).hexdigest()
     with _guard:
         if k in _cache:
             _cache.move_to_end(k)
@@ -103,7 +90,7 @@ def make(text: str) -> bytes:
         with _guard:
             if k in _cache:
                 return _cache[k]
-        audio = _piper(text) if unplugged else _gemini(text)
+        audio = _gemini(text)
         with _guard:
             _cache[k] = audio
             while len(_cache) > CACHE:

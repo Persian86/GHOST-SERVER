@@ -2,7 +2,7 @@
 Settings backup & transfer — Security page → "Backup & transfer".
 
 Export: every setting and key on this Ghost Server (Anthropic, Gemini, Home
-Assistant, Marquee, calendars, cameras, local AI, themes, Do Not Disturb, …)
+Assistant, Marquee, calendars, cameras, themes, Do Not Disturb, …)
 in ONE file, locked with a password the owner chooses. Import: that file +
 password into another Ghost Server — a new PC, a rebuilt container, a newer
 version — and everything is back without retyping a single key.

@@ -10,21 +10,13 @@ _SYSTEM = ("You are the deep-reasoning core of Ghost, a household voice assistan
 
 
 def claude(model: str | None = None, fast: bool = False):
-    """Ghost's brain: Claude, with the local model on the AI PC as the offline
-    backup (see local_llm.py). Same complete() contract either way."""
+    """Ghost's brain: Claude, on Anthropic's servers."""
     from ..claude import AnthropicLLM
-    from ..local_llm import ResilientLLM, local_from_settings
     key = store.get("anthropic_api_key")
-    mode = store.get("local_llm_mode") or "fallback"
-    if store.get("unplugged"):
-        mode = "only"                      # Ghost Unplugged: nothing goes to the cloud
-    local = local_from_settings(store)
-    if not key and local is None:
+    if not key:
         raise RuntimeError("Claude isn't set up — add the Anthropic key on the Ghost Server admin page")
-    primary = AnthropicLLM({"api_key": key, "routing": "",
-                            "model": model or (store.get("claude_fast_model") if fast else store.get("claude_model"))}) \
-        if key else None
-    return ResilientLLM(primary, local, mode)
+    return AnthropicLLM({"api_key": key, "routing": "",
+                         "model": model or (store.get("claude_fast_model") if fast else store.get("claude_model"))})
 
 
 @tool("think_deeply", """Send a hard question to Ghost's deep-reasoning brain (Claude) on the home server.
@@ -45,27 +37,3 @@ def think_deeply(args: dict, ctx: Ctx) -> str:
         timeout=180, max_tokens=6000)
     return text.strip() or "Claude returned nothing."
 
-
-@tool("unplugged_mode", """Ghost Unplugged: switch Ghost off the cloud (no Claude, no Gemini) so it thinks with the local
-model and hears/speaks with Whisper and Piper on the AI PC — or back on again. 'go unplugged', 'unplugged mode on',
-'use only the local AI', 'plug back in', 'are you unplugged?'.""",
-      {"type": "OBJECT", "properties": {"action": {"type": "STRING", "description": "on | off | status"}},
-       "required": ["action"]})
-def unplugged_mode(args: dict, ctx: Ctx) -> str:
-    act = str(args.get("action") or "status").lower()
-    if act in ("on", "start", "enable"):
-        if not (store.get("local_llm_url") or "").strip():
-            return "I can't go unplugged yet — the local model's address isn't set on the admin page."
-        store.put("unplugged", True)
-        from .. import cloudlog, modes
-        cloudlog.reset()
-        modes.broadcast()
-        return ("I'm unplugged now: thinking, hearing and speaking all stay on the AI PC. This conversation finishes "
-                "on the cloud voice; the next one uses the local voice. Say 'plug back in' to go back.")
-    if act in ("off", "stop", "disable"):
-        store.put("unplugged", False)
-        from .. import modes
-        modes.broadcast()
-        return "Plugged back in — Claude and Gemini are back from the next conversation."
-    from .. import cloudlog
-    return cloudlog.summary()

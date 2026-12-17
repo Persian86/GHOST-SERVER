@@ -17,15 +17,15 @@ calendar, documents, multi-step tasks, and the ability for one device to use ano
 
 ## Install on the AI PC (current)
 
-Ghost runs on the AI PC (Pop!_OS, RTX 3060) from `/opt/ghost`, with this repository cloned to `/opt/ghost/src`
+Ghost runs on the AI PC (Pop!_OS, NVIDIA graphics for Frigate) from `/opt/ghost`, with this repository cloned to `/opt/ghost/src`
 and [`docker-compose.yml`](docker-compose.yml) beside it (Ghost Server, Home Assistant, Whisper and Piper,
-all on host networking). Ollama runs on the PC itself.
+all on host networking).
 
 ```bash
 cd /opt/ghost && sudo git -C src pull --rebase && docker compose up -d --build ghost-server
 ```
 
-Open `http://192.168.80.165:8780` for the admin page. Ghost Unplugged setup: [`docs/UNPLUGGED.md`](docs/UNPLUGGED.md).
+Open `http://192.168.80.165:8780` for the admin page.
 Old handover notes are in [`docs/history/`](docs/history/).
 
 ## Install on the Asustor (old setup)

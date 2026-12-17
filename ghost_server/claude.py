@@ -27,6 +27,7 @@ WHAT IT ADDS ON TOP
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, AsyncIterator, Optional
 
@@ -246,6 +247,45 @@ def to_anthropic_tools(tools: list[dict] | None) -> list[dict]:
 # ─────────────────────────────────────────────────────────────────────────────
 #  The provider
 # ─────────────────────────────────────────────────────────────────────────────
+# ── is Claude answering? (health page, and the out-of-credit warning) ────────
+_status = {"ok_at": 0.0, "error": "", "error_at": 0.0}
+_OUT_OF_CREDIT = re.compile(r"credit balance|purchase credits|out of credit|insufficient (credit|fund|balance)|"
+                            r"usage limit|spend(ing)? limit|billing", re.I)
+CREDIT_WARNED = "claude_credit_warned_at"
+CREDIT_WARN_EVERY = 12 * 3600
+
+
+def note_ok() -> None:
+    _status.update(ok_at=time.time(), error="")
+
+
+def note_error(msg: str) -> None:
+    _status.update(error=str(msg)[:200], error_at=time.time())
+    if _OUT_OF_CREDIT.search(str(msg)):
+        _warn_out_of_credit()
+
+
+def status() -> dict:
+    """{"answering": bool, "error": str} — answering until the last attempt failed."""
+    failing = bool(_status["error"]) and _status["error_at"] >= _status["ok_at"]
+    return {"answering": not failing, "error": _status["error"] if failing else "",
+            "out_of_credit": failing and bool(_OUT_OF_CREDIT.search(_status["error"]))}
+
+
+def _warn_out_of_credit() -> None:
+    """Tell the owner (once every 12 hours) that Claude's account needs credit: Ghost can't think without it."""
+    try:
+        from . import security, store
+        if time.time() - float(store.get(CREDIT_WARNED) or 0) < CREDIT_WARN_EVERY:
+            return
+        store.put(CREDIT_WARNED, time.time())
+        security.notify("Claude's account is out of credit, so Ghost can't answer questions or run the house by voice. "
+                        "Top it up at console.anthropic.com → Billing.", title="Ghost needs Claude credit",
+                        data={"urgent": True, "level": "warn"})
+    except Exception:  # noqa: BLE001 — a warning that can't be sent mustn't hide the real error
+        pass
+
+
 class AnthropicLLM:
     def __init__(self, cfg: dict):
         import httpx  # inside the factory path — never at module scope
@@ -319,14 +359,18 @@ class AnthropicLLM:
                  max_tokens: int | None = None) -> tuple[str, list[FunctionCall]]:
         if not self.key:
             raise RuntimeError("401 no Anthropic API key configured")
-        from . import cloudlog
-        cloudlog.cloud("claude", "complete")          # blocked (raises) while Ghost is unplugged
-        with self._httpx.Client(timeout=timeout or self.timeout) as cl:
-            r = cl.post(f"{self.base}/messages", headers=self._headers(),
-                        json=self._body(messages, tools, False, temperature, max_tokens))
-            if r.status_code >= 400:
-                raise RuntimeError(f"{r.status_code} {_terse(r.text)}")
-            return self._parse_message(r.json())
+        try:
+            with self._httpx.Client(timeout=timeout or self.timeout) as cl:
+                r = cl.post(f"{self.base}/messages", headers=self._headers(),
+                            json=self._body(messages, tools, False, temperature, max_tokens))
+                if r.status_code >= 400:
+                    raise RuntimeError(f"{r.status_code} {_terse(r.text)}")
+                out = self._parse_message(r.json())
+        except Exception as e:
+            note_error(str(e))
+            raise
+        note_ok()
+        return out
 
     # -- streaming, async: the pipeline engine uses this ---------------------
     async def chat(self, messages: list[dict], tools: list[dict] | None = None,
@@ -342,14 +386,14 @@ class AnthropicLLM:
                 self._turn_model = self.fast_model if choice == "fast" else self.model
             model = self._turn_model
         self.last_model = model
-        from . import cloudlog
-        cloudlog.cloud("claude", "chat")              # blocked (raises) while Ghost is unplugged
         body = self._body(messages, tools, stream, temperature, model=model)
         async with self._httpx.AsyncClient(timeout=self.timeout) as cl:
             if not stream:
                 r = await cl.post(f"{self.base}/messages", headers=self._headers(), json=body)
                 if r.status_code >= 400:
+                    note_error(f"{r.status_code} {_terse(r.text)}")
                     raise RuntimeError(f"{r.status_code} {_terse(r.text)}")
+                note_ok()
                 text, calls = self._parse_message(r.json())
                 if text:
                     yield {"text": text}
@@ -362,7 +406,9 @@ class AnthropicLLM:
                                  headers=self._headers(), json=body) as r:
                 if r.status_code >= 400:
                     detail = _terse((await r.aread()).decode("utf-8", "replace"))
+                    note_error(f"{r.status_code} {detail}")
                     raise RuntimeError(f"{r.status_code} {detail}")
+                note_ok()
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue

@@ -1,4 +1,4 @@
-"""A wake gets a ready Gemini token instead of waiting for Google; never any while unplugged."""
+"""A wake gets a ready Gemini token instead of waiting for Google."""
 import time
 
 from ghost_server import live, store
@@ -38,10 +38,3 @@ def test_new_key_drops_old_tokens(tmp_path, monkeypatch):
     store.put("gemini_api_key", "another-key")
     assert live.credentials()["token"] == "tok3"
 
-
-def test_unplugged_never_makes_tokens(tmp_path, monkeypatch):
-    minted = _env(tmp_path, monkeypatch)
-    store.put("unplugged", True)
-    assert live.refill() == 0 and not minted
-    c = live.credentials()
-    assert c.get("unplugged") and "token" not in c and not minted

@@ -39,9 +39,7 @@ def _mint(key: str) -> str:
 
 
 def _usable_key() -> str:
-    """The Gemini key, or "" when tokens must not be made (no key, or Ghost is unplugged)."""
-    if store.get("unplugged"):
-        return ""
+    """The Gemini key, or "" when there isn't one."""
     return str(store.get("gemini_api_key") or "").strip()
 
 
@@ -56,7 +54,7 @@ def _take(key: str) -> tuple[str, float] | None:
 
 
 def refill() -> int:
-    """Top the pool up to POOL_SIZE. Never while unplugged. Returns how many were made."""
+    """Top the pool up to POOL_SIZE. Returns how many were made."""
     made = 0
     key = _usable_key()
     if not key or _refilling.is_set():
@@ -99,14 +97,6 @@ async def token_loop() -> None:
 def credentials() -> dict:
     key = str(store.get("gemini_api_key") or "").strip()
     out = {"model": store.get("gemini_live_model"), "voice": store.get("gemini_voice"), "api_version": "v1alpha"}
-    if store.get("unplugged"):
-        # Ghost Unplugged: no Gemini at all. Apps talk through the server's own voice instead.
-        out.update(error="Ghost is unplugged — voice runs on the AI PC.", unplugged=True,
-                   voice_ws="/api/v1/room-voice")
-        return out
-    if key:
-        from . import cloudlog
-        cloudlog.cloud("gemini", "voice session")
     if not key:
         out["error"] = "No Gemini key on the server — add it on the admin page."
         return out

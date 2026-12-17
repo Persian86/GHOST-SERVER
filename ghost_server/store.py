@@ -111,18 +111,7 @@ DEFAULTS: dict[str, Any] = {
     "anthropic_api_key": "",
     "claude_model": "claude-sonnet-5-5",
     "claude_fast_model": "claude-haiku-5-5",
-    # Offline backup brain (local_llm.py): Ollama on the AI PC answers when Claude can't.
-    "local_llm_mode": "fallback",          # off | fallback | only
-    "local_llm_url": "http://127.0.0.1:11434",
-    "local_llm_model": "qwen3.5:9b",
-    "local_llm_think": False,              # let the local model reason first (slower)
-    # Ghost Unplugged (local_voice.py): no Claude, no Gemini — local brain + Whisper + Piper on the AI PC
-    "unplugged": False,
-    "google_maps_key": "",
-    "unplugged_hat": "plug_beanie",        # room screens' hat while unplugged (apps choose their own)                 # Maps JavaScript API key for the live family map (optional)
-    "wyoming_stt": "",                     # "host:10300"; empty = the Ollama host
-    "wyoming_tts": "",                     # "host:10200"; empty = the Ollama host
-    "piper_voice": "",                     # e.g. en_GB-alan-medium; empty = Piper's default
+    "google_maps_key": "",                 # Maps JavaScript API key for the live family map (optional)
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
     "gemini_voice": "Fenrir",

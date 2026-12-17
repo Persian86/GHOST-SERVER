@@ -189,8 +189,7 @@ async def session(dev: dict = Depends(device_auth)):
     # Away mode: phones and tablets keep a copy of the Gemini key so they can still
     # talk (with their own tools + web search) when they can't reach the server.
     key = str(store.get("gemini_api_key") or "").strip()
-    out["unplugged"] = bool(store.get("unplugged"))
-    if not out["unplugged"] and not access.limited(d["id"]) and store.get("away_mode") and key \
+    if not access.limited(d["id"]) and store.get("away_mode") and key \
             and d.get("kind") in ("phone", "tablet"):
         out["offline"] = {"api_key": key, "model": store.get("gemini_live_model"),
                           "voice": store.get("gemini_voice")}

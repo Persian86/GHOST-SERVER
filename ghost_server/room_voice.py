@@ -179,17 +179,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         # Music in this room drops while Ghost listens and comes back afterwards (like an Echo).
         # In the background: Home Assistant being slow never delays the conversation.
         ducking = asyncio.get_running_loop().run_in_executor(None, _duck, did)
-        from . import local_voice
-        if local_voice.on():
-            # Ghost Unplugged: Whisper → the local model → Piper, all on the AI PC.
-            async with asyncio.timeout(MAX_CONVERSATION_SECONDS if continuous else MAX_SESSION_SECONDS):
-                await local_voice.serve(ws, row, current, event, send_lock, continuous=continuous,
-                                        limits={"max_input": MAX_INPUT_SECONDS, "max_turns": MAX_CONVERSATION_TURNS,
-                                                "between": BETWEEN_TURNS_WAIT_SECONDS})
-            return
         key = str(store.get("gemini_api_key") or "").strip()
-        from . import cloudlog
-        cloudlog.cloud("gemini", "room voice")
         model = str(store.get("gemini_live_model") or "").strip()
         if not key or not model:
             await event("error", message="Voice is not configured on Ghost Server.")
