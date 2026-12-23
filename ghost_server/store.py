@@ -150,6 +150,7 @@ DEFAULTS: dict[str, Any] = {
     "marquee_app_url": "",                                    # optional address reachable by tablets
     "marquee_key": "",
     "calendars": "",
+    "calendar_add_to": "",                                  # Home Assistant calendar for new events (blank = the only one)
     "faces_enabled": False,                                 # Visual ID: recognise people set up on the admin page
     "photo_folder": "/photos",                              # the tablet's photo frame (map a NAS share here)
     "photo_frame_after": 5,                                 # minutes idle before the tablet shows photos (0 = never)
