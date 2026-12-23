@@ -150,6 +150,8 @@ DEFAULTS: dict[str, Any] = {
     "marquee_app_url": "",                                    # optional address reachable by tablets
     "marquee_key": "",
     "calendars": "",
+    "local_commands": True,                                 # simple commands without the AI (and without the internet)
+    "whisper_url": "", "piper_url": "",                     # speech on the AI PC; blank = this machine (10300 / 10200)
     "calendar_add_to": "",                                  # Home Assistant calendar for new events (blank = the only one)
     "faces_enabled": False,                                 # Visual ID: recognise people set up on the admin page
     "photo_folder": "/photos",                              # the tablet's photo frame (map a NAS share here)

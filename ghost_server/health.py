@@ -122,6 +122,19 @@ def check_brain() -> list[dict]:
                    "" if s["answering"] else fix)]
 
 
+def check_offline() -> list[dict]:
+    """Would "turn off the lights" still work with the internet down?"""
+    from . import local_commands, net, pc_speech
+    out = [] if net.up() else [_check("Internet", False, "The internet is down.", "Check the modem and router.")]
+    if not local_commands.available():
+        return out
+    got = asyncio.run(pc_speech.probe())
+    bad = [k for k, v in got.items() if v != "ok"]
+    return out + [_check("Without internet", not bad, "simple voice commands would still work" if not bad else
+                         f"{' and '.join(b.capitalize() for b in bad)} isn't answering, so voice commands would stop if the internet went down.",
+                         "On the AI PC: cd /opt/ghost && sudo docker compose up -d whisper piper" if bad else "")]
+
+
 def _ago(seconds: float) -> str:
     s = max(0, int(seconds))
     if s < 3600:
@@ -143,7 +156,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_backup(now) + check_disk() + check_brain())
+           + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 

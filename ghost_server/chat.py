@@ -36,6 +36,14 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
         answer = tools.run('timer',direct,tools.Ctx(device['id'],device['name'],'chat',{'room':device.get('room','')}))
         store.add_turn(device['id'],'assistant',answer)
         return {'text':answer,'tools':['timer']}
+    from . import local_commands, net
+    offline = not net.up()
+    if local_commands.available() and (offline or not access.limited(source)):
+        # Plain rules first: instant for the everyday things, and all there is when the internet is down.
+        quick = local_commands.run(text, device, only_sure=not offline)
+        if quick is not None:
+            store.add_turn(device["id"], "assistant", quick["text"])
+            return {"text": quick["text"], "tools": [quick["tool"]] if quick["tool"] else []}
     from .claude import route
     from .tools.brain import claude
     decls = [d for d in tools.declarations("chat") if access.tool_allowed(source,d["name"])]
