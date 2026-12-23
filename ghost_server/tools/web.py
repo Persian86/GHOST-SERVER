@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 from . import Ctx, tool
 from .. import store
@@ -206,37 +207,77 @@ def today() -> dt.date:
     return dt.datetime.now(_tz()).date()
 
 
-def events_on(ics_text: str, day: dt.date) -> list[tuple[str, str]]:
+@lru_cache(maxsize=4096)
+def _rule(rule: str, start: dt.datetime):
+    """A repeat rule, worked out in local wall-clock time so 9:30 stays 9:30 across daylight saving."""
+    from dateutil.rrule import rrulestr
+
+    def until(m):
+        v = m.group(1)
+        if v.endswith("Z"):
+            v = dt.datetime.strptime(v, "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc).astimezone(_tz()).strftime("%Y%m%dT%H%M%S")
+        elif len(v) == 8:
+            v += "T235959"
+        return "UNTIL=" + v
+    return rrulestr(re.sub(r"UNTIL=(\d{8}(?:T\d{6}Z?)?)", until, rule), dtstart=start)
+
+
+@lru_cache(maxsize=16)
+def _events(ics_text: str) -> tuple:
+    """Every event in a calendar feed: (start, all day, days it covers, repeat rule, dates skipped, title)."""
     text = re.sub(r"\r?\n[ \t]", "", ics_text)
-    out = []
+    rows, moved = [], {}
     for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, re.S):
-        props = {}
+        block = re.sub(r"BEGIN:VALARM.*?END:VALARM", "", block, flags=re.S)
+        props, skip = {}, []
         for line in block.strip().splitlines():
             if ":" in line:
                 k, v = line.split(":", 1)
                 name, _, params = k.partition(";")
+                if name.upper() == "EXDATE":
+                    skip += [(x, params) for x in v.split(",")]
                 props.setdefault(name.upper(), (v, params))
-        if "DTSTART" not in props:
+        uid = props.get("UID", ("", ""))[0]
+        if uid and "RECURRENCE-ID" in props:            # one repeat that was moved, renamed or cancelled
+            was, _ = _parse_dt(*props["RECURRENCE-ID"])
+            if was is not None:
+                moved.setdefault(uid, set()).add(was.date() if isinstance(was, dt.datetime) else was)
+        if "DTSTART" not in props or props.get("STATUS", ("", ""))[0].upper() == "CANCELLED":
             continue
         start, all_day = _parse_dt(*props["DTSTART"])
         if start is None:
             continue
-        sdate = start if all_day else start.date()
-        hit = sdate == day
-        rule = props.get("RRULE", ("", ""))[0]
-        if not hit and rule and sdate <= day:
-            until = re.search(r"UNTIL=(\d{8})", rule)
-            if until and dt.datetime.strptime(until.group(1), "%Y%m%d").date() < day:
-                continue
-            if "FREQ=DAILY" in rule:
-                hit = True
-            elif "FREQ=WEEKLY" in rule:
-                byday = re.search(r"BYDAY=([A-Z,]+)", rule)
-                code = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][day.weekday()]
-                hit = code in byday.group(1).split(",") if byday else day.weekday() == sdate.weekday()
+        span = 1
+        if all_day and "DTEND" in props:                # the end of an all-day event is the day after it
+            end, _ = _parse_dt(*props["DTEND"])
+            if end is not None:
+                end = end.date() if isinstance(end, dt.datetime) else end
+                span = max(1, min(366, (end - start).days))
+        gone = {d.date() if isinstance(d, dt.datetime) else d for d in (_parse_dt(*x)[0] for x in skip) if d is not None}
+        title = re.sub(r"\\([,;\\])", r"\1", props.get("SUMMARY", ("(no title)", ""))[0]).replace("\\n", " ")
+        rows.append((start, all_day, span, props.get("RRULE", ("", ""))[0], gone, title, uid, "RECURRENCE-ID" in props))
+    return tuple((st, ad, sp, rule, frozenset(gone | (set() if single else moved.get(uid, set()))), title)
+                 for st, ad, sp, rule, gone, title, uid, single in rows)
+
+
+def events_on(ics_text: str, day: dt.date) -> list[tuple[str, str]]:
+    out = []
+    for start, all_day, span, rule, skip, title in _events(ics_text):
+        first = start if all_day else start.date()
+        if first > day:
+            continue
+        if not rule:
+            hit = first <= day < first + dt.timedelta(days=span) and first not in skip
+        else:
+            wall = dt.datetime.combine(start, dt.time()) if all_day else start.replace(tzinfo=None)
+            try:
+                lo = dt.datetime.combine(day - dt.timedelta(days=span - 1), dt.time())
+                days = {d.date() for d in _rule(rule, wall).between(lo, dt.datetime.combine(day, dt.time(23, 59, 59)), inc=True)}
+                hit = bool(days - skip)
+            except (ValueError, TypeError):
+                hit = first == day                      # a rule we can't read: at least show the first one
         if hit:
-            out.append(("all day" if all_day else start.strftime("%H:%M"),
-                        props.get("SUMMARY", ("(no title)", ""))[0].replace("\\,", ",")))
+            out.append(("all day" if all_day else start.strftime("%H:%M"), title))
     out.sort(key=lambda e: ("00:00" if e[0] == "all day" else e[0]))
     return out
 
