@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS notes (
 """
 NOTE_COLOURS = ("yellow", "pink", "blue", "green", "orange", "purple")
 RING_FOR = 10 * 60          # a ringing timer stops by itself after 10 minutes
+RECONNECT_GRACE = 20        # after a restart, how long devices get to reconnect before overdue timers ring
 ROOM_REPEAT = 45            # room speakers re-announce every 45 s, three times
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 _ready: bool | str = False
@@ -262,10 +263,19 @@ async def _ring(t: dict) -> None:
 
 async def timer_loop(every: float = 1.0) -> None:
     _schema()
+    began = time.time()
     while True:
         try:
             now = time.time()
             for r in store.q("SELECT * FROM timers WHERE status='running' AND ends_at <= ?", (now,)):
+                if r["ends_at"] < began and now - began < RECONNECT_GRACE:
+                    continue        # came due during a restart: let its device reconnect, it may have rung already
+                if now - r["ends_at"] > RING_FOR:
+                    # the server was off when this came due. Tablets and phones ring their own copy, so an
+                    # alarm from hours ago mustn't go off now; a repeating one moves on to its next day.
+                    print(f"[Ghost Server] {r['kind']} {r['id']} came due while the server was off")
+                    await asyncio.to_thread(stop, r["id"])
+                    continue
                 store.x("UPDATE timers SET status='ringing', rang_at=?, rings=1 WHERE id=?", (now, r["id"]))
                 t = _row(store.q("SELECT * FROM timers WHERE id=?", (r["id"],))[0])
                 await _ring(t)
