@@ -29,6 +29,17 @@ def home_matches(item: dict, before: dict, after: dict | None) -> bool:
     # Scenes/scripts, arbitrary colors and generic services need stronger evidence.
     if domain in ("scene", "script", "homeassistant") or any(k in data for k in ("color_name", "color_temp_kelvin")):
         return False
+    if service in ("set_cover_position", "set_percentage"):
+        attr, want, slack = (("current_position", data.get("position"), 3) if service == "set_cover_position"
+                             else ("percentage", data.get("percentage"), 2))
+        try:
+            return state not in ("opening", "closing") and abs(float(after.get("attributes", {}).get(attr)) - float(want)) <= slack
+        except (TypeError, ValueError):
+            return False
+    if service == "stop_cover":
+        return state in ("open", "closed") and (after.get("attributes", {}).get("current_position")
+                                                == before.get("attributes", {}).get("current_position")
+                                                or before.get("state") in ("opening", "closing"))
     expected = {"turn_on": "on", "turn_off": "off", "lock": "locked", "unlock": "unlocked",
                 "open_cover": "open", "close_cover": "closed", "open_valve": "open", "close_valve": "closed"}.get(service)
     if service == "toggle":

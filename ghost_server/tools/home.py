@@ -5,7 +5,7 @@ import re
 import time
 
 from . import Ctx, tool
-from .. import store, action_feedback
+from .. import store, action_feedback, levels
 
 
 def _done(what, **facts):
@@ -258,6 +258,10 @@ def _describe(s: dict) -> str:
     extra = []
     if s["entity_id"].startswith("light.") and st == "on" and a.get("brightness") is not None:
         extra.append(f"{round(a['brightness'] / 2.55)}%")
+    if s["entity_id"].startswith("fan.") and st == "on" and a.get("percentage") is not None:
+        extra.append(f"{round(a['percentage'])}% speed")
+    if s["entity_id"].startswith("cover.") and a.get("current_position") is not None and 0 < a["current_position"] < 100:
+        extra.append(f"{round(a['current_position'])}% open")
     if s["entity_id"].startswith("climate."):
         if a.get("current_temperature") is not None:
             extra.append(f"room {a['current_temperature']}°")
@@ -341,6 +345,20 @@ def _names_noise(target: str) -> bool:
     return any((" " + w + " ") in t or (" " + w) in t for w in _NOISE_WORDS)
 
 
+def _wanted_level(p: dict, act: str) -> tuple[float | None, int, str]:
+    """What level was asked for → (0–100, or a direction, or a problem)."""
+    if act == "adjust":
+        turn = levels.direction(p.get("direction"))
+        return None, turn, "" if turn else "say whether that's up or down"
+    if act != "set":
+        return None, 0, ""
+    given = [p[k] for k in ("position", "speed", "brightness") if p.get(k) not in (None, "")]
+    if not given:
+        return None, 0, ""
+    got = levels.number(given[0])
+    return got, 0, "" if got is not None else "the level should be 0 to 100, or low, medium, high or halfway"
+
+
 def _run(parameters: dict, ctx: Ctx) -> str:
     act = str(parameters.get("action") or "").lower().strip()
     target = str(parameters.get("target") or "").strip()
@@ -398,9 +416,30 @@ def _run(parameters: dict, ctx: Ctx) -> str:
             feedback("accepted", "Home Assistant accepted the request. The scene or script's effects have not been verified.")
             return f"Home Assistant accepted {act} {target}. Its effects have not been verified; don't claim all devices changed."
 
-        if act in ("on", "off", "toggle", "set", "open", "close", "lock", "unlock"):
-            hits = match_entities(states, target, where=places(), room=here)
-            if len(hits) > 1 and act == "set" and (parameters.get("brightness") is not None or parameters.get("color")):
+        if act in ("on", "off", "toggle", "set", "open", "close", "lock", "unlock", "adjust", "stop"):
+            level, turn, problem = _wanted_level(parameters, act)
+            if problem:
+                feedback("failed", "The level wasn't clear. No action was sent.")
+                return _failed("set the level", problem)
+            if act == "adjust" and not here and _norm(target) in ("", "light", "lights", "the lights"):
+                feedback("failed", "No room was given. No action was sent.")
+                return "Which room's lights? Nothing was changed."
+            hits = match_entities(states, target or ("lights" if act == "adjust" else ""), where=places(), room=here)
+            if act == "stop":
+                hits = [h for h in hits if h["entity_id"].startswith("cover.")]
+                if not hits:
+                    feedback("failed", "Only blinds and other covers can be stopped part-way. No action was sent.")
+                    return _failed("stop it", "that isn't a blind or cover")
+            if act == "adjust" or level is not None:
+                if len(hits) > 1:
+                    hits = [h for h in hits if levels.can(h)] or hits         # a room's plain on/off lights are left alone
+                if act == "adjust" and any(h["entity_id"].startswith("light.") and h["state"] == "on" for h in hits):
+                    hits = [h for h in hits if h["state"] == "on"]            # "brighter" doesn't switch other lamps on
+                elif act == "adjust" and turn < 0 and hits and all(h["entity_id"].split(".")[0] in ("light", "fan")
+                                                                   and h["state"] == "off" for h in hits):
+                    feedback("failed", "Already off. No action was sent.")
+                    return _done("nothing to change", status="; ".join(_describe(h) for h in hits[:6]))
+            elif len(hits) > 1 and act == "set" and parameters.get("color"):
                 hits = [h for h in hits if h["entity_id"].startswith("light.")] or hits    # dim what can be dimmed
             noisy = [h for h in hits if _noisy(h["entity_id"]) and not _names_noise(target)]
             if noisy and act != "off":
@@ -422,21 +461,39 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                 feedback("accepted", "Home Assistant replied. Individual device changes have not been verified.")
                 return f"Home Assistant replied: {answer} Device changes have not been verified; don't claim physical completion."
             plan = []
-            for s in hits:
+            for s in list(hits):
                 eid = s["entity_id"]
                 dom = eid.split(".")[0]
                 data = {"entity_id": eid}
-                if act == "set":
+                if (act == "adjust" or level is not None) and dom in ("light", "fan", "cover"):
+                    if parameters.get("color") and dom != "light":
+                        feedback("failed", "That property is not supported for the selected device. No action was sent.")
+                        return _failed("set device", "use temperature for climate devices, or brightness/colour for lights")
+                    got = levels.service(s, level, turn, parameters.get("amount"))
+                    if got == "":                                   # already as bright, open or fast as it goes
+                        hits.remove(s)
+                        continue
+                    if isinstance(got, str):
+                        feedback("failed", "That property is not supported for the selected device. No action was sent.")
+                        return _failed("change the level", got)
+                    service, data = got
+                    col = str(parameters.get("color") or "").lower().strip()
+                    if col:
+                        data.update(_COLORS.get(col, {"color_name": col.replace(" ", "")}))
+                elif act == "adjust":
+                    feedback("failed", "That property is not supported for the selected device. No action was sent.")
+                    return _failed("change the level", f"{s['attributes'].get('friendly_name', eid)} only turns on and off")
+                elif act == "stop":
+                    service = "stop_cover"
+                elif act == "set":
                     if ((parameters.get("temperature") is not None and dom != "climate") or
-                            ((parameters.get("brightness") is not None or parameters.get("color")) and dom != "light")):
+                            ((level is not None or parameters.get("color")) and dom != "light")):
                         feedback("failed", "That property is not supported for the selected device. No action was sent.")
                         return _failed("set device", "use temperature for climate devices, or brightness/colour for lights")
                     if dom == "climate" and parameters.get("temperature") is not None:
                         service = "set_temperature"; data["temperature"] = float(parameters["temperature"])
                     else:
                         service = "turn_on"
-                        if parameters.get("brightness") is not None:
-                            data["brightness_pct"] = max(0, min(100, int(parameters["brightness"])))
                         col = str(parameters.get("color") or "").lower().strip()
                         if col:
                             data.update(_COLORS.get(col, {"color_name": col.replace(" ", "")}))
@@ -459,17 +516,24 @@ def _run(parameters: dict, ctx: Ctx) -> str:
                                    "humidifier", "vacuum", "automation"):
                         dom = "homeassistant"
                 name = s["attributes"].get("friendly_name", eid)
-                if (eid.split(".")[0], service) in _SENSITIVE or (
-                        eid.startswith("cover.") and service == "open_cover"
-                        and s["attributes"].get("device_class") in ("garage", "door", "gate")):
+                # Moving a cover to a position is as good as opening it. Only what Home Assistant itself calls
+                # a blind, curtain or shade skips the question; a garage, gate, door or unlabelled cover never does.
+                opens = eid.startswith("cover.") and service in ("open_cover", "toggle", "set_cover_position") and not (
+                    service == "set_cover_position" and data["position"] == 0)
+                if ((eid.split(".")[0], service) in _SENSITIVE or opens) and not levels.everyday_blind(s):
                     if not parameters.get("confirmed"):
                         feedback("blocked", "This security action still needs confirmation and any required household approval.")
                         return (f"CONFIRMATION NEEDED: {service.replace('_', ' ')} {name} is a security action. "
                                 "Ask the user to confirm out loud, then call again with confirmed=true.")
                 plan.append({"domain":dom,"service":service,"data":data})
+            if not plan:
+                feedback("failed", "Already at that level. No action was sent.")
+                return "Nothing to change: it's already as far as it goes that way."
             # Review the entire resolved batch before any write. Per-entity approvals
             # could otherwise toggle an early entity again on a later retry.
-            denial = access.authorize_action(ctx.device_id,"home_service",{"services":plan})
+            covers = [s for s in hits if s["entity_id"].startswith("cover.")]
+            blinds = {"everyday_blinds": True} if covers and all(levels.everyday_blind(s) for s in covers) else {}
+            denial = access.authorize_action(ctx.device_id,"home_service",{"services":plan}, **blinds)
             if denial: return denial_result(denial)
             from .. import watering
             for item in plan:
@@ -499,6 +563,10 @@ def _run(parameters: dict, ctx: Ctx) -> str:
             if verified and plan:
                 feedback("confirmed", "Home Assistant's reported state matches the requested change.")
                 return f"Confirmed by Home Assistant state: {seen}.{off_in}"
+            moving = [s for s in covers if after.get(s["entity_id"], {}).get("state") in ("opening", "closing")]
+            if moving and len(covers) == len(hits):          # blinds take longer than we wait
+                feedback("accepted", "Moving now. The final position has not been confirmed.")
+                return f"Moving now: {seen}. Say it's on its way, not that it's finished."
             feedback("unconfirmed", "Request accepted; the requested change is not yet confirmed. Check device status before trying again.")
             return f"Request accepted, but the requested change is not confirmed. Observed: {seen or 'no current state'}.{off_in} Don't retry automatically; check status first."
         feedback("failed", "Unknown action. No request was sent.")
@@ -517,7 +585,10 @@ def _run(parameters: dict, ctx: Ctx) -> str:
 
 @tool("home_assistant", """Control and check the smart home via Home Assistant: 'on', 'off', 'toggle'
 (target = a device, or a kind of device with its room or floor: 'lounge lights', 'downstairs lights',
-'all the lights', 'bedroom blinds' act on every one there), 'set' (brightness 0-100, temperature, colour), 'status'
+'all the lights', 'bedroom blinds' act on every one there), 'set' (brightness, temperature, colour, a blind's
+position, a fan's speed), 'adjust' for anything relative ('a bit brighter', 'dim the lounge', 'fan up one',
+'open the blinds a bit more': direction up or down, never work out a number yourself; no target = the lights in
+this room), 'stop' (blinds that are moving), 'open' / 'close', 'status'
 (a device, or 'summary' for what's on/open), 'scene' / 'script' by name, 'list' a domain, or 'ask' to
 pass any sentence to Home Assistant's own assistant. To SEE a camera ('show me the doorbell', 'pull up the
 driveway') use show_camera, never this tool. The garden hose and sprinklers are taps: 'on'/'off' (target 'hose'
@@ -527,9 +598,13 @@ user's spoken confirmation first. Say a change is confirmed only when state read
 Accepted or uncertain results are not completion; never repeat a write automatically after uncertainty.""", {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "description": "on | off | toggle | set | status | scene | script | list | ask"},
+            "action": {"type": "STRING", "description": "on | off | open | close | toggle | set | adjust | stop | status | scene | script | list | ask"},
             "target": {"type": "STRING", "description": "Device, room, scene or script name"},
-            "brightness": {"type": "INTEGER", "description": "0-100 for set"},
+            "brightness": {"type": "INTEGER", "description": "Lights, 0-100 for set"},
+            "position": {"type": "INTEGER", "description": "Blinds, for set: how far open. 0 closed, 50 halfway, 100 open"},
+            "speed": {"type": "STRING", "description": "Fans, for set: low | medium | high, or 0-100"},
+            "direction": {"type": "STRING", "description": "For adjust: up (brighter, faster, more open) | down"},
+            "amount": {"type": "STRING", "description": "For adjust, only if they said: 'a lot', or a number of percent"},
             "temperature": {"type": "NUMBER", "description": "Target temperature for set"},
             "color": {"type": "STRING", "description": "Colour name for set"},
             "text": {"type": "STRING", "description": "Full sentence for 'ask'"},
