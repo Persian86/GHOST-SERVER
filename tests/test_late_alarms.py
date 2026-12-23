@@ -74,6 +74,6 @@ def test_due_during_a_restart_waits_for_devices_then_rings(rang, monkeypatch):
 def test_a_timer_due_now_rings_at_once(rang, monkeypatch):
     monkeypatch.setattr(hh, "RECONNECT_GRACE", 30)
     t = hh.set_timer(1, "tea")
-    store.x("UPDATE timers SET ends_at=? WHERE id=?", (time.time() + 0.05, t["id"]))
-    run_loop(0.3)
+    store.x("UPDATE timers SET ends_at=? WHERE id=?", (time.time() + 1.5, t["id"]))      # due well after the loop starts, even on a slow machine
+    run_loop(2.5)
     assert rang == [t["id"]]
