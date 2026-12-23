@@ -75,6 +75,9 @@ class Hub:
         from . import access
         if not access.outgoing_allowed(device_id,msg):
             return False
+        if msg.get("type") == "timers":
+            from .household import for_device
+            msg = for_device(msg, device_id)
         # Do Not Disturb: hold what would be said, unless it's allowed through
         if msg.get("type") in ("say", "task_done"):
             from . import quiet
