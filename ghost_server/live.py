@@ -100,6 +100,10 @@ def credentials() -> dict:
     if not key:
         out["error"] = "No Gemini key on the server — add it on the admin page."
         return out
+    from . import net
+    if not net.up():
+        out["error"] = "The internet is down."      # say so at once instead of waiting on Google
+        return out
     try:
         ready = _take(key)
         if ready:

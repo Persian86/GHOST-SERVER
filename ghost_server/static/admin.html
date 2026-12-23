@@ -267,6 +267,12 @@
           <div class="row" style="margin-top:10px"><button class="b" onclick="test('gemini', this)">Test</button></div>
           <div class="status"></div>
         </div>
+        <div class="card" id="timingCard"><h3>How fast Ghost answers</h3>
+          <div class="muted">From when you stop talking to when Ghost starts, over the last week.</div>
+          <div id="timingList" style="margin-top:8px"></div>
+          <label style="margin-top:10px"><input type="checkbox" data-k="local_commands" style="width:auto"> Do lights, blinds, fans and timers without the AI when it's sure, and when the internet is down</label>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="timingLoad()">Refresh</button></div>
+        </div>
         <div class="card"><h3>Home Assistant</h3>
           <label>Address</label><input data-k="ha_url">
           <label>Long-lived token</label><input data-k="ha_token" type="password">
@@ -663,6 +669,17 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.detail || r.statusText);
   return j;
 }
+async function timingLoad() {
+  try {
+    const r = await api("/admin/api/voice-timing", {passive: true});
+    const s = ms => ms == null ? "–" : (ms / 1000).toFixed(1) + " s";
+    $("#timingList").innerHTML = (r.devices.length ? `<table><tr><th>Device</th><th>Usually</th><th>Slow</th><th>To connect</th><th>Answers</th></tr>` +
+      r.devices.map(d => `<tr><td>${esc(d.name)}</td><td>${s(d.reply)}</td><td>${s(d.reply_slow)}</td><td>${s(d.connect)}</td><td>${d.count}</td></tr>`).join("") + "</table>"
+      : `<div class="muted">Nothing measured yet. Talk to Ghost on an updated phone or tablet.</div>`) +
+      (r.tools.length ? `<div class="muted" style="margin-top:6px">Slowest things Ghost does: ${r.tools.map(t => esc(t.name) + " " + s(t.ms)).join(", ")}</div>` : "");
+  } catch (e) { $("#timingList").textContent = ""; }
+}
+timingLoad();
 async function healthLoad(show) {
   try {
     if (show) $("#healthStatus").textContent = "Checking…";

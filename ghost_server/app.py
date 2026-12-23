@@ -33,6 +33,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+from . import net
 from . import (__version__, callers, cameras, chat, config, dashboard, door, faces, household, live, meals, modes, photos,
                quiet, security, store, theme, tools)
 from .hub import AgentConn, hub
@@ -89,7 +90,7 @@ async def _lifespan(_app):
           asyncio.create_task(household.timer_loop()), asyncio.create_task(door.door_loop()), asyncio.create_task(callers.loop()), asyncio.create_task(_alarm.loop()), asyncio.create_task(_battery.loop()),
           asyncio.create_task(theme.theme_loop()), asyncio.create_task(breakin.deadline_loop()),
           asyncio.create_task(checkins.scheduler_loop()), asyncio.create_task(testcalls.safety_loop()),
-          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()),
+          asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()), asyncio.create_task(net.loop()),
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop())]

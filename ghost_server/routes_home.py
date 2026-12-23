@@ -3,11 +3,13 @@ Security page, timers, lists, notes, Visual ID, the front door and the meal plan
 Included by app.py at the same place these routes always were, so the route order is unchanged."""
 from __future__ import annotations
 import asyncio
+import base64
 import secrets
 import time
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from . import (chat, door, faces, household, live, meals, prompt, quiet, security, store, tools, voices)
+from . import (chat, door, faces, household, live, local_commands, meals, pc_speech, prompt, quiet, security, store, tools,
+               voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
 from . import access
@@ -175,6 +177,8 @@ async def session(dev: dict = Depends(device_auth)):
         "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
         "gemini": creds,
         "server_time": time.time(),
+        # lights, blinds, timers and reminders by voice when Gemini can't be reached (POST /api/v1/local/command)
+        "local_commands": local_commands.available() and not access.limited(d["id"]),
         "key": {"rotate_days": int(store.get("key_rotate_days") or 30),
                 "age_days": round((time.time() - float(d.get("key_at") or d.get("created_at") or 0)) / 86400, 1)},
     }
@@ -200,9 +204,55 @@ async def session(dev: dict = Depends(device_auth)):
 async def tool_call(body: dict, dev: dict = Depends(device_auth)):
     name = str(body.get("name", ""))
     ctx = tools.Ctx(dev["id"], dev["name"], "live", extra={"request_id": body.get("request_id", "")})
+    began = time.monotonic()
     result = await asyncio.to_thread(tools.run, name, body.get("args") or {}, ctx)
+    voice_timing.tool(name, (time.monotonic() - began) * 1000)
     from . import action_feedback
     return {"name": name, "result": result, "feedback": action_feedback.public(ctx)}
+
+
+MAX_COMMAND_AUDIO = 16000 * 2 * 15          # 15 seconds
+
+
+@router.post("/api/v1/local/command")
+async def local_command(request: Request, dev: dict = Depends(device_auth)):
+    """A spoken command when Gemini can't be reached: 16 kHz mono 16-bit audio in; what was heard, a short
+    answer and its audio out. Heard, understood and spoken entirely on the AI PC."""
+    if not local_commands.available():
+        raise HTTPException(404, "Local commands are switched off")
+    pcm = bytearray()
+    async for chunk in request.stream():
+        pcm += chunk
+        if len(pcm) > MAX_COMMAND_AUDIO:
+            raise HTTPException(413, "That recording is too long")
+    if len(pcm) < 3200 or len(pcm) % 2:
+        raise HTTPException(400, "No recording")
+    try:
+        heard = await pc_speech.transcribe(bytes(pcm))
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Ghost can't hear without the internet: Whisper isn't answering on the AI PC.") from None
+    if heard:
+        text = (await asyncio.to_thread(local_commands.run, heard, dev))["text"]
+        store.add_turn(dev["id"], "user", heard)
+        store.add_turn(dev["id"], "assistant", text)
+    else:
+        text = "Sorry, I didn't catch that."
+    try:
+        audio = base64.b64encode(await pc_speech.speak(text)).decode()
+    except Exception:  # noqa: BLE001 — the words still show on screen
+        audio = ""
+    return {"heard": heard, "text": text, "audio": audio, "rate": pc_speech.RATE}
+
+
+@router.post("/api/v1/voice-timing")
+async def voice_timing_ep(body: dict, dev: dict = Depends(device_auth)):
+    """How long a device waited for Ghost, in milliseconds (never what was said)."""
+    return {"ok": True, "saved": await asyncio.to_thread(voice_timing.add, dev["id"], body)}
+
+
+@router.get("/admin/api/voice-timing")
+def voice_timing_admin(days: int = 7, _: bool = Depends(admin_auth)):
+    return voice_timing.report(days)
 
 
 @router.post("/api/v1/chat")
