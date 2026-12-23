@@ -18,3 +18,4 @@ PyYAML>=6,<7
 
 sherpa-onnx==2.0.1
 
+python-dateutil>=2.9
