@@ -1217,7 +1217,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                  theme.current, modes.snapshot):
         try:
             if access.limited(row["id"]): continue
-            await ws.send_json(await asyncio.to_thread(snap))
+            await ws.send_json(household.for_device(await asyncio.to_thread(snap), row["id"]))
         except Exception:  # noqa: BLE001
             pass
     try:

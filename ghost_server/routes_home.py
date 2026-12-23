@@ -235,7 +235,7 @@ async def assist_ep(body: dict, dev: dict = Depends(device_auth)):
 # ── household: timers, lists, notes ──────────────────────────────────────────
 @router.get("/api/v1/timers")
 async def timers_get(dev: dict = Depends(device_auth)):
-    return await asyncio.to_thread(household.timers_snapshot)
+    return household.for_device(await asyncio.to_thread(household.timers_snapshot), dev["id"])
 
 
 @router.post("/api/v1/timers")

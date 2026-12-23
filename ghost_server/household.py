@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS notes (
 NOTE_COLOURS = ("yellow", "pink", "blue", "green", "orange", "purple")
 RING_FOR = 10 * 60          # a ringing timer stops by itself after 10 minutes
 RECONNECT_GRACE = 20        # after a restart, how long devices get to reconnect before overdue timers ring
+REMINDER_LATE = 12 * 3600   # a reminder waits this long for its device to come back
 ROOM_REPEAT = 45            # room speakers re-announce every 45 s, three times
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 _ready: bool | str = False
@@ -81,6 +82,14 @@ def timers(include_done: bool = False) -> list[dict]:
 
 def timers_snapshot() -> dict:
     return {"type": "timers", "items": timers(), "server_time": time.time()}
+
+
+def for_device(msg: dict, device_id: str) -> dict:
+    """A timers message as one device may see it: reminders are private to the device they're for."""
+    if msg.get("type") != "timers":
+        return msg
+    return {**msg, "items": [t for t in msg.get("items") or []
+                             if t.get("kind") != "reminder" or str(t.get("device_id") or "").split("~", 1)[0] == device_id]}
 
 
 def _parse_days(s: str) -> str:
@@ -149,7 +158,7 @@ def _find(match: str) -> list[dict]:
     return hits
 
 
-def stop(timer_id: str) -> bool:
+def stop(timer_id: str, timed_out: bool = False) -> bool:
     """Dismiss a ringing timer (or cancel a running one). Repeating alarms move to their next day."""
     _schema()
     rows = store.q("SELECT * FROM timers WHERE id = ?", (timer_id,))
@@ -158,7 +167,7 @@ def stop(timer_id: str) -> bool:
     t = dict(rows[0])
     if t["status"] not in ("running", "ringing"):
         return False
-    nxt = _next_alarm(t["alarm_time"], t["days"]) if t["kind"] == "alarm" and t["days"] else None
+    nxt = _next_alarm(t["alarm_time"], t["days"]) if t["kind"] in ("alarm", "reminder") and t["days"] else None
     if nxt:
         changed = _update_active("UPDATE timers SET status='running', ends_at=?, rings=0, rang_at=0 WHERE id=? AND status=? AND ends_at=?", (nxt, timer_id, t["status"], t["ends_at"]))
     else:
@@ -166,7 +175,8 @@ def stop(timer_id: str) -> bool:
     if not changed:
         return False
     _push(timers_snapshot())
-    _push({"type": "timer", "event": "stopped", "timer": {"id": timer_id}})
+    # timed_out: nobody answered, so a phone keeps the reminder on screen
+    _push({"type": "timer", "event": "stopped", "timer": {"id": timer_id}, "timed_out": timed_out})
     return True
 
 
@@ -194,6 +204,13 @@ def add_time(timer_id: str, seconds: float) -> bool:
     if not rows:
         return False
     t = dict(rows[0])
+    if t["kind"] == "reminder" and t["status"] in ("running", "done") and time.time() - (t["rang_at"] or 0) < 24 * 3600 \
+            or (t["kind"] == "reminder" and t["status"] == "running" and t["days"]):
+        # "+10 min" on one still on the phone's screen after its ringing timed out (or, if it repeats,
+        # moved on to its next day): remind once more, leaving the schedule alone
+        from .reminders import add
+        add(t["label"], time.time() + seconds, t["device_id"], t["room"])
+        return True
     if t["status"] not in ("running", "ringing"):
         return False
     base = max(time.time(), t["ends_at"]) if t["status"] == "running" else time.time()
@@ -206,6 +223,10 @@ def add_time(timer_id: str, seconds: float) -> bool:
 
 def describe(t: dict) -> str:
     from .quiet import _clock_words, _local
+    if t["kind"] == "reminder":
+        from .reminders import spoken_time
+        rep = f" ({t['days'].replace(',', ', ')})" if t["days"] else ""
+        return f"{t['label']}, " + ("due now" if t["status"] == "ringing" else spoken_time(t["ends_at"]) + rep)
     label = f"{t['label']} " if t["label"] else ""
     if t["status"] == "ringing":
         return f"the {label}{t['kind']} is ringing"
@@ -227,6 +248,11 @@ def _dur(s: float) -> str:
 
 
 def ring_text(t: dict) -> str:
+    if t["kind"] == "reminder":
+        from .quiet import _clock_words, _local
+        due = _local(t["ends_at"])
+        late = f" from {_clock_words(due.hour, due.minute)}" if time.time() - t["ends_at"] > RING_FOR else ""
+        return f"Reminder{late}: {t['label']}."
     what = f"Your {t['label']} {t['kind']}" if t["label"] else f"Your {t['kind']}"
     return f"{what} is {'going off' if t['kind'] == 'alarm' else 'done'}."
 
@@ -243,6 +269,17 @@ def _spoken(t: dict) -> bool:
     c = hub.conns.get(did)
     # the tablet always rings itself; a phone does when its app says so (Stop / +1 min on the notification)
     return c is not None and c.kind not in RINGS_NATIVELY and not c.info.get("rings_timers")
+
+
+def _can_remind(r) -> bool:
+    from .hub import hub
+    did = r["device_id"] or ""
+    if not hub.is_online(did.split("~", 1)[0]):
+        return False
+    # one at a time on a tablet's full-screen card, so two at 5 o'clock are both seen
+    c = hub.conns.get(did)
+    return not (c is not None and c.kind in RINGS_NATIVELY and
+                store.q("SELECT 1 FROM timers WHERE status='ringing' AND device_id=?", (did,)))
 
 
 async def _ring(t: dict) -> None:
@@ -270,7 +307,10 @@ async def timer_loop(every: float = 1.0) -> None:
             for r in store.q("SELECT * FROM timers WHERE status='running' AND ends_at <= ?", (now,)):
                 if r["ends_at"] < began and now - began < RECONNECT_GRACE:
                     continue        # came due during a restart: let its device reconnect, it may have rung already
-                if now - r["ends_at"] > RING_FOR:
+                if r["kind"] == "reminder" and now - r["ends_at"] <= REMINDER_LATE:
+                    if not _can_remind(r):
+                        continue    # its device is off or away: it waits, and never goes to anyone else's
+                elif now - r["ends_at"] > RING_FOR:
                     # the server was off when this came due. Tablets and phones ring their own copy, so an
                     # alarm from hours ago mustn't go off now; a repeating one moves on to its next day.
                     print(f"[Ghost Server] {r['kind']} {r['id']} came due while the server was off")
@@ -287,7 +327,7 @@ async def timer_loop(every: float = 1.0) -> None:
                     store.x("UPDATE timers SET rings=rings+1 WHERE id=?", (t["id"],))
                     await _ring(_row(r))
                 elif now - t["rang_at"] > (ROOM_REPEAT * 3 if spoken else RING_FOR):
-                    await asyncio.to_thread(stop, t["id"])
+                    await asyncio.to_thread(stop, t["id"], True)
         except Exception as e:  # noqa: BLE001 — keep the clock running
             print(f"[Ghost Server] timer loop: {e}")
         await asyncio.sleep(every)

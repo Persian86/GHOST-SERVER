@@ -5,7 +5,7 @@ import time
 import math
 
 from . import Ctx, tool
-from .. import faces, household as hh
+from .. import faces, household as hh, reminders
 from ..timer_selection import select as select_timers
 
 
@@ -29,6 +29,12 @@ def _duration(args: dict, default: float = 0) -> float | None:
 
 def _where(ctx: Ctx) -> tuple[str, str]:
     return ctx.device_id, str(ctx.extra.get("room") or "")
+
+
+def _timers() -> list[dict]:
+    """Timers and alarms. A reminder counts only while it's ringing, so "stop" silences it but
+    "cancel all timers" never deletes next week's reminders."""
+    return [t for t in hh.timers() if t["kind"] != "reminder" or t["status"] == "ringing"]
 
 
 def _who(ctx: Ctx) -> str:
@@ -70,13 +76,13 @@ def timer(args: dict, ctx: Ctx) -> str:
         rep = f", repeating {r['days'].replace(',', ', ')}" if r["days"] else ""
         return f"Alarm set for {_clock_words(when.hour, when.minute)} {when.strftime('%A')}{rep}."
     if a in ("list", "show", "status", "check"):
-        live = hh.timers()
+        live = _timers()
         kind = str(args.get('kind') or '').lower()
         if kind in ('timer','alarm'):
             live = [t for t in live if t['kind']==kind]
         return "; ".join(hh.describe(t) for t in live) if live else "No timers or alarms are set."
     if a in ("stop", "cancel", "dismiss", "off", "snooze"):
-        targets, question = select_timers(hh.timers(), label, a, did, str(args.get("kind") or ""))
+        targets, question = select_timers(_timers(), label, a, did, str(args.get("kind") or ""))
         if question:
             return question
         if a == "snooze":
@@ -99,12 +105,107 @@ def timer(args: dict, ctx: Ctx) -> str:
         secs = _duration(args)
         if not secs:
             return "How much more time? Use a duration from one second to 24 hours."
-        targets, question = select_timers(hh.timers(), label, a, did, str(args.get("kind") or ""))
+        targets, question = select_timers(_timers(), label, a, did, str(args.get("kind") or ""))
         if question:
             return question
         changed = sum(hh.add_time(t["id"], secs) for t in targets)
         return f"Added {hh._dur(secs)}." if changed == len(targets) else "Some selected timers or alarms changed before I could extend them. Please check the timer controls."
     return "Use set, alarm, list, stop, snooze or add."
+
+
+def _remind_on(name: str, ctx: Ctx) -> tuple[str, str, str]:
+    """→ (device id, room, how to say it). Asks when a name fits several devices."""
+    from .. import access, store
+    did, room = _where(ctx)
+    want = [w for w in str(name or "").lower().replace("'s", "").split() if w not in ("my", "the", "on", "this")]
+    if not want or want == ["here"]:
+        return did, room, ""
+    if access.limited(did):
+        raise reminders.Problem("This device can only set reminders for itself.")
+    devices = [d for d in store.devices() if d["approved"] and not d["revoked"]
+               and all(w in f"{d['name']} {d['kind']}".lower() for w in want)]
+    who = _who(ctx).lower()
+    if len(devices) > 1 and who:
+        devices = [d for d in devices if who in d["name"].lower()] or devices
+    if len(devices) > 1:
+        raise reminders.Problem("Which one: " + ", ".join(d["name"] for d in devices[:6]) + "?")
+    if not devices:
+        raise reminders.Problem(f"I don't know a device called '{name}'.")
+    return devices[0]["id"], "", "" if devices[0]["id"] == did else f" on {devices[0]['name']}"
+
+
+@tool("reminder", """Reminders: 'remind me Tuesday at 5 to call Mum', 'remind me in two hours to turn the oven off',
+'remind me every weekday at 8 to take the bins out'. Use this for anything they ask to be reminded of
+(not timer, notes or the calendar). action=set needs text and either a time (with an optional date), or
+hours/minutes from now. Pass the day and time in their words and never invent one: leave it out and this asks.
+Reminders are private to the device they're for. Also: list, cancel (text = words from it, or 'all'),
+done (one that's ringing), snooze (ringing; minutes, default 10). Read back the day and time it returns.""",
+      {"type": "OBJECT", "properties": {
+          "action": {"type": "STRING", "description": "set | list | cancel | done | snooze"},
+          "text": {"type": "STRING", "description": "What to remind them of, e.g. 'call Mum'; or which one to cancel"},
+          "date": {"type": "STRING", "description": "today | tomorrow | Tuesday | 14 January | YYYY-MM-DD"},
+          "time": {"type": "STRING", "description": "5pm, 17:00, morning, tonight. Include am or pm if they said it"},
+          "hours": {"type": "NUMBER", "description": "From now"}, "minutes": {"type": "NUMBER", "description": "From now"},
+          "days": {"type": "STRING", "description": "Only to repeat: 'every day', 'weekdays', 'mon,thu'"},
+          "on": {"type": "STRING", "description": "Another device, only if they ask: 'my phone', 'kitchen tablet'"}},
+       "required": ["action"]})
+def reminder(args: dict, ctx: Ctx) -> str:
+    a = str(args.get("action") or "").lower()
+    text = str(args.get("text") or "").strip()
+    did, room = _where(ctx)
+    try:
+        if a in ("set", "add", "create", "remind"):
+            what = reminders.clean(text)
+            if not what:
+                return "What should I remind you about?"
+            did, room, place = _remind_on(args.get("on"), ctx)
+            days = hh._parse_days(args.get("days"))
+            if str(args.get("days") or "").strip().lower() not in ("", "once", "no") and not days:
+                return "Which days should it repeat on?"
+            if days:
+                h, m = reminders._clock(str(args.get("time") or ""))
+                at = f"{h:02d}:{m:02d}"
+                due = hh._next_alarm(at, days)
+                r = reminders.add(what, due, did, room, at, days)
+            else:
+                after = 0.0
+                if args.get("hours") or args.get("minutes"):
+                    try:
+                        after = float(args.get("hours") or 0) * 3600 + float(args.get("minutes") or 0) * 60
+                    except (TypeError, ValueError):
+                        after = 0.0
+                    if not math.isfinite(after) or after < 60:
+                        return "How long from now? It needs to be at least a minute."
+                due = reminders.when(str(args.get("date") or ""), str(args.get("time") or ""), after)
+                r = reminders.add(what, due, did, room)
+            rep = f", then every {r['days'].replace(',', ', ')}" if r["days"] else ""
+            return f"Reminder set for {reminders.spoken_time(r['ends_at'])}{rep}{place}: {what}."
+        mine = reminders.mine(did)
+        if a in ("list", "show", "check"):
+            return "; ".join(hh.describe(t) for t in mine) if mine else "There are no reminders on this device."
+        if a in ("done", "stop", "dismiss", "snooze"):
+            live = [t for t in mine if t["status"] == "ringing"]
+            if not live:
+                return "No reminder is going off here."
+            if a == "snooze":
+                secs = _duration(args, 600)
+                if not secs:
+                    return "How long should I snooze it?"
+                return f"I'll remind you again in {hh._dur(secs)}." if all([hh.add_time(t["id"], secs) for t in live]) else "That reminder just changed."
+            return "Done." if all([hh.stop(t["id"]) for t in live]) else "That reminder just changed."
+        if a in ("cancel", "delete", "remove"):
+            hits = mine if text.lower() in ("all", "everything", "all reminders") else reminders.find(text, did)
+            if not hits:
+                return ("I couldn't find that reminder. On this device: " + "; ".join(t["label"] for t in mine) + "."
+                        if mine else "There are no reminders on this device.")
+            if len(hits) > 1 and hits is not mine:
+                return "Which one: " + "; ".join(hh.describe(t) for t in hits[:5]) + "?"
+            for t in hits:
+                hh.cancel_alarm_forever(t["id"])
+            return f"Cancelled {len(hits)} reminders." if len(hits) > 1 else f"Cancelled the reminder: {hits[0]['label']}."
+    except reminders.Problem as e:
+        return str(e)
+    return "Use set, list, cancel, done or snooze."
 
 
 @tool("lists", """The household's shared lists (shopping, to do, or any other name). They show on the
