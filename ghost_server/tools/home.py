@@ -79,13 +79,118 @@ def _dedupe(name: str) -> str:
     return " ".join(w)
 
 
-def match_entities(states: list[dict], target: str, domains: tuple = ()) -> list[dict]:
-    """Best entities for a spoken name. An exact name wins; otherwise every
+# What people call a kind of device → the kind. "bedroom lights" must never fall through to a fan.
+_KIND_WORDS = {"light": "light", "lights": "light", "lamp": "light", "lamps": "light",
+               "fan": "fan", "fans": "fan",
+               "blind": "blind", "blinds": "blind", "curtain": "blind", "curtains": "blind",
+               "shutter": "blind", "shutters": "blind"}
+_KIND_DOMAINS = {"light": {"light", "switch", "input_boolean", "scene", "script"},
+                 "fan": {"fan", "switch", "input_boolean", "scene", "script"},
+                 "blind": {"cover", "scene", "script"}}
+_ENTRY_COVERS = {"garage", "door", "gate", "window"}      # never part of "the blinds"
+_NOT_ROOM_LIGHTS = {"led", "infrared", "ir", "status", "indicator", "nightvision"}
+_CLIMATE_SAID = re.compile(r"\b(air ?con(ditioner|ditioning)?|ac|heater|heating|cooling|thermostat)\b")
+_ALL = {"all", "every", "whole", "house", "home", "everywhere"}
+_PLACES_TTL = 120
+_places_cache: dict = {"at": 0.0, "url": "", "places": {}}
+
+
+def places() -> dict[str, tuple[str, str]]:
+    """entity → (room, floor) as set up in Home Assistant. Empty when it can't say, so names still work."""
+    url = str(store.get("ha_url") or "")
+    c = _places_cache
+    if c["url"] == url and c["at"] and time.monotonic() - c["at"] < _PLACES_TTL:
+        return c["places"]
+    doms = "['light','switch','fan','cover','climate','input_boolean','media_player']"
+    tpl = ("{% for s in states if s.domain in " + doms + " and area_id(s.entity_id) %}"
+           "{{ s.entity_id }}|{{ area_name(s.entity_id) or '' }}|{{ floor_name(s.entity_id) or '' }}\n{% endfor %}")
+    out: dict[str, tuple[str, str]] = {}
+    try:
+        r = _req("POST", "/api/template", json={"template": tpl})
+        if 200 <= r.status_code < 300:
+            for line in r.text.splitlines():
+                bits = [b.strip() for b in line.split("|")]
+                if len(bits) == 3 and "." in bits[0] and bits[1]:
+                    out[bits[0]] = (bits[1], bits[2])
+    except Exception:  # noqa: BLE001 — rooms are a help, never a reason to fail
+        out = {}
+    _places_cache.update(at=time.monotonic(), url=url, places=out)
+    return out
+
+
+def _place_key(name: str) -> str:
+    """'Lounge Room', 'loungeroom' and 'lounge' are one place."""
+    k = _norm(name).replace(" ", "")
+    return k[:-4] if k.endswith("room") and len(k) > 4 and k not in ("bedroom", "bathroom") else k
+
+
+_SAME_PLACE = {"living": "lounge", "lounge": "living"}
+
+
+def _in_place(where: dict, said: str) -> set[str]:
+    """Entities in the room or on the floor someone named. Empty when it isn't a place Home Assistant knows."""
+    key = _place_key(said)
+    if not key:
+        return set()
+    for want in (key, _SAME_PLACE.get(key, "")):
+        if want:
+            hit = {e for e, spots in where.items() if want in (_place_key(x) for x in spots if x)}
+            if hit:
+                return hit
+    return set()
+
+
+def _ask_for(target: str) -> tuple[str, str, bool, bool]:
+    """'the lights in the lounge' → (kind 'light', place 'lounge', plural, whole house)."""
+    q = re.sub(r"\b(the|my|our|please)\b", " ", _norm(target))
+    m = re.fullmatch(r"\s*(?:(all)\s+)?(\w+)\s+(?:in|on|at|of)\s+(.+?)\s*", " ".join(q.split()))
+    words = ((["all"] if m[1] else []) + m[3].split() + [m[2]]) if m and m[2] in _KIND_WORDS else q.split()
+    if not words or words[-1] not in _KIND_WORDS:
+        return "", " ".join(words), False, False
+    said, rest = words[-1], words[:-1]
+    return (_KIND_WORDS[said], " ".join(w for w in rest if w not in _ALL), said.endswith("s"),
+            any(w in _ALL for w in rest))
+
+
+def _is_kind(s: dict, kind: str) -> bool:
+    """Really that kind of device, for 'all of them' requests (a switch counts as a light only if it's called one)."""
+    dom = s["entity_id"].split(".")[0]
+    a = s.get("attributes", {})
+    words = set(_norm(a.get("friendly_name") or "").split()) | set(_norm(s["entity_id"].split(".", 1)[1]).split())
+    if s.get("state") == "unavailable" or words & _SETTING_WORDS:
+        return False
+    if kind == "light":
+        if words & _NOT_ROOM_LIGHTS and not words & {"strip", "strips"}:
+            return False
+        return dom == "light" or (dom == "switch" and bool(words & {"light", "lights", "lamp", "lamps"}))
+    if kind == "blind":
+        return dom == "cover" and a.get("device_class") not in _ENTRY_COVERS and not words & {"garage", "gate", "door"}
+    return dom == kind
+
+
+def _no_groups(hits: list[dict]) -> list[dict]:
+    """Drop a Home Assistant group when its members are here too, so 'toggle' doesn't flip them twice."""
+    ids = {s["entity_id"] for s in hits}
+
+    def covered(s):
+        members = s.get("attributes", {}).get("entity_id")
+        return isinstance(members, (list, tuple)) and bool(members) and set(members) <= ids - {s["entity_id"]}
+    return [s for s in hits if not covered(s)]
+
+
+def match_entities(states: list[dict], target: str, domains: tuple = (), where: dict | None = None,
+                   room: str = "") -> list[dict]:
+    """Best entities for a spoken name. An exact name wins; then the room or floor
+    Home Assistant puts devices in (`where`, from places()); otherwise every
     entity whose name contains all the words (so 'lounge lights' can mean the
-    two lamps in the lounge). Device settings that happen to share the name —
-    a switch's backlight or indicator LED — never stand in for the device."""
+    two lamps in the lounge). `room` is where the person is, for a plain 'the lights'.
+    Device settings that happen to share the name — a switch's backlight or
+    indicator LED — never stand in for the device, nor does another kind of device."""
     q = _norm(target)
+    q = re.sub(r"\b(telly|television)\b", "tv", q)
     q = re.sub(r"\b(the|my|please)\b", " ", q).split()
+    where = where or {}
+    kind, place, plural, whole = _ask_for(target)
     plural_light = any(w in ("lights", "lamps") for w in q)
     words = [w.rstrip("s") if w in ("lights", "lamps", "fans", "plugs", "blinds") else w for w in q]
     asked_setting = any(w in _SETTING_WORDS for w in words)
@@ -96,12 +201,41 @@ def match_entities(states: list[dict], target: str, domains: tuple = ()) -> list
 
     if not asked_setting:
         cands = [s for s in cands if not set(name(s).split()) & _SETTING_WORDS]
-    exact = [s for s in cands if name(s) in (" ".join(q), " ".join(words)) or s["entity_id"] == target.strip()]
+    # "lounge lights" isn't exactly "Lounge Light": a plural means all of them
+    said_names = (" ".join(q),) if plural else (" ".join(q), " ".join(words))
+    exact = [s for s in cands if name(s) in said_names or s["entity_id"] == target.strip()]
     if exact:
         return exact[:1]
+    if kind:
+        real = [s for s in cands if _is_kind(s, kind)]
+        spot = place or ("" if whole else room if plural else "")
+        if plural and not spot:
+            return _no_groups(real)                         # "all the lights"
+        here = _in_place(where, spot)
+        if here:
+            got = [s for s in real if s["entity_id"] in here]
+            # devices nobody has put in a room yet still count by name
+            got += [s for s in real if s["entity_id"] not in where and set(_norm(spot).split()) <= set(name(s).split())]
+            named = [] if plural else [s for s in got if set(words) <= set(name(s).split())]
+            if got:
+                return named[:1] or _no_groups(got)
+        cands = [s for s in cands if s["entity_id"].split(".")[0] in _KIND_DOMAINS[kind]
+                 and (kind != "blind" or s["entity_id"].split(".")[0] != "cover" or _is_kind(s, kind))]
+    elif where:
+        here = _in_place(where, " ".join(q))                # just "the lounge": its lights
+        lit = [s for s in cands if s["entity_id"] in here and _is_kind(s, "light")]
+        if lit:
+            return _no_groups(lit)
     generic = {"light", "lamp", "fan", "plug", "switch", "blind"}
     key = [w for w in words if w not in generic] or words
     hits = [s for s in cands if all(w in name(s) or w in s["entity_id"] for w in key)]
+    if not hits and _CLIMATE_SAID.search(" ".join(q)):
+        spot = " ".join(_CLIMATE_SAID.sub(" ", " ".join(q)).split()) or room
+        climate = [s for s in cands if s["entity_id"].startswith("climate.") and s.get("state") != "unavailable"]
+        here = _in_place(where, spot)
+        local = [s for s in climate if s["entity_id"] in here]
+        if len(local) == 1 or (len(climate) == 1 and (not here or not _norm(spot) or spot == room)):
+            return local or climate                         # never guess between two units
     if plural_light:
         hits = [s for s in hits if s["entity_id"].startswith("light.")] or hits
     said = [w for w in words if w in generic]
@@ -110,9 +244,10 @@ def match_entities(states: list[dict], target: str, domains: tuple = ()) -> list
         whole = set(name(s).split())
         return (-sum(w in whole for w in said),            # "light" said and in the name as a word
                 s["entity_id"].split(".")[0] not in ("light", "switch", "fan", "climate", "cover", "lock", "media_player"),
+                not _is_kind(s, "light"),                  # a bare room name means its light, not its TV
                 len(name(s)))
     hits.sort(key=rank)
-    return hits if plural_light else hits[:1]
+    return _no_groups(hits) if plural_light or plural else hits[:1]
 
 
 def _describe(s: dict) -> str:
@@ -212,6 +347,7 @@ def _run(parameters: dict, ctx: Ctx) -> str:
     sent = False
     accepted = 0
     mutating = act not in ("status", "list")
+    here = str((getattr(ctx, "extra", None) or {}).get("room") or "")       # the room they're speaking from
     def feedback(phase, detail):
         if mutating: action_feedback.record(ctx, phase, "Home action", detail)
     feedback("unconfirmed", "The outcome has not been confirmed.")
@@ -238,7 +374,7 @@ def _run(parameters: dict, ctx: Ctx) -> str:
         if act == "status":
             if not target or target.lower() in ("summary", "home", "house", "everything"):
                 return _done("home summary", summary=summary(states))
-            hits = match_entities(states, target)
+            hits = match_entities(states, target, where=places())
             if not hits:
                 if access.enabled():
                     return _failed("status", "no matching entity; use an explicit Home Assistant request with owner approval")
@@ -263,7 +399,9 @@ def _run(parameters: dict, ctx: Ctx) -> str:
             return f"Home Assistant accepted {act} {target}. Its effects have not been verified; don't claim all devices changed."
 
         if act in ("on", "off", "toggle", "set", "open", "close", "lock", "unlock"):
-            hits = match_entities(states, target)
+            hits = match_entities(states, target, where=places(), room=here)
+            if len(hits) > 1 and act == "set" and (parameters.get("brightness") is not None or parameters.get("color")):
+                hits = [h for h in hits if h["entity_id"].startswith("light.")] or hits    # dim what can be dimmed
             noisy = [h for h in hits if _noisy(h["entity_id"]) and not _names_noise(target)]
             if noisy and act != "off":
                 feedback("blocked", "That would sound the doorbell, chime or siren. Nothing was sent.")
@@ -378,7 +516,8 @@ def _run(parameters: dict, ctx: Ctx) -> str:
 
 
 @tool("home_assistant", """Control and check the smart home via Home Assistant: 'on', 'off', 'toggle'
-(target = device or room, e.g. 'lounge lights'), 'set' (brightness 0-100, temperature, colour), 'status'
+(target = a device, or a kind of device with its room or floor: 'lounge lights', 'downstairs lights',
+'all the lights', 'bedroom blinds' act on every one there), 'set' (brightness 0-100, temperature, colour), 'status'
 (a device, or 'summary' for what's on/open), 'scene' / 'script' by name, 'list' a domain, or 'ask' to
 pass any sentence to Home Assistant's own assistant. To SEE a camera ('show me the doorbell', 'pull up the
 driveway') use show_camera, never this tool. The garden hose and sprinklers are taps: 'on'/'off' (target 'hose'
