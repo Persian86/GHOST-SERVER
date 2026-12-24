@@ -4,8 +4,8 @@ substitutions:
   name: ghost-bedroom
   friendly_name: Bedroom Screen
   room: Bedroom
-  wake_word: hey_jarvis
-  wake_word_name: Hey Jarvis
+  wake_word: okay_nabu
+  wake_word_name: Okay Nabu
   weather_entity: weather.home
   light_1: light.bedroom_light
   light_1_name: Light

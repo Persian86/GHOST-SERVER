@@ -18,7 +18,7 @@ thinking / speaking, and three buttons for the room's lights.
 4. Plug the board into the computer running the browser, then in ESPHome press **Install → Plug into
    this computer**. The first flash must be over USB. After that, updates go over Wi-Fi.
 5. Home Assistant finds it: **Settings → Devices → ESPHome → Configure**. Put it in the **Bedroom** area.
-6. On the device page set **Assistant → Ghost**, and you're done. Say "Hey Jarvis".
+6. On the device page set **Assistant → Ghost**, and you're done. Say "Okay Nabu".
 
 ## Using it
 * Wake word, or tap the glowing circle, or press the side **PWR** key: talk to Ghost
