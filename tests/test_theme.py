@@ -41,9 +41,9 @@ def test_holidays_and_seasons():
 
 
 def test_birthday_off_and_preview():
-    _set(theme_mode="auto", theme_off="halloween", theme_birthdays="Adam 14/03, Zoey 31/10", theme_seasons=False)
+    _set(theme_mode="auto", theme_off="halloween", theme_birthdays="Alex 14/03, Mia 31/10", theme_seasons=False)
     t = theme.current(dt.date(2026, 3, 14))
-    assert t["id"] == "birthday" and t["greeting"] == "Happy birthday, Adam"
+    assert t["id"] == "birthday" and t["greeting"] == "Happy birthday, Alex"
     assert theme.current(dt.date(2026, 10, 31))["id"] == "birthday"      # birthday beats Halloween
     assert theme.current(dt.date(2026, 10, 30))["id"] == ""             # Halloween switched off
     _set(theme_mode="christmas")

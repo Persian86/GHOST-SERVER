@@ -83,7 +83,7 @@ def test_routes(env):
     h = {"Authorization": "Bearer " + key}
     c = TestClient(app)
     # handwritten note: drawing kept, Ghost reads it for the text
-    r = c.post("/api/v1/notes", json={"ink": B64, "to": "Zoey", "from": "Adam", "color": "pink"}, headers=h)
+    r = c.post("/api/v1/notes", json={"ink": B64, "to": "Mia", "from": "Alex", "color": "pink"}, headers=h)
     assert r.status_code == 200
     note = c.get("/api/v1/notes", headers=h).json()["items"][0]
     assert note["text"] == "Pizza night Friday" and note["color"] == "pink" and note["ink"].endswith(".png")

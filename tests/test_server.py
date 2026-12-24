@@ -79,9 +79,9 @@ def test_pairing_and_session(server, admin, tmp_path):
     # the key survives a restart through the state file
     from ghost_agent import GhostAgent as G2
     assert G2(server, state_file=tmp_path / "Kitchen Tablet.json").key == a.key
-    admin.put("/admin/api/settings", json={"owner_name": "Adam", "city": "Melbourne"})
+    admin.put("/admin/api/settings", json={"owner_name": "Alex", "city": "Melbourne"})
     s = a.session()
-    assert "Kitchen Tablet" in s["system_instruction"] and "Adam" in s["system_instruction"]
+    assert "Kitchen Tablet" in s["system_instruction"] and "Alex" in s["system_instruction"]
     names = {t["name"] for t in s["server_tools"]}
     assert {"remember", "home_assistant", "marquee", "think_deeply", "device_action", "announce",
             "create_document", "run_task", "briefing", "news", "weather"} <= names
@@ -92,8 +92,8 @@ def test_pairing_and_session(server, admin, tmp_path):
 def test_shared_memory_across_devices(server, admin, tmp_path):
     a = _agent(server, admin, "Office PC", "desktop", tmp_path)
     b = _agent(server, admin, "Phone", "phone", tmp_path)
-    assert "Saved" in a.call_tool("remember", {"fact": "Zoey's birthday is 12 May", "section": "People"})
-    assert "12 May" in b.call_tool("recall", {"query": "zoey birthday"})
+    assert "Saved" in a.call_tool("remember", {"fact": "Mia's birthday is 12 May", "section": "People"})
+    assert "12 May" in b.call_tool("recall", {"query": "mia birthday"})
     assert "12 May" in b.session()["system_instruction"]
     b.call_tool("standing_rule", {"action": "add", "rule": "Always use Celsius"})
     assert "Always use Celsius" in a.session()["system_instruction"]
@@ -106,7 +106,7 @@ def test_shared_memory_across_devices(server, admin, tmp_path):
 
 def test_device_to_device_routing_and_announce(server, admin, tmp_path):
     desk = _agent(server, admin, "Study PC", "desktop", tmp_path)
-    phone = _agent(server, admin, "Adam's Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex's Phone", "phone", tmp_path)
     said, rang = [], []
 
     @phone.capability("ring", "Ring the phone loudly")
@@ -136,13 +136,13 @@ def test_device_to_device_routing_and_announce(server, admin, tmp_path):
         return devs, r1, r2, r3
 
     devs, r1, r2, r3 = asyncio.run(scenario())
-    assert "Adam's Phone" in devs and "online" in devs and "ring" in devs
-    assert r1 == "Adam's Phone acknowledged the action: ringing. This is a device acknowledgement, not independent proof of physical completion."
+    assert "Alex's Phone" in devs and "online" in devs and "ring" in devs
+    assert r1 == "Alex's Phone acknowledged the action: ringing. This is a device acknowledgement, not independent proof of physical completion."
     assert rang == [{"loud": True}]
     assert "can't 'fly'" in r2
     assert "Announced on" in r3 and said == ["Dinner's ready"]
     over = admin.get("/admin/api/overview").json()
-    assert any(d["name"] == "Adam's Phone" for d in over["devices"])
+    assert any(d["name"] == "Alex's Phone" for d in over["devices"])
 
 
 
@@ -226,7 +226,7 @@ def test_settings_backup_and_restore(server, admin):
     from ghost_server import store, security
     auth = {"password": "ghost-pass", "code": ""}
     admin.put("/admin/api/settings", json={"anthropic_api_key": "sk-ant-real-key-9876", "ha_token": "ha-secret",
-                                           "ha_url": "http://192.168.80.165:8123", "city": "Melbourne"})
+                                           "ha_url": "http://192.168.1.10:8123", "city": "Melbourne"})
     # Needs the admin password again, and the admin page session.
     assert admin.post("/admin/api/backup/export", json={"password": "nope", "backup_password": "correct horse"}).status_code == 403
     security.reset_all()
@@ -245,7 +245,7 @@ def test_settings_backup_and_restore(server, admin):
     assert r.status_code == 200, r.text
     assert r.json()["changed"] >= 4
     assert store.get("anthropic_api_key") == "sk-ant-real-key-9876" and store.get("ha_token") == "ha-secret"
-    assert store.get("ha_url") == "http://192.168.80.165:8123" and store.get("city") == "Melbourne"
+    assert store.get("ha_url") == "http://192.168.1.10:8123" and store.get("city") == "Melbourne"
     assert store.get("admin_password_hash") == pw_hash            # sign-in never travels in a backup
     assert r.json()["settings"]["anthropic_api_key"] == "•••9876"  # the page only sees masks
 
@@ -293,7 +293,7 @@ def test_llm_endpoint(server, admin, tmp_path, monkeypatch):
 
 
 def test_away_mode_shares_key_with_phones_only(server, admin, tmp_path):
-    phone = _agent(server, admin, "Adam Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex Phone", "phone", tmp_path)
     pc = _agent(server, admin, "Study PC", "desktop", tmp_path)
     admin.put("/admin/api/settings", json={"gemini_api_key": "AIza-test-key"})
     assert "offline" not in phone.session()               # off by default
@@ -598,8 +598,8 @@ def test_quiet_mode_holds_lets_through_and_catches_up(server, admin, tmp_path):
     from ghost_server import quiet, store as st
     desk = _agent(server, admin, "Quiet PC", "desktop", tmp_path)
     tablet = _agent(server, admin, "Quiet Tablet", "tablet", tmp_path)
-    phone = _agent(server, admin, "Hayley's phone", "phone", tmp_path)
-    admin.put("/admin/api/settings", json={"quiet_favourites": "Hayley", "safety_alerts": False,
+    phone = _agent(server, admin, "Jane's phone", "phone", tmp_path)
+    admin.put("/admin/api/settings", json={"quiet_favourites": "Jane", "safety_alerts": False,
                                            "quiet_me_devices": "Quiet PC"})
     said_desk, said_tab, said_phone, states = [], [], [], []
     phone.on_say = lambda t: said_phone.append(t)
@@ -636,7 +636,7 @@ def test_quiet_mode_holds_lets_through_and_catches_up(server, admin, tmp_path):
     r, during, r2 = asyncio.run(scenario())
     assert "Do Not Disturb is on until" in r and "still get through" in r
     assert "Bring milk" in during and "Emergency — come quick" in during and "Dinner's ready" not in during
-    assert "Dinner's ready" in said_phone                    # Hayley's phone isn't one of "my devices"
+    assert "Dinner's ready" in said_phone                    # Jane's phone isn't one of "my devices"
     assert "Bring milk" in said_tab                          # nor is the shared tablet
     assert r2["active"] is False and r2["me"]["active"] is False
     assert any("While Do Not Disturb was on" in s and "Dinner's ready" in s for s in said_desk)
@@ -697,7 +697,7 @@ def test_assist_room_speaker_voice_and_room_announce(server, admin, tmp_path, mo
                                       "info": {"rooms": ["Office", "Bedroom", "Lounge"],
                                                "speakers": [
                                                    {"id": "notify.kitchen_echo_dot_announce", "name": "Kitchen Echo Dot", "area": "Kitchen"},
-                                                   {"id": "notify.zoey_echo_announce", "name": "Zoey's Echo", "area": "Bedroom"},
+                                                   {"id": "notify.mia_echo_announce", "name": "Mia's Echo", "area": "Bedroom"},
                                                    {"id": "assist_satellite.bedroom", "name": "Bedroom Screen", "area": "Bedroom"}]}}))
             while True:
                 m = json.loads(await asyncio.wait_for(ws.recv(), 5))
@@ -712,7 +712,7 @@ def test_assist_room_speaker_voice_and_room_announce(server, admin, tmp_path, mo
                     got.append(m)
                     break
             # one named speaker: only that Echo, not the whole room
-            for target in ("Zoey's Echo", "the kitchen echo"):
+            for target in ("Mia's Echo", "the kitchen echo"):
                 res = await asyncio.to_thread(other.call_tool, "announce", {"text": "Hi", "device": target})
                 assert res.startswith("Said it on")
                 while True:
@@ -723,7 +723,7 @@ def test_assist_room_speaker_voice_and_room_announce(server, admin, tmp_path, mo
             assert "Kitchen Echo Dot" in await asyncio.to_thread(other.call_tool, "list_devices", {})
     asyncio.run(run())
     assert got[0]["room"] == "Bedroom" and got[0]["text"] == "Bedtime!" and "speaker" not in got[0]
-    assert got[1]["speaker"] == "notify.zoey_echo_announce"
+    assert got[1]["speaker"] == "notify.mia_echo_announce"
     assert got[2]["speaker"] == "notify.kitchen_echo_dot_announce"
 
 
@@ -779,10 +779,10 @@ def test_lists_and_notes(server, admin, tmp_path):
     a.call_tool("lists", {"action": "add", "list": "my to-do list", "items": "fix the gate"})
     assert "Fix the gate" in a.call_tool("lists", {"action": "show", "list": "todo"})
     # notes
-    assert "Note left for Zoe" in a.call_tool("notes", {"action": "leave", "to": "Zoe", "text": "Feed the cat", "from": "Dad"})
+    assert "Note left for Mya" in a.call_tool("notes", {"action": "leave", "to": "Mya", "text": "Feed the cat", "from": "Dad"})
     a.call_tool("notes", {"action": "leave", "to": "everyone", "text": "Pizza night Friday"})
-    zoe = httpx.get(server + "/api/v1/notes", headers=h, params={"who": "Zoe"}).json()["items"]
-    assert {n["text"] for n in zoe} == {"Feed the cat", "Pizza night Friday"}
+    mya = httpx.get(server + "/api/v1/notes", headers=h, params={"who": "Mya"}).json()["items"]
+    assert {n["text"] for n in mya} == {"Feed the cat", "Pizza night Friday"}
     other = httpx.get(server + "/api/v1/notes", headers=h, params={"who": "Sam"}).json()["items"]
     assert [n["text"] for n in other] == ["Pizza night Friday"]
     assert "Marked 1" in a.call_tool("notes", {"action": "done", "text": "feed the cat"})
@@ -794,7 +794,7 @@ def test_visual_id_enroll_identify_greet_and_prompt(server, admin, tmp_path, mon
 
     class FakeEngine:
         def faces(self, jpeg):
-            v = {b"ADAM": [1, 0, 0], b"ADAM2": [0.95, 0.31, 0], b"GUEST": [0, 0, 1]}
+            v = {b"ALEX": [1, 0, 0], b"ALEX2": [0.95, 0.31, 0], b"GUEST": [0, 0, 1]}
             return [] if jpeg == b"NOFACE" else [([10, 10, 100, 100], v[jpeg])]
     monkeypatch.setattr(faces, "engine", FakeEngine())
     img = lambda b: base64.b64encode(b).decode()
@@ -802,40 +802,40 @@ def test_visual_id_enroll_identify_greet_and_prompt(server, admin, tmp_path, mon
     h = {"Authorization": f"Bearer {t.key}"}
     # adding someone needs the admin password
     bad = httpx.post(server + "/api/v1/faces/enroll", headers=h,
-                     json={"name": "Adam", "image": img(b"ADAM"), "admin_password": "nope"})
+                     json={"name": "Alex", "image": img(b"ALEX"), "admin_password": "nope"})
     assert bad.status_code == 403
     r = httpx.post(server + "/api/v1/faces/enroll", headers=h,
-                   json={"name": "Adam", "image": img(b"ADAM"), "admin_password": "ghost-pass"}).json()
+                   json={"name": "Alex", "image": img(b"ALEX"), "admin_password": "ghost-pass"}).json()
     assert r["ok"] and r["samples"] == 1
     tk = r["ticket"]                       # the rest of the photos ride on the ticket (no password again)
     r2 = httpx.post(server + "/api/v1/faces/enroll", headers=h,
-                    json={"name": "Adam", "image": img(b"ADAM"), "ticket": tk}).json()
+                    json={"name": "Alex", "image": img(b"ALEX"), "ticket": tk}).json()
     assert r2["ok"] and r2["samples"] == 2
     assert httpx.post(server + "/api/v1/faces/enroll", headers=h,
-                      json={"name": "Adam", "image": img(b"ADAM"), "ticket": "forged"}).status_code == 403
+                      json={"name": "Alex", "image": img(b"ALEX"), "ticket": "forged"}).status_code == 403
     r = httpx.post(server + "/api/v1/faces/enroll", headers=h,
-                   json={"name": "adam", "image": img(b"NOFACE"), "admin_password": "ghost-pass"}).json()
+                   json={"name": "alex", "image": img(b"NOFACE"), "admin_password": "ghost-pass"}).json()
     assert not r["ok"] and "couldn't see a face" in r["error"]
     # recognised (a slightly different shot), greeted once, with personal notes
-    t.call_tool("notes", {"action": "leave", "to": "Adam", "text": "Bins go out tonight"})
-    r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ADAM2")}).json()
-    assert r["people"][0]["name"] == "Adam" and r["greet"].endswith(", Adam")
+    t.call_tool("notes", {"action": "leave", "to": "Alex", "text": "Bins go out tonight"})
+    r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ALEX2")}).json()
+    assert r["people"][0]["name"] == "Alex" and r["greet"].endswith(", Alex")
     assert any(n["text"] == "Bins go out tonight" for n in r["notes"])
-    again = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ADAM2")}).json()
+    again = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ALEX2")}).json()
     assert "greet" not in again
     # Ghost on this tablet now knows who it's talking to
     sysmsg = prompt.build(dict(store.device_by_key(t.key)))
-    assert "recognises Adam" in sysmsg
-    assert "Adam at the Kitchen Hub" in t.call_tool("who_is_here", {})
+    assert "recognises Alex" in sysmsg
+    assert "Alex at the Kitchen Hub" in t.call_tool("who_is_here", {})
     # a stranger is a guest, and nothing about them is stored
     r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"GUEST")}).json()
     assert r["people"] == [] and r["guests"] == 1
     assert "don't recognise" in prompt.build(dict(store.device_by_key(t.key)))
     people = admin.get("/admin/api/people").json()["people"]
-    assert [(p["name"], p["samples"]) for p in people] == [("Adam", 2)]
+    assert [(p["name"], p["samples"]) for p in people] == [("Alex", 2)]
     # delete removes every print
     admin.post(f"/admin/api/people/{people[0]['id']}", json={"delete": True})
-    r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ADAM")}).json()
+    r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ALEX")}).json()
     assert r["people"] == []
 
 
@@ -1030,7 +1030,7 @@ def test_security_alert_reaches_owner_phone(server, admin, tmp_path):
     from ghost_server import security
     security.reset_all()
     security._alerted.clear()
-    phone = _agent(server, admin, "Adam Alert Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex Alert Phone", "phone", tmp_path)
     m = _ws_until(server, phone.key, lambda m: m.get("type") == "notify",
                   actions=lambda: httpx.post(server + "/admin/login", json={"password": "bad"}))
     assert m and "wrong" in m["text"].lower() and m["level"] == "security"
@@ -1059,7 +1059,7 @@ def test_front_door_bell_names_and_rooms(server, admin, tmp_path, monkeypatch):
     admin.put("/admin/api/settings", json={"door_cameras": "front door", "door_watch": False,
                                            "door_bell_entities": "binary_sensor.front_door_visitor"})
     ha = _agent(server, admin, "Door HA", "homeassistant", tmp_path)
-    phone = _agent(server, admin, "Adam Door Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex Door Phone", "phone", tmp_path)
     got = {"ha": [], "phone": []}
 
     async def run():
@@ -1078,8 +1078,8 @@ def test_front_door_bell_names_and_rooms(server, admin, tmp_path, monkeypatch):
             assert await asyncio.to_thread(door.check_bells, {e: "off"}) == []
             assert await asyncio.to_thread(door.check_bells, {e: "on"}) == []       # pressed twice: one ring
             # a face Visual ID knows
-            monkeypatch.setattr(door, "known_faces", lambda jpeg, c: ["Hayley"])
-            assert door.ring(cam, source="test") == "Hayley is at the front door."
+            monkeypatch.setattr(door, "known_faces", lambda jpeg, c: ["Jane"])
+            assert door.ring(cam, source="test") == "Jane is at the front door."
             for name, ws in (("ha", h), ("phone", p)):
                 while len(got[name]) < 2:
                     m = json.loads(await asyncio.wait_for(ws.recv(), 5))
@@ -1089,12 +1089,12 @@ def test_front_door_bell_names_and_rooms(server, admin, tmp_path, monkeypatch):
     h1, p1 = got["ha"][0], got["phone"][0]
     assert h1["room"] == "@near" and "camera" not in h1 and h1["urgent"] is True
     assert p1["camera"] == "Front door" and p1["picture"].startswith("/files/") and p1["urgent"] is True
-    assert got["phone"][1]["text"] == "Hayley is at the front door."
+    assert got["phone"][1]["text"] == "Jane is at the front door."
     items = httpx.get(server + "/api/v1/door", headers={"Authorization": f"Bearer {phone.key}"}).json()["items"]
-    assert items[0]["summary"] == "Hayley is at the front door." and items[0]["picture"].startswith("/files/")
+    assert items[0]["summary"] == "Jane is at the front door." and items[0]["picture"].startswith("/files/")
     # "who was at the door?"
     hist = phone.call_tool("front_door", {})
-    assert "courier" in hist and "Hayley" in hist
+    assert "courier" in hist and "Jane" in hist
     admin.put("/admin/api/settings", json={"door_announce": "everywhere"})
     assert door.status()["announce"] == "everywhere"
     admin.put("/admin/api/settings", json={"door_cameras": "", "door_bell_entities": "", "door_announce": "near"})
@@ -1204,7 +1204,7 @@ def test_https_certificate_pinning_and_https_only(server, admin, tmp_path):
 
 def test_find_phone_from_another_device(server, admin, tmp_path):
     """'Where's my phone?' from the tablet rings the owner's phone; an offline phone says when it was last seen."""
-    phone = _agent(server, admin, "Adam Find Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex Find Phone", "phone", tmp_path)
     tablet = _agent(server, admin, "Find Tablet", "tablet", tmp_path)
     got = []
 
@@ -1215,7 +1215,7 @@ def test_find_phone_from_another_device(server, admin, tmp_path):
             await ws.send(json.dumps({"type": "hello", "capabilities": [{"name": "ring_phone", "description": "ring"}]}))
             while json.loads(await asyncio.wait_for(ws.recv(), 5))["type"] != "ready":
                 pass
-            task = asyncio.create_task(asyncio.to_thread(tablet.call_tool, "find_phone", {"whose": "Adam"}))
+            task = asyncio.create_task(asyncio.to_thread(tablet.call_tool, "find_phone", {"whose": "Alex"}))
             while True:
                 m = json.loads(await asyncio.wait_for(ws.recv(), 5))
                 if m.get("type") == "call":
@@ -1226,9 +1226,9 @@ def test_find_phone_from_another_device(server, admin, tmp_path):
             return await task
     res = asyncio.run(run())
     assert got[0]["tool"] == "ring_phone" and got[0]["args"]["from"] == "Find Tablet"
-    assert "It's at home" in res and res.startswith("Adam Find Phone")
+    assert "It's at home" in res and res.startswith("Alex Find Phone")
     # the phone has gone offline now
-    off = tablet.call_tool("find_phone", {"whose": "adam find"})
+    off = tablet.call_tool("find_phone", {"whose": "alex find"})
     assert "isn't connected" in off and "last seen" in off
 
 
@@ -1264,9 +1264,9 @@ def test_approve_new_device_from_owner_phone(server, admin, tmp_path):
     """The 'asked to join' alert carries the device; the owner's phone can approve or reject it."""
     from ghost_server import security
     security._alerted.clear()
-    owner = _agent(server, admin, "Adam Approver Phone", "phone", tmp_path)
+    owner = _agent(server, admin, "Alex Approver Phone", "phone", tmp_path)
     tab = _agent(server, admin, "Approver Tablet", "tablet", tmp_path)
-    admin.put("/admin/api/settings", json={"approve_new_devices": True, "approve_from": "Adam Approver"})
+    admin.put("/admin/api/settings", json={"approve_new_devices": True, "approve_from": "Alex Approver"})
     try:
         def join(name):
             code = admin.post("/admin/api/pair-code").json()["code"]
@@ -1417,12 +1417,12 @@ def test_speaker_music_reaches_the_right_echo(server, admin, tmp_path):
             await ws.send(json.dumps({"type": "hello", "capabilities": [],
                                       "info": {"rooms": ["Kitchen", "Bedroom"], "speakers": [
                                           {"id": "notify.kitchen_echo_announce", "name": "Kitchen Echo", "area": "Kitchen", "kind": "alexa"},
-                                          {"id": "notify.zoey_echo_announce", "name": "Zoey's Echo", "area": "Bedroom", "kind": "alexa"}]}}))
+                                          {"id": "notify.mia_echo_announce", "name": "Mia's Echo", "area": "Bedroom", "kind": "alexa"}]}}))
             while json.loads(await asyncio.wait_for(ws.recv(), 5))["type"] != "ready":
                 pass
             other = _agent(server, admin, "Office PC 3", "desktop", tmp_path)
             for args in ({"query": "Powderfinger", "where": "kitchen"},
-                         {"query": "the Wiggles", "where": "Zoey's Echo"},
+                         {"query": "the Wiggles", "where": "Mia's Echo"},
                          {"query": "jazz", "where": "Downstairs"},
                          {"action": "pause", "where": "everywhere"}):
                 task = asyncio.create_task(asyncio.to_thread(other.call_tool, "speaker_music", args))
@@ -1437,7 +1437,7 @@ def test_speaker_music_reaches_the_right_echo(server, admin, tmp_path):
             assert "What should I play" in await asyncio.to_thread(other.call_tool, "speaker_music", {"where": "kitchen"})
     asyncio.run(run())
     assert calls[0]["room"] == "Kitchen" and calls[0]["query"] == "Powderfinger"
-    assert calls[1]["speaker"] == "notify.zoey_echo_announce"
+    assert calls[1]["speaker"] == "notify.mia_echo_announce"
     assert calls[2]["group"] == "Downstairs"
     assert calls[3] == {"action": "pause", "query": "", "group": "Everywhere"}
 
@@ -1520,7 +1520,7 @@ def test_ha_component_loads_certificate_off_the_event_loop(monkeypatch):
 def test_wake_claims_over_the_live_link(server, admin, tmp_path):
     """Two devices hear one 'Hey Ghost': only the one that heard it more clearly is told to answer."""
     hub_dev = _agent(server, admin, "Bedroom Hub", "tablet", tmp_path)
-    phone = _agent(server, admin, "Adam Phone", "phone", tmp_path)
+    phone = _agent(server, admin, "Alex Phone", "phone", tmp_path)
 
     async def claim(key, score, out):
         import websockets

@@ -249,9 +249,9 @@
           <label><input type="checkbox" id="frigateOn" style="width:auto" onchange="frigateSave({enabled: this.checked})"> Use Frigate for Guard mode</label>
           <div class="status" id="frigateState"></div>
           <label>Family cars (one per line: Name = PLATE). These never count as a visitor pulling up.</label>
-          <textarea id="frigatePlates" rows="3" placeholder="Adam's car = ABC123"></textarea>
+          <textarea id="frigatePlates" rows="3" placeholder="Alex's car = ABC123"></textarea>
           <label>Cameras to leave out of Frigate (comma-separated). Guard still watches these itself; Frigate keeps no pictures of them.</label>
-          <input id="frigateExclude" placeholder="e.g. Zoey Camera">
+          <input id="frigateExclude" placeholder="e.g. Mia Camera">
           <label>Cameras that shouldn't listen (comma-separated). The others listen for smoke alarms and breaking glass; leave out ones with no microphone.</label>
           <input id="frigateNoAudio" placeholder="e.g. Driveway">
           <div class="row" style="margin-top:8px"><button class="b" onclick="frigateSave({plates: $('#frigatePlates').value, excluded: $('#frigateExclude').value, no_audio: $('#frigateNoAudio').value})">Save</button>
@@ -280,7 +280,7 @@
           <div class="status"></div>
         </div>
         <div class="card"><h3>Google Maps — family live map</h3>
-          <div class="status">"Where's Hayley?" opens a Google map. With a <b>Maps JavaScript API</b> key it's fully live (moving dot, trail, home); without one it's Google's plain map, re-centred as they move. In Google Cloud, restrict the key to the Maps JavaScript API (not to websites — the map page sends no referrer).</div>
+          <div class="status">"Where's Jane?" opens a Google map. With a <b>Maps JavaScript API</b> key it's fully live (moving dot, trail, home); without one it's Google's plain map, re-centred as they move. In Google Cloud, restrict the key to the Maps JavaScript API (not to websites — the map page sends no referrer).</div>
           <label>Google Maps key</label><input data-k="google_maps_key" placeholder="optional">
         </div>
         <div class="card"><h3>Security cameras</h3>
@@ -300,7 +300,7 @@
 
         </div>
         <div class="card"><h3>Front door</h3>
-          <div class="status">Doorbell presses, visitors and deliveries. Ghost looks, says who it is if Visual ID knows them (“Hayley's at the front door”), otherwise describes them, and tells you in the room you're in.</div>
+          <div class="status">Doorbell presses, visitors and deliveries. Ghost looks, says who it is if Visual ID knows them (“Jane's at the front door”), otherwise describes them, and tells you in the room you're in.</div>
           <label>Camera that sees the front door</label><input data-k="door_cameras" placeholder="Front door">
           <label>Doorbell button — Home Assistant entity (one or more)</label>
           <input data-k="door_bell_entities" placeholder="binary_sensor.front_door_visitor, event.doorbell_ring">
@@ -310,7 +310,7 @@
           <label><input type="checkbox" data-k="door_watch" style="width:auto"> Also tell me about visitors and deliveries when nobody presses the bell</label>
           <div class="status">Your phone and PC get it with the picture, the hub tablet pops up the live camera. Ask “who was at the door?” any time, or “test the doorbell”. A bell press always gets through Do Not Disturb.</div>
           <label>Call buttons: a press opens the camera on the tablets and Ghost says it (one per line: entity = camera = what to say)</label>
-          <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.zoey_caller = Zoey Camera = Zoey's calling from her room"></textarea>
+          <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.mia_caller = Mia Camera = Mia's calling from her room"></textarea>
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
         <div class="card"><h3>Meal planner</h3>
@@ -324,7 +324,7 @@
           <label>Look</label>
           <select data-k="theme_mode"><option value="auto">Automatic — holidays and seasons</option><option value="off">Off — always the normal Ghost</option><option value="halloween">Preview: 🎃 Halloween</option><option value="christmas">Preview: 🎄 Christmas</option><option value="easter">Preview: 🐣 Easter</option><option value="valentines">Preview: 💜 Valentine's Day</option><option value="new_year">Preview: 🎆 New Year</option><option value="lunar_new_year">Preview: 🧧 Lunar New Year</option><option value="st_patricks">Preview: ☘️ St Patrick's Day</option><option value="nowruz">Preview: 🌸 Nowruz</option><option value="anzac">Preview: 🌺 Anzac Day</option><option value="mothers_day">Preview: 💐 Mother's Day</option><option value="fathers_day">Preview: 👔 Father's Day</option><option value="birthday">Preview: 🎂 Birthday</option><option value="summer">Preview: ☀️ Summer</option><option value="autumn">Preview: 🍂 Autumn</option><option value="winter">Preview: ❄️ Winter</option><option value="spring">Preview: 🌼 Spring</option></select>
           <div class="status">Pick a preview to see a theme on every screen now; set it back to Automatic afterwards.</div>
-          <label>Family birthdays (name day/month)</label><input data-k="theme_birthdays" placeholder="Adam 14/03, Hayley 2/7, Zoey 21/11">
+          <label>Family birthdays (name day/month)</label><input data-k="theme_birthdays" placeholder="Alex 14/03, Jane 2/7, Mia 21/11">
           <label>Skip these holidays (comma separated: halloween, christmas, easter, valentines, new_year, lunar_new_year, st_patricks, nowruz, anzac, mothers_day, fathers_day)</label><input data-k="theme_off" placeholder="st_patricks">
           <label><input type="checkbox" data-k="theme_seasons" style="width:auto"> On ordinary days, a gentle look for the season (summer, autumn, winter, spring)</label>
           <label>Seasons for</label><select data-k="theme_hemisphere"><option value="south">Southern hemisphere (Australia — summer in December)</option><option value="north">Northern hemisphere</option></select>
@@ -339,10 +339,10 @@
           <div class="status">Two quiet modes. <b>Mine</b>: your phone and PC go quiet. <b>House</b>: every device, the hub tablets too. Turn them on by voice (“don't disturb me until 7am”, “house quiet mode for an hour”), with the switch in each app, or on a schedule. Ghost holds announcements and gives a catch-up afterwards.</div>
           <label>My nightly Do Not Disturb (e.g. 22:00-06:30 — empty = off)</label><input data-k="quiet_me_schedule" placeholder="22:00-06:30">
           <label>House quiet mode schedule</label><input data-k="quiet_house_schedule" placeholder="22:30-06:00">
-          <label>Always let through — favourite people (comma separated)</label><input data-k="quiet_favourites" placeholder="Hayley, Zoey, Mum">
+          <label>Always let through — favourite people (comma separated)</label><input data-k="quiet_favourites" placeholder="Jane, Mia, Mum">
           <div class="status">The phone adds its starred contacts automatically — star someone in Contacts and their calls ring through too.</div>
           <label>Emergency words that break through (empty = the built-in list)</label><input data-k="quiet_words" placeholder="emergency, urgent, hospital, ambulance, accident, police, fire, help me, call me now, 000">
-          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" placeholder="Adam's phone, Office PC">
+          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" placeholder="Alex's phone, Office PC">
           <label><input type="checkbox" data-k="safety_alerts" style="width:auto"> Safety alerts: smoke, CO, gas, water-leak and alarm sensors in Home Assistant are announced on every device, even in Do Not Disturb</label>
           <label><input type="checkbox" data-k="quiet_android_sync" style="width:auto"> Sync with the phone's own Do Not Disturb (starred contacts can still call)</label>
         </div>
@@ -350,11 +350,11 @@
           <div class="status">Ghost checks VicEmergency every 5 minutes. Watch and Act and Emergency Warnings near home (or covering home) are announced on every device, even in Do Not Disturb. Advice messages and fires within 10 km are announced normally. Ask any time: “are there any fires near me?”</div>
           <label><input type="checkbox" data-k="fire_alerts" style="width:auto"> Announce bushfires and emergency warnings near home</label>
           <label>How far from home counts as near (km)</label><input data-k="fire_radius_km" placeholder="5">
-          <label>Home location for alerts (latitude, longitude — empty = the household city)</label><input data-k="fire_home" placeholder="-37.58, 144.73">
+          <label>Home location for alerts (latitude, longitude — empty = the household city)</label><input data-k="fire_home" placeholder="-36.88, 145.13">
           <label>Fire district for the danger rating (CFA)</label><select data-k="fire_district"><option>Mallee</option><option>Wimmera</option><option>South West</option><option>Northern Country</option><option>North Central</option><option>Central</option><option>North East</option><option>East Gippsland</option><option>West and South Gippsland</option></select>
         </div>
         <div class="card"><h3>Family locations</h3>
-          <div class="status">“Where's Adam?” — Ghost reads each person's location from the Home Assistant app on their phone (Android or iPhone) and opens a live map that moves in real time, with an Open in Google Maps button. Links end after an hour, or once the person gets home. Every look is recorded in Events. Guests' devices can't use it.</div>
+          <div class="status">“Where's Alex?” — Ghost reads each person's location from the Home Assistant app on their phone (Android or iPhone) and opens a live map that moves in real time, with an Open in Google Maps button. Links end after an hour, or once the person gets home. Every look is recorded in Events. Guests' devices can't use it.</div>
           <label><input type="checkbox" data-k="tracking_enabled" style="width:auto"> Let household devices ask where family members are</label>
         </div>
         <div class="card"><h3>Visual ID &amp; photo frame</h3>
@@ -404,7 +404,7 @@
         <div class="card" id="awayCard"><h3>Away from home (Cloudflare)</h3>
           <div class="muted">Your phone reaches Ghost through a Cloudflare Tunnel when it's out of the house. Only the phones named here get the away address and Cloudflare's key (handed over at home), and only their app's connection gets through: the admin page, Frigate and pairing stay home-only.</div>
           <label>Away address</label><input id="awayUrl" placeholder="https://ghostai.jp.net">
-          <label>Phones allowed away (their names on the Devices page, comma-separated)</label><input id="awayDevices" placeholder="Adam Mobile">
+          <label>Phones allowed away (their names on the Devices page, comma-separated)</label><input id="awayDevices" placeholder="Alex Mobile">
           <label>Cloudflare service token: Client ID</label><input id="awayCid" type="password" autocomplete="off" placeholder="…access">
           <label>Cloudflare service token: Client Secret</label><input id="awayCsec" type="password" autocomplete="off">
           <div class="row" style="margin-top:8px"><button class="b" onclick="awaySave()">Save</button></div>
@@ -477,7 +477,7 @@
           <div class="muted" style="margin-top:6px">0 keeps them all; otherwise at least 7. Deleting can't be undone. Things Ghost was asked to remember, rules and reminders are kept.</div>
         </div>
         <div class="card"><h3>Add a fact</h3>
-          <input id="factText" placeholder="Zoey's birthday is 12 May">
+          <input id="factText" placeholder="Mia's birthday is 12 May">
           <div class="row" style="margin-top:8px"><input id="factSec" placeholder="Section (People, Home…)" style="max-width:220px">
           <button class="b" onclick="mem({add_fact:val('factText'), section:val('factSec')})">Add</button></div>
         </div>
@@ -572,7 +572,7 @@
           <table id="pending" style="margin-top:6px"></table>
           <label><input type="checkbox" style="width:auto" id="s_approve" onchange="secSet('approve_new_devices', this.checked)"> New devices must be approved</label>
           <label>Can approve from the notification (device names, comma separated)</label>
-          <input id="s_approve_from" placeholder="Adam's phone" onchange="secSet('approve_from', this.value)">
+          <input id="s_approve_from" placeholder="Alex's phone" onchange="secSet('approve_from', this.value)">
           <div class="muted">Empty = your devices from Do Not Disturb → My devices (or every phone and PC if none are named). The phone asks for the fingerprint first.</div></div>
         <div class="card"><h3>Device keys</h3>
           <div class="muted">Each device swaps its key for a fresh one every <span id="rotDays">30</span> days. The apps keep theirs sealed in Android Keystore or Windows DPAPI.</div>
@@ -1447,7 +1447,7 @@ async function drawPersonal() {
       <div><label>Reply language</label><select id="prefLanguage${id}">${options(personalData.languages,v.language)}</select></div>
       <div><label>Units in spoken/written replies</label><select id="prefUnits${id}">${options({auto:'Follow the conversation',metric:'Metric',imperial:'Imperial'},v.units)}</select></div></div>
       <label>Vocabulary hints — heard phrase → intended name or phrase</label>
-      <textarea id="prefVocab${id}" rows="5" placeholder="Zoe → Zoey&#10;parramata → Parramatta">${esc(v.vocabulary.map(x=>x.heard+' → '+x.intended).join('\n'))}</textarea>
+      <textarea id="prefVocab${id}" rows="5" placeholder="Mya → Mia&#10;parramata → Parramatta">${esc(v.vocabulary.map(x=>x.heard+' → '+x.intended).join('\n'))}</textarea>
       <div class="muted">Up to 30 one-line hints, one per line. Use names/phrases, not passwords, codes or message contents. These guide interpretation; they do not train speech recognition, rewrite commands or change Ghost's voice.</div>
       <div class="row" style="margin-top:10px"><button class="b p" onclick="savePersonal(${id})">Save reply preferences</button><button class="b" onclick="resetPersonal(${id})">Reset preferences</button></div></div>`;
   }).join('') || '<div class="muted">Create or enrol a person to add personal reply preferences.</div>';

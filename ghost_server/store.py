@@ -137,7 +137,7 @@ DEFAULTS: dict[str, Any] = {
     "quiet_words": "",                                      # empty = the built-in emergency words
     "quiet_android_sync": True,                             # mirror into the phone's own Do Not Disturb
     "safety_alerts": True,                                  # smoke / CO / gas / leak / alarm → every device, always
-    "tracking_enabled": True,                               # "where's Adam?" + live map from Home Assistant (tracking.py)
+    "tracking_enabled": True,                               # "where's Alex?" + live map from Home Assistant (tracking.py)
     "fire_alerts": True,                                    # VicEmergency warnings and fires near home (firewatch.py)
     "fire_radius_km": 5,                                   # how far from home counts as "near"
     "fire_home": "",                                        # "lat, lon" of home; empty = the household city
@@ -168,7 +168,7 @@ DEFAULTS: dict[str, Any] = {
     "theme_seasons": True,                                  # a gentle seasonal look on ordinary days
     "theme_effects": True,                                  # falling bats / snow / hearts on the screens
     "theme_hemisphere": "south",                            # south (Australia) | north — for the seasons
-    "theme_birthdays": "",                                  # "Adam 14/03, Hayley 2/7"
+    "theme_birthdays": "",                                  # "Alex 14/03, Jane 2/7"
     # front door (door.py)
     "door_cameras": "",                                     # camera name(s) that see the front door
     "door_bell_entities": "",                               # HA entities that change when the bell is pressed

@@ -33,7 +33,7 @@ def test_the_endpoint(env, monkeypatch):
     appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "Kitchen"}
     try:
         c = TestClient(appmod.app)
-        r = c.get("/api/v1/speech", params={"text": "Hayley is home."})
+        r = c.get("/api/v1/speech", params={"text": "Jane is home."})
         assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
         assert c.get("/api/v1/speech", params={"text": " "}).status_code == 400
         monkeypatch.setattr(speech, "_gemini", lambda t: (_ for _ in ()).throw(RuntimeError("down")))

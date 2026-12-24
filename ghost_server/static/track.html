@@ -85,7 +85,7 @@ const G = {
       {featureType:"road.arterial",elementType:"geometry",stylers:[{color:"#343a45"}]},{featureType:"road.highway",elementType:"geometry",stylers:[{color:"#4a3d27"}]},
       {featureType:"water",elementType:"geometry",stylers:[{color:"#0d1925"}]},{featureType:"poi",stylers:[{visibility:"off"}]},{featureType:"transit",stylers:[{visibility:"off"}]}];
     this.styles=dark?DARK:[{featureType:"poi",stylers:[{visibility:"off"}]}];
-    this.map=new google.maps.Map($("#map"),{center:{lat:-37.58,lng:144.73},zoom:13,disableDefaultUI:true,gestureHandling:"greedy",
+    this.map=new google.maps.Map($("#map"),{center:{lat:-36.88,lng:145.13},zoom:13,disableDefaultUI:true,gestureHandling:"greedy",
       styles:this.styles,clickableIcons:false,keyboardShortcuts:false});
     this.map.addListener("dragstart",()=>setFollow(false));
     class Pin extends google.maps.OverlayView{constructor(el){super();this.el=el;this.ll=null}

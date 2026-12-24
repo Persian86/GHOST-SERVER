@@ -269,7 +269,7 @@ def notes(args: dict, ctx: Ctx) -> str:
                      + (f" (for {n['to_name']})" if n['to_name'] and not who else "") for n in rows[:8])
 
 
-@tool("who_is_here", """Who Ghost's cameras have recognised recently and where, e.g. 'is Adam home?',
+@tool("who_is_here", """Who Ghost's cameras have recognised recently and where, e.g. 'is Alex home?',
 'who's in the kitchen?'. Only people set up in Visual ID can be recognised.""")
 def who_is_here(args: dict, ctx: Ctx) -> str:
     seen = faces.last_seen()

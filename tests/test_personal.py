@@ -100,13 +100,13 @@ def test_profile_name_does_not_compete_with_owner_greeting_and_security_is_uncha
 def test_new_sessions_apply_hints_without_changing_voice_or_transcripts(env,monkeypatch):
     c,a,ah,b,bh,one,two=env
     monkeypatch.setattr(live,'credentials',lambda:{'voice':'NormalVoice','token':'test-token'})
-    personal.save(one,{'language':'fa','units':'metric','vocabulary':[{'heard':'Zoe','intended':'Zoey'}]});personal.assign(a,one)
+    personal.save(one,{'language':'fa','units':'metric','vocabulary':[{'heard':'Mya','intended':'Mia'}]});personal.assign(a,one)
     public=TestClient(app)
     response=public.get('/api/v1/session',headers=ah).json()
-    assert 'Zoey' in response['system_instruction'] and 'Persian' in response['system_instruction']
+    assert 'Mia' in response['system_instruction'] and 'Persian' in response['system_instruction']
     assert response['gemini']['voice']=='NormalVoice'
-    public.post('/api/v1/turns',headers=ah,json={'turns':[{'role':'user','text':'Zoe said yes 123456'}]})
-    assert store.recent_turns(1,a)[0]['text']=='Zoe said yes 123456'
+    public.post('/api/v1/turns',headers=ah,json={'turns':[{'role':'user','text':'Mya said yes 123456'}]})
+    assert store.recent_turns(1,a)[0]['text']=='Mya said yes 123456'
 
 
 def test_create_duplicate_and_revoked_assignment(env):

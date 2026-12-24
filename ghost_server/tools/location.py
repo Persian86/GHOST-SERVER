@@ -22,12 +22,12 @@ def _show(path: str, title: str, want: str, ctx: Ctx) -> str:
 
 
 @tool("where_is", """Where a family member is right now, from their phone's location in Home Assistant —
-"where's Adam?", "is Hayley still at work?", "how far away is Adam?", "show me where Adam is". Says the place,
+"where's Alex?", "is Jane still at work?", "how far away is Alex?", "show me where Alex is". Says the place,
 whether they're moving, distance and driving time home, and opens a LIVE map on the screen (their dot moves in
 real time, with an Open in Google Maps button). person = a name, or "everyone". device = another screen to show
 the map on (empty = this device). show_map = false for a quick spoken answer only.""",
       {"type": "OBJECT", "properties": {
-          "person": {"type": "STRING", "description": "Name, e.g. Adam, or 'everyone'"},
+          "person": {"type": "STRING", "description": "Name, e.g. Alex, or 'everyone'"},
           "device": {"type": "STRING", "description": "Optional: which screen shows the map"},
           "show_map": {"type": "BOOLEAN", "description": "Open the live map (default true)"}},
        "required": ["person"]})
@@ -63,7 +63,7 @@ def where_is(args: dict, ctx: Ctx) -> str:
 
 @tool("seen_today", """What happened at home today, as a timeline: who left and got home, who the cameras saw (faces
 and family cars by name, number plates), doorbell presses, call buttons, Guard mode's alerts and the alarm going
-on and off — "what happened today?", "who came by?", "has anyone been at the door?", "when did Hayley get home?".
+on and off — "what happened today?", "who came by?", "has anyone been at the door?", "when did Jane get home?".
 Speaks a short summary and opens the full timeline (with pictures) on this screen, or on device. show = false to
 only speak it.""",
       {"type": "OBJECT", "properties": {

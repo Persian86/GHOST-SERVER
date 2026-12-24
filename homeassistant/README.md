@@ -9,8 +9,8 @@ managed in Portainer. Container has **no Add-on store**. Wherever a normal guide
 "install the X add-on", here it means "run X as its own Docker container" (step 4).
 
 You'll need:
-* Ghost Server running at `http://192.168.80.244:8780`.
-* Home Assistant at `http://192.168.80.244:8123`.
+* Ghost Server running at `http://192.168.1.10:8780`.
+* Home Assistant at `http://192.168.1.10:8123`.
 * This folder on your PC: `F:\GITHUB\GHOST SERVER\homeassistant\custom_components\ghost`.
 
 ---
@@ -31,7 +31,7 @@ container.
 1. In that config folder, make a folder called **`custom_components`** if it isn't there
    already. Use all lowercase and an underscore.
 2. Copy the whole **`ghost`** folder from your PC into it. You can drag it into ADM File Explorer
-   (Upload → Folder) or copy it over the network share (`\\192.168.80.244\Docker\HomeAssistant\config\`).
+   (Upload → Folder) or copy it over the network share (`\\192.168.1.10\Docker\HomeAssistant\config\`).
 
    It must end up like this:
    ```
@@ -56,10 +56,10 @@ container.
 
 ## 3. Pair Home Assistant with Ghost
 
-1. Open Ghost's admin page (`http://192.168.80.244:8780`) and press **New pairing code**. The code
+1. Open Ghost's admin page (`http://192.168.1.10:8780`) and press **New pairing code**. The code
    lasts 10 minutes.
 2. In Home Assistant: **Settings → Devices & services → + Add integration** and search **Ghost**.
-   * Server: `http://192.168.80.244:8780`
+   * Server: `http://192.168.1.10:8780`
    * Code: the 6 digits
    * Name: `Home Assistant`
 3. **Approve it.** On Ghost's admin page, open the **Security** tab. "Home Assistant" is waiting
@@ -79,9 +79,9 @@ minutes.
 
 Then in Home Assistant:
 1. **Settings → Devices & services → + Add integration → Wyoming Protocol**
-   * Host `192.168.80.244`, port **10300**. That's Whisper (speech-to-text).
+   * Host `192.168.1.10`, port **10300**. That's Whisper (speech-to-text).
 2. Add **Wyoming Protocol** again:
-   * Host `192.168.80.244`, port **10200**. That's Piper (text-to-speech).
+   * Host `192.168.1.10`, port **10200**. That's Piper (text-to-speech).
 
 > No spare NAS power, or want better accuracy? **Home Assistant Cloud** (Nabu Casa, paid) does
 > both speech jobs instead. Skip this step and pick "Home Assistant Cloud" in step 5.
@@ -122,7 +122,7 @@ Add it to the same stack, or deploy it separately:
     volumes:
       - /share/Docker/esphome:/config
 ```
-Open `http://192.168.80.244:6052` and copy the files from `GHOST SERVER\esphome\` into that
+Open `http://192.168.1.10:6052` and copy the files from `GHOST SERVER\esphome\` into that
 folder. Plug the first screen into your **PC** by USB and flash it from Chrome (ESPHome →
 Install → "Plug into this computer"). After that, updates go over Wi-Fi. Home Assistant finds each
 screen by itself (Settings → Devices & services → **Discovered → ESPHome → Configure**). Then:
@@ -149,7 +149,7 @@ speaks through them too. Just put each Echo in its **Area** (step 6).
 | Problem | Fix |
 |---|---|
 | "Ghost" isn't in Add integration | Folder in the wrong place, or HA not restarted (step 2). Look in **Settings → System → Logs** for `ghost`. |
-| "Failed to connect" when pairing | Check `http://192.168.80.244:8780` opens from the NAS. The code may have expired (10 min), or pairing is paused after wrong codes (wait 10 min). |
+| "Failed to connect" when pairing | Check `http://192.168.1.10:8780` opens from the NAS. The code may have expired (10 min), or pairing is paused after wrong codes (wait 10 min). |
 | Pairs, but Ghost never answers | Approve it on Ghost's **Security** tab (step 3). |
 | Assist says "Sorry, I couldn't understand" | The voice assistant's conversation agent isn't **Ghost** (step 5). |
 | Ghost speaks in the wrong room | The device or Echo isn't in the right **Area**. Reload Ghost after fixing it. |

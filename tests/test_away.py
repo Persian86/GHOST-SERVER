@@ -11,10 +11,10 @@ CF = {"Cf-Connecting-Ip": "203.0.113.9", "Cf-Ray": "abc"}
 def env(tmp_path):
     store.init(tmp_path / "a.db")
     store.put("approve_new_devices", False)
-    phone = store.redeem_pair_code(store.new_pair_code(), "Adam Mobile", "phone")
+    phone = store.redeem_pair_code(store.new_pair_code(), "Alex Mobile", "phone")
     tablet = store.redeem_pair_code(store.new_pair_code(), "Kitchen tablet", "tablet")
     store.put(away.URL, "https://ghostai.jp.net")
-    store.put(away.DEVICES, "Adam Mobile")
+    store.put(away.DEVICES, "Alex Mobile")
     store.put(away.CF_ID, "abc123.access")
     store.put(away.CF_SECRET, "s3cretvalue1234567890")
     from ghost_server import app as appmod

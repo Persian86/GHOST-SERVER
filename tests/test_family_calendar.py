@@ -19,7 +19,7 @@ RRULE:FREQ=WEEKLY;BYDAY=MO,WE
 SUMMARY:Soccer
 END:VEVENT
 END:VCALENDAR"""
-ICS_HAYLEY = """BEGIN:VCALENDAR
+ICS_JANE = """BEGIN:VCALENDAR
 BEGIN:VEVENT
 DTSTART:20261124T080000
 SUMMARY:Work
@@ -34,17 +34,17 @@ def cal(tmp_path, monkeypatch):
     fc._cache.clear()
     monkeypatch.setattr(fc, "sources", lambda: [
         {"name": "Family", "urls": ["f"], "colour": fc.PALETTE[0]},
-        {"name": "Hayley", "urls": ["h"], "colour": fc.PALETTE[1]}])
-    monkeypatch.setattr(fc, "_fetch", lambda url: {"f": ICS_FAMILY, "h": ICS_HAYLEY}[url])
+        {"name": "Jane", "urls": ["h"], "colour": fc.PALETTE[1]}])
+    monkeypatch.setattr(fc, "_fetch", lambda url: {"f": ICS_FAMILY, "h": ICS_JANE}[url])
 
 
 def test_week_has_each_persons_events_in_their_colour(cal):
     w = fc.days(dt.date(2026, 11, 23), 7)
-    assert w["connected"] and [m["name"] for m in w["members"]] == ["Family", "Hayley"]
+    assert w["connected"] and [m["name"] for m in w["members"]] == ["Family", "Jane"]
     by = {d["date"]: d["events"] for d in w["days"]}
     assert len(w["days"]) == 7
     tue = by["2026-11-24"]
-    assert [(e["time"], e["title"], e["who"]) for e in tue] == [("08:00", "Work", "Hayley"), ("09:30", "Dentist", "Family")]
+    assert [(e["time"], e["title"], e["who"]) for e in tue] == [("08:00", "Work", "Jane"), ("09:30", "Dentist", "Family")]
     assert tue[0]["colour"] == fc.PALETTE[1]
     wed = by["2026-11-25"]
     assert wed[0]["all_day"] and wed[0]["title"] == "Bin night"          # all-day first
@@ -60,9 +60,9 @@ def test_sources_give_family_then_people_their_own_colours(tmp_path, monkeypatch
     store.init(tmp_path / "src.db")
     store.put("calendars", "https://a.test/one.ics https://a.test/two.ics")
     from ghost_server import faces
-    monkeypatch.setattr(faces, "people", lambda: [{"name": "Zoey", "calendar": ""}, {"name": "Adam", "calendar": "webcal://a.test/adam.ics"}])
+    monkeypatch.setattr(faces, "people", lambda: [{"name": "Mia", "calendar": ""}, {"name": "Alex", "calendar": "webcal://a.test/alex.ics"}])
     s = fc.sources()
-    assert [x["name"] for x in s] == ["Family", "Adam"] and len(s[0]["urls"]) == 2
+    assert [x["name"] for x in s] == ["Family", "Alex"] and len(s[0]["urls"]) == 2
     assert s[0]["colour"] != s[1]["colour"]
 
 

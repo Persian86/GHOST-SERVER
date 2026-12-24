@@ -15,11 +15,11 @@ def st(eid, state, **attrs):
 def house(cam="21", sos="90", smoke="high", phone="8"):
     return [st("sensor.camera1_battery", cam, device_class="battery", unit_of_measurement="%", friendly_name="Backyard wide Battery"),
             st("sensor.sos_button_battery", sos, unit_of_measurement="%", friendly_name="SOS Button Battery"),
-            st("sensor.zoey_smoke_detector_battery_state", smoke, friendly_name="Zoey Smoke detector Battery state"),
+            st("sensor.mia_smoke_detector_battery_state", smoke, friendly_name="Mia Smoke detector Battery state"),
             st("binary_sensor.door_battery", "off", device_class="battery", friendly_name="Back door battery"),
-            st("sensor.nx741j_battery_level", phone, device_class="battery", unit_of_measurement="%", friendly_name="Adam Mobile Battery level"),
+            st("sensor.nx741j_battery_level", phone, device_class="battery", unit_of_measurement="%", friendly_name="Alex Mobile Battery level"),
             st("sensor.nx741j_battery_temperature", "31", unit_of_measurement="°C"),
-            st("sensor.hayley_iphone_battery_state", "Charging", friendly_name="Hayley iPhone Battery State"),
+            st("sensor.jane_iphone_battery_state", "Charging", friendly_name="Jane iPhone Battery State"),
             st("sensor.camera1_battery_2", "unavailable", device_class="battery")]
 
 
@@ -31,8 +31,8 @@ def env(tmp_path):
 def test_finds_the_batteries_and_sorts_phones_from_the_house():
     found = {b["name"]: (b["group"], b["words"]) for b in battery.scan(house())}
     assert found == {"Backyard wide": ("house", "21%"), "SOS Button": ("house", "90%"),
-                     "Zoey Smoke detector": ("house", "high"), "Back door": ("house", "OK"),
-                     "Adam Mobile": ("phone", "8%")}
+                     "Mia Smoke detector": ("house", "high"), "Back door": ("house", "OK"),
+                     "Alex Mobile": ("phone", "8%")}
 
 
 def test_the_house_once_a_day_and_phones_three_times():
@@ -53,7 +53,7 @@ def test_a_check_lists_whats_low_in_that_group_only():
     low = battery.check(house(cam="18", phone="12"), ["house"])
     assert [b["name"] for b in low["house"]] == ["Backyard wide"] and "phone" not in low
     low = battery.check(house(cam="18", phone="12"), ["phone"])
-    assert [b["name"] for b in low["phone"]] == ["Adam Mobile"]
+    assert [b["name"] for b in low["phone"]] == ["Alex Mobile"]
     assert battery.check(house(cam="80", phone="90"), ["house", "phone"]) == {}
 
 
@@ -63,7 +63,7 @@ def test_warnings_go_to_the_owner(monkeypatch):
     monkeypatch.setattr(security, "notify", lambda text, title="", data=None: sent.append((title, text)))
     battery.warn(battery.check(house(cam="15", phone="10"), ["house", "phone"]))
     assert ("Low battery", "Battery low: Backyard wide 15%. Change or charge it soon.") in sent
-    assert ("Charge your phone", "Phone battery low: Adam Mobile 10%. Put it on charge.") in sent
+    assert ("Charge your phone", "Phone battery low: Alex Mobile 10%. Put it on charge.") in sent
 
 
 def test_threshold_ignore_and_the_spoken_report():
@@ -73,4 +73,4 @@ def test_threshold_ignore_and_the_spoken_report():
     assert "Back door" not in {b["name"] for b in battery.scan(house())}
     store.put(battery.LOW, 20)
     text = battery.report(house(cam="12"))
-    assert text.startswith("Low: Adam Mobile 8%; Backyard wide 12%.") and "alarm panel" in text
+    assert text.startswith("Low: Alex Mobile 8%; Backyard wide 12%.") and "alarm panel" in text

@@ -17,7 +17,7 @@ Minimal use:
 
     from ghost_agent import GhostAgent
 
-    agent = GhostAgent("http://192.168.80.244:8780", name="Office PC", kind="desktop")
+    agent = GhostAgent("http://192.168.1.10:8780", name="Office PC", kind="desktop")
     agent.pair_if_needed()                     # asks for the code on first run
 
     @agent.capability("open_app", "Open an application on this PC by name",

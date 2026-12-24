@@ -1,6 +1,6 @@
 """The evening home summary: one message to the owner's phone with how the day went at home.
 
-  "Today: Hayley got home at 3:42 pm. Cameras saw Zoey. A parcel was left at 11:10 am.
+  "Today: Jane got home at 3:42 pm. Cameras saw Mia. A parcel was left at 11:10 am.
    Now: alarm off, both home. 1 battery low: Master Sensor 18%."
 
 Sent once a day at daily_summary_time (default 20:30, house time); daily_summary = off turns it off.

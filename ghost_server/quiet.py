@@ -230,7 +230,7 @@ def is_favourite(who: str) -> bool:
         return False
     for f in favourites():
         fl = f.lower()
-        # "Hayley" matches "Hayley's phone" / "Hayley Smith"; whole words only
+        # "Jane" matches "Jane's phone" / "Jane Smith"; whole words only
         if re.search(rf"\b{re.escape(fl)}\b", w) or re.search(rf"\b{re.escape(w)}\b", fl):
             return True
     return False

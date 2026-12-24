@@ -27,7 +27,7 @@ from . import cameras, store
 
 ENABLED = "frigate_enabled"
 URL = "frigate_url"
-PLATES = "frigate_plates"              # "Adam's car = ABC123" lines
+PLATES = "frigate_plates"              # "Alex's car = ABC123" lines
 MAP = "frigate_cameras"                # {frigate camera name: Ghost camera name}
 EXCLUDE = "frigate_exclude"            # cameras Frigate never gets (comma-separated names); Guard watches them itself
 NO_AUDIO = "frigate_no_audio"         # cameras whose microphone Frigate shouldn't listen to (comma-separated names)
@@ -55,7 +55,7 @@ def base_url() -> str:
 
 
 def plates() -> dict[str, list[str]]:
-    """{"Adam's car": ["ABC123"]} from the admin page's lines."""
+    """{"Alex's car": ["ABC123"]} from the admin page's lines."""
     out: dict[str, list[str]] = {}
     for line in str(store.get(PLATES) or "").splitlines():
         name, _, plate = line.partition("=")
@@ -70,7 +70,7 @@ def save_plates(text: str) -> None:
     for l in lines:
         name, _, plate = l.partition("=")
         if not name.strip() or not _PLATE.match(re.sub(r"\s+", "", plate.strip().upper())):
-            raise ValueError(f"Couldn't read {l!r}: write it as  Name = PLATE  (e.g.  Adam's car = ABC123)")
+            raise ValueError(f"Couldn't read {l!r}: write it as  Name = PLATE  (e.g.  Alex's car = ABC123)")
     store.put(PLATES, "\n".join(lines))
 
 
@@ -100,7 +100,7 @@ def for_frigate(url: str) -> str:
 
 def managed(cams: list | None = None) -> dict:
     """The parts of Frigate's config Ghost looks after. Everything else (zones, masks, motion
-    settings, users) is Adam's, set on Frigate's page, and is kept when Ghost sends an update."""
+    settings, users) is Alex's, set on Frigate's page, and is kept when Ghost sends an update."""
     from . import camera_rtc
     cams = cams if cams is not None else cameras.all_cameras()
     cfg_cams, names = {}, {}
@@ -156,7 +156,7 @@ def _merge(old: dict, new: dict) -> dict:
 
 
 def build(existing_yaml: str = "", cams: list | None = None) -> tuple[str, dict]:
-    """→ (Frigate config YAML, {frigate camera: Ghost camera}). Keeps Adam's own settings."""
+    """→ (Frigate config YAML, {frigate camera: Ghost camera}). Keeps Alex's own settings."""
     import yaml
     try:
         old = yaml.safe_load(existing_yaml or "") or {}

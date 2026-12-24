@@ -3,7 +3,7 @@ import pytest
 from ghost_server import firewatch, store
 from ghost_server.tools import Ctx, TOOLS, load
 
-HOME = (-37.5774, 144.7261)            # Sunbury
+HOME = (-36.8774, 145.1261)            # Richmond
 
 
 def feat(kind, lat, lon, **props):
@@ -20,17 +20,17 @@ def warning(lat, lon, level, event="Bushfire", poly=None, **props):
                            "cap": {"event": event}, **props}}
 
 
-# a square around Sunbury, about 11 km across
-AROUND_HOME = [[144.66, -37.63], [144.79, -37.63], [144.79, -37.52], [144.66, -37.52], [144.66, -37.63]]
+# a square around Richmond, about 11 km across
+AROUND_HOME = [[145.06, -36.93], [145.19, -36.93], [145.19, -36.82], [145.06, -36.82], [145.06, -36.93]]
 
 FEED = [
-    feat("incident", -37.53, 144.68, id=1, category1="Fire", category2="Grass Fire", location="Diggers Rest",
+    feat("incident", -36.83, 145.08, id=1, category1="Fire", category2="Grass Fire", location="Miners Rest",
          status="Going", sizeFmt="4 Ha."),
-    feat("incident", -37.60, 144.75, id=2, category1="Planned Burn", category2="Planned Burn", location="Jacksons Hill"),
-    feat("incident", -37.58, 144.74, id=3, category1="Tree Down", category2="Tree Down", location="Main St"),
+    feat("incident", -36.90, 145.15, id=2, category1="Planned Burn", category2="Planned Burn", location="Windmill Hill"),
+    feat("incident", -36.88, 145.14, id=3, category1="Tree Down", category2="Tree Down", location="Main St"),
     feat("incident", -36.0, 146.0, id=4, category1="Fire", category2="Bushfire", location="Far away"),
-    warning(-37.70, 144.60, "Watch and Act", id=10, location="Melton South"),
-    warning(-37.90, 145.50, "Advice", event="Riverine Flood", id=11, location="Yarra Junction"),
+    warning(-37.00, 145.00, "Watch and Act", id=10, location="Melton South"),
+    warning(-37.20, 145.90, "Advice", event="Riverine Flood", id=11, location="Yarra Junction"),
     {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [AROUND_HOME]},
      "properties": {"feedType": "burn-area", "category1": "Burn Area", "location": "Old burn"}},
 ]
@@ -45,10 +45,10 @@ def env(tmp_path, monkeypatch):
 
 
 def test_geometry_helpers():
-    assert firewatch.distance_km(HOME, (-37.8136, 144.9631)) == pytest.approx(33, abs=2)   # Sunbury → Melbourne CBD
-    assert firewatch.direction(HOME, (-37.8136, 144.9631)) == "south-east"
+    assert firewatch.distance_km(HOME, (-37.1136, 145.3631)) == pytest.approx(33, abs=2)   # Richmond → Melbourne CBD
+    assert firewatch.direction(HOME, (-37.1136, 145.3631)) == "south-east"
     assert firewatch.inside({"type": "Polygon", "coordinates": [AROUND_HOME]}, HOME)
-    assert not firewatch.inside({"type": "Polygon", "coordinates": [AROUND_HOME]}, (-37.9, 145.0))
+    assert not firewatch.inside({"type": "Polygon", "coordinates": [AROUND_HOME]}, (-37.2, 145.4))
 
 
 def test_items_near_keeps_fires_and_warnings_drops_noise(env):
@@ -74,12 +74,12 @@ def test_warning_area_covering_home_counts_even_beyond_radius(env):
 def test_summary_reads_out_and_points_to_official_source(env):
     text = firewatch.summary(20)
     assert "Watch and Act: Bushfire at Melton South" in text
-    assert "Grass Fire at Diggers Rest" in text and "status going" in text
+    assert "Grass Fire at Miners Rest" in text and "status going" in text
     assert "planned burn" in text and "VicEmergency" in text
 
 
 def test_flood_warning_named_by_its_event(env):
-    flood = warning(-37.58, 144.73, "Advice", event="Riverine Flood", id=12, location="Jacksons Creek")
+    flood = warning(-36.88, 145.13, "Advice", event="Riverine Flood", id=12, location="Stony Creek")
     flood["properties"]["category2"] = "Met"
     item = firewatch.items_near(20, feats=[flood], at=HOME)[0]
     assert item["what"] == "Riverine Flood" and not item["fire"]
@@ -98,18 +98,18 @@ def test_alerts_are_announced_once_and_again_when_escalated(env, monkeypatch):
     assert len(urgent) == 1 and "Watch and Act" in urgent[0]["text"]
     assert all(m["type"] == "notify" and "safety" not in m for m in msgs)  # notifications only, never read out
     assert urgent[0]["title"].startswith("⚠ VicEmergency")
-    assert len(calm) == 1 and "Diggers Rest" in calm[0]["text"]          # the nearby grass fire, not urgent
-    assert not any("Jacksons Hill" in m["text"] for m in msgs)            # planned burns are never announced
+    assert len(calm) == 1 and "Miners Rest" in calm[0]["text"]          # the nearby grass fire, not urgent
+    assert not any("Windmill Hill" in m["text"] for m in msgs)            # planned burns are never announced
     assert firewatch.check_once(now=1300) == []                           # nothing new → silence
     escalated = [dict(f) for f in FEED]
-    escalated[4] = warning(-37.70, 144.60, "Emergency Warning", id=10, location="Melton South")
+    escalated[4] = warning(-37.00, 145.00, "Emergency Warning", id=10, location="Melton South")
     monkeypatch.setattr(firewatch, "fetch", lambda max_age=120: escalated)
     again = firewatch.check_once(now=1600)
     assert len(again) == 1 and again[0]["urgent"] and "Emergency Warning" in again[0]["text"]
 
 
 def test_fires_beyond_alert_distance_are_not_announced_but_listed(env, monkeypatch):
-    fire = feat("incident", -37.40, 144.55, id=30, category1="Fire", category2="Scrub Fire", location="Gisborne South")
+    fire = feat("incident", -36.70, 144.95, id=30, category1="Fire", category2="Scrub Fire", location="Gisborne South")
     monkeypatch.setattr(firewatch, "fetch", lambda max_age=120: [fire])
     assert firewatch.items_near(30)                    # ~25 km away: listed when asked
     assert firewatch.check_once(now=1) == []           # but not announced on its own
@@ -123,14 +123,14 @@ def test_old_seen_items_are_forgotten(env):
 
 def test_home_setting_overrides_city(tmp_path, monkeypatch):
     store.init(tmp_path / "home.db")
-    store.put("fire_home", "-37.6, 144.7")
-    assert firewatch.home() == (-37.6, 144.7)
+    store.put("fire_home", "-36.9, 145.1")
+    assert firewatch.home() == (-36.9, 145.1)
 
 
 def test_tools(env):
     load()
     out = TOOLS["fires_near_me"].handler({"radius_km": 20, "fires_only": True}, Ctx())
-    assert "Diggers Rest" in out and "Yarra" not in out
+    assert "Miners Rest" in out and "Yarra" not in out
     off = TOOLS["fire_alerts"].handler({"on": False}, Ctx())
     assert "off" in off and store.get("fire_alerts") is False
     on = TOOLS["fire_alerts"].handler({"on": True, "radius_km": 30}, Ctx())
@@ -162,20 +162,20 @@ def test_home_status_survives_feeds_being_down(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("offline")
     monkeypatch.setattr(firewatch, "fetch_fdr", boom)
-    monkeypatch.setattr(firewatch, "home", lambda: (-37.58, 144.73))
+    monkeypatch.setattr(firewatch, "home", lambda: (-36.88, 145.13))
     monkeypatch.setattr(firewatch, "items_near", boom)
     out = firewatch.home_status()
     assert out["rating"] == "" and out["total_fire_ban"] is False and "near" not in out
 
 
 def test_flood_incidents_near_home_are_reported(env, monkeypatch):
-    flood = feat("incident", -37.59, 144.73, id=40, category1="Flooding", category2="Flash Flooding",
-                 location="Jacksons Creek")
-    storm = feat("incident", -37.59, 144.73, id=41, category1="Storm", category2="Building Damage", location="Elm St")
+    flood = feat("incident", -36.89, 145.13, id=40, category1="Flooding", category2="Flash Flooding",
+                 location="Stony Creek")
+    storm = feat("incident", -36.89, 145.13, id=41, category1="Storm", category2="Building Damage", location="Elm St")
     monkeypatch.setattr(firewatch, "fetch", lambda max_age=120: [flood, storm])
     items = firewatch.items_near(5, at=HOME)
     assert [i["id"] for i in items] == ["incident:40"] and items[0]["flood"] and not items[0]["fire"]
-    assert "flood incident" in firewatch.summary(5) and "Jacksons Creek" in firewatch.summary(5)
+    assert "flood incident" in firewatch.summary(5) and "Stony Creek" in firewatch.summary(5)
     msgs = firewatch.check_once(now=5000)
     assert len(msgs) == 1 and msgs[0]["text"].startswith("Flooding nearby.")
     assert firewatch.summary(5, fires_only=True).startswith("No fires")

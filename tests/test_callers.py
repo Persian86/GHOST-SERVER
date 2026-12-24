@@ -1,20 +1,20 @@
-"""Call buttons: Zoey's caller opens Zoey Camera on the tablets."""
+"""Call buttons: Mia's caller opens Mia Camera on the tablets."""
 import pytest
 
 from ghost_server import callers, cameras, store
 
-ZOEY = cameras.Cam("camera.zoey", "Zoey Camera", "ha")
-E = "alarm_control_panel.zoey_bedrrom_zoey_caller"
+MIA = cameras.Cam("camera.mia", "Mia Camera", "ha")
+E = "alarm_control_panel.mia_bedroom_mia_caller"
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     store.init(tmp_path / "c.db")
-    store.put(callers.SETTING, f"{E} = Zoey Camera = Zoey's calling from her room")
+    store.put(callers.SETTING, f"{E} = Mia Camera = Mia's calling from her room")
     callers._last.clear()
     callers._fired.clear()
     sent, timers = [], []
-    monkeypatch.setattr(callers.cameras, "find", lambda name, cams=None: [ZOEY] if "zoey" in name.lower() else [])
+    monkeypatch.setattr(callers.cameras, "find", lambda name, cams=None: [MIA] if "mia" in name.lower() else [])
     monkeypatch.setattr(callers.cameras, "snapshot", lambda cam, timeout=8: b"jpeg")
     from ghost_server import door
     monkeypatch.setattr(door, "deliver", lambda text, cam, jpeg=b"", urgent=False, kind="": sent.append((text, cam.name, urgent)))
@@ -25,8 +25,8 @@ def env(tmp_path, monkeypatch):
 def test_a_press_opens_the_camera_and_says_who(env):
     sent, timers = env
     assert callers.check({E: "disarmed"}, 100) == []           # first look: just remember
-    assert callers.check({E: "triggered"}, 102) == ["Zoey's calling from her room"]
-    assert sent == [("Zoey's calling from her room", "Zoey Camera", True)]
+    assert callers.check({E: "triggered"}, 102) == ["Mia's calling from her room"]
+    assert sent == [("Mia's calling from her room", "Mia Camera", True)]
     assert timers and timers[0][0] == callers.RESET_AFTER        # reset for the next press
 
 
@@ -52,6 +52,6 @@ def test_reset_only_touches_listed_callers(env, monkeypatch):
 
 
 def test_rules_are_read_from_simple_lines(env):
-    store.put(callers.SETTING, f"{E} = Zoey Camera\nnot a rule\nevent.kitchen_button = Kitchen = Kitchen button")
+    store.put(callers.SETTING, f"{E} = Mia Camera\nnot a rule\nevent.kitchen_button = Kitchen = Kitchen button")
     assert [(r["entity"], r["camera"], r["say"]) for r in callers.rules()] == [
-        (E, "Zoey Camera", ""), ("event.kitchen_button", "Kitchen", "Kitchen button")]
+        (E, "Mia Camera", ""), ("event.kitchen_button", "Kitchen", "Kitchen button")]

@@ -55,11 +55,11 @@ def resolve_weather_location(city: str) -> dict | None:
     response.raise_for_status()
     results = response.json().get("results", [])
     if len(parts) == 1:
-        # A bare name ("Sunbury") means the one at home, not the biggest one in the world
-        # (Sunbury-on-Thames, Sunbury PA): the household's country first, nearest home first.
+        # A bare name ("Richmond") means the one at home, not the biggest one in the world
+        # (Richmond-upon-Thames, Richmond PA): the household's country first, nearest home first.
         results = _nearest_home_first(results)
     for loc in results:
-        # Do not silently accept a prefix match such as Sunbury-on-Thames for Sunbury.
+        # Do not silently accept a prefix match such as Richmond-upon-Thames for Richmond.
         if len(parts) > 1 and _normal(loc.get("name", "")) != _normal(town) and not (
                 town.isdigit() and town in loc.get("postcodes", [])):
             continue

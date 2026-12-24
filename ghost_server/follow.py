@@ -29,8 +29,8 @@ def _ha_speakers() -> list[dict]:
 
 
 def _by_ha_area(room: str, speakers: list[dict], ha: list[dict]) -> dict | None:
-    """The Spotify speaker whose Echo sits in this room in Home Assistant ("adam's 2nd Echo" in the
-    Kitchen area), so names like "adam's Echo" still land in the right room."""
+    """The Spotify speaker whose Echo sits in this room in Home Assistant ("alex's 2nd Echo" in the
+    Kitchen area), so names like "alex's Echo" still land in the right room."""
     names = {_norm_name(x.get("name")) for x in ha if str(x.get("area") or "").strip().lower() == room.strip().lower()}
     hits = [s for s in speakers if _norm_name(s["name"]) in names]
     if len(hits) > 1:                       # an Echo and a Fire TV in one room: the Echo plays music
@@ -58,7 +58,7 @@ def speaker_for(room: str, speakers: list[dict]) -> dict | None:
     full = [s for s in speakers if want and want <= _words(s["name"])]
     if full:
         return min(full, key=lambda s: len(s["name"]))
-    # "Zoey Bedroom" ↔ "Zoey's Echo Dot", "Master Bedroom" ↔ "Bedroom Echo": the room's words in
+    # "Mia Bedroom" ↔ "Mia's Echo Dot", "Master Bedroom" ↔ "Bedroom Echo": the room's words in
     # order (the first is usually the most particular), taking one only if a single speaker has it
     order = [w for w in re.sub(r"[^a-z0-9 ]+", " ", room.lower().replace("'s", "")).split() if w in want]
     for word in order:

@@ -4,7 +4,7 @@ The server decides what today is (Halloween, Christmas, Easter, a family birthda
 season) and every app gets {"type": "theme", ...} on connect and when it changes. The apps tint
 their accent colours, put an accessory on Ghost (a witch's hat, a Santa hat, bunny ears, a party
 hat…), let something gently fall across the screen (bats, snow, hearts, eggs, confetti, leaves)
-and change the greeting ("Happy Halloween, Adam").
+and change the greeting ("Happy Halloween, Alex").
 
 Admin page → Brain & keys → Seasonal themes: Automatic / Off / preview any theme, which holidays
 count, family birthdays, and the hemisphere for the seasons (southern by default — Melbourne).
@@ -94,7 +94,7 @@ def _nth_sunday(year: int, month: int, n: int) -> dt.date:
 
 
 def birthdays() -> list[tuple[str, int, int]]:
-    """'Adam 14/03, Hayley 2/7' → [(name, day, month)] (Australian day/month)."""
+    """'Alex 14/03, Jane 2/7' → [(name, day, month)] (Australian day/month)."""
     out = []
     for part in re.split(r"[,;\n]+", str(store.get("theme_birthdays") or "")):
         m = re.match(r"\s*(.+?)\s+(\d{1,2})[/.-](\d{1,2})\s*$", part)
