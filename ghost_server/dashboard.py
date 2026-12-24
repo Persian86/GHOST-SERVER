@@ -5,8 +5,9 @@ POST /api/v1/home/switch      {entity_id, action: on|off|toggle} for a tile
 
 Slow things (weather, calendar, news) are cached; Home Assistant states are read
 live each time so the tiles show the house as it is now. Tiles only switch
-harmless things (lights, switches, fans, scenes…). Locks, alarms, garage doors
-and covers are shown but never operated from the tablet.
+harmless things (lights, switches, fans, scenes…). Heaters and aircon can be pinned as
+favourites and set within the unit's own limits. Locks, alarms, garage doors and covers
+are shown but never operated from the tablet.
 """
 from __future__ import annotations
 
@@ -173,9 +174,25 @@ def _tile(s: dict) -> dict:
     return {"entity_id": eid, "domain": domain, "name": a.get("friendly_name") or eid,
             "state": s.get("state"), "detail": _describe(s).split(": ", 1)[-1],
             "switchable": domain in SWITCHABLE,
+            **({"climate": _climate(a)} if domain == "climate" else {}),
             **({"brightness": round(int(bri) * 100 / 255)} if domain == "light" and bri is not None else {}),
             **({"dimmable": True} if domain == "light" and (bri is not None or "brightness" in
                                                             str(a.get("supported_color_modes", ""))) else {})}
+
+
+def _number(v, fallback=None):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _climate(a: dict) -> dict:
+    """What a heater or aircon can do. No target when the unit has none to set (off, or a high/low pair)."""
+    return {"current": _number(a.get("current_temperature")), "target": _number(a.get("temperature")),
+            "min": _number(a.get("min_temp"), 7.0), "max": _number(a.get("max_temp"), 35.0),
+            "step": max(_number(a.get("target_temp_step"), 1.0), 0.5),
+            "modes": [str(m) for m in a.get("hvac_modes") or []]}
 
 
 def home_tiles() -> dict:
@@ -198,7 +215,7 @@ def home_tiles() -> dict:
 
 
 def entities() -> dict:
-    """Everything a phone can pin as a favourite: lights, switches, fans, scenes, scripts, media
+    """Everything that can be pinned as a favourite: lights, switches, fans, scenes, scripts, media, heaters and aircon
     (never locks, alarms or doors — those stay voice-and-confirm only)."""
     if not store.get("ha_token"):
         return {"connected": False, "entities": []}
@@ -206,7 +223,7 @@ def entities() -> dict:
     out = []
     for s in _req("GET", "/api/states").json():
         eid = s["entity_id"]
-        if eid.split(".")[0] in SWITCHABLE and s.get("state") not in ("unavailable",) \
+        if eid.split(".")[0] in SWITCHABLE | {"climate"} and s.get("state") not in ("unavailable",) \
                 and not eid.endswith(("_led", "_indicator")):
             out.append(_tile(s))
     out.sort(key=lambda t: (t["domain"], t["name"].lower()))
@@ -234,9 +251,39 @@ def all_lights_off() -> dict:
     return {"ok": True, "turned_off": len(on)}
 
 
+def _set_climate(entity_id: str, action: str) -> dict:
+    """on, off, toggle, mode:heat or temp:21.5. Modes and temperatures the unit doesn't have are refused."""
+    from .tools.home import _call, _req
+    now = _req("GET", f"/api/states/{entity_id}").json()
+    can = _climate(now.get("attributes", {}))
+    running = now.get("state") not in ("off", "unavailable", "unknown", None)
+    if m := re.fullmatch(r"temp:(\d{1,2}(?:\.\d)?)", action):
+        want = float(m.group(1))
+        if not can["min"] <= want <= can["max"]:
+            return {"ok": False, "error": f"It only goes from {can['min']:g}° to {can['max']:g}°"}
+        service, data = "set_temperature", {"temperature": want}
+    elif m := re.fullmatch(r"mode:([a-z_]+)", action):
+        if m.group(1) not in can["modes"]:
+            return {"ok": False, "error": "It doesn't have that mode"}
+        service, data = "set_hvac_mode", {"hvac_mode": m.group(1)}
+    elif action == "off" or (action != "on" and running):
+        service, data = ("set_hvac_mode", {"hvac_mode": "off"}) if "off" in can["modes"] else ("turn_off", {})
+    else:
+        # One way to run it: use that. Otherwise the unit picks (its last mode, or automatic).
+        ways = [x for x in can["modes"] if x != "off"]
+        service, data = ("set_hvac_mode", {"hvac_mode": ways[0]}) if len(ways) == 1 else ("turn_on", {})
+    code = _call("climate", service, {"entity_id": entity_id, **data})
+    if code >= 300:
+        return {"ok": False, "error": f"Home Assistant said HTTP {code}"}
+    time.sleep(0.4)
+    return {"ok": True, "tile": _tile(_req("GET", f"/api/states/{entity_id}").json())}
+
+
 def switch(entity_id: str, action: str) -> dict:
     from .tools.home import _call, _req
     domain = entity_id.split(".")[0]
+    if domain == "climate":
+        return _set_climate(entity_id, action or "")
     if domain not in SWITCHABLE:
         return {"ok": False, "error": f"{domain} can't be switched from the tablet"}
     m = re.fullmatch(r"dim:(\d{1,3})", action or "")
