@@ -1,0 +1,13 @@
+name: Family map look (temporary)
+on: {push: {branches: [look/family]}}
+permissions: {contents: read}
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements.txt pytest pillow playwright && playwright install --with-deps chromium >/dev/null
+      - run: python look.py
