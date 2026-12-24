@@ -216,6 +216,21 @@ def show_doorbell(args: dict, ctx: Ctx) -> str:
     return show_camera({"camera": cam.id, "device": args.get("device") or ""}, ctx)
 
 
+@tool("speak_at_door", """SAY something out loud to the person at the front door, through the doorbell's speaker: 'tell
+them I'm coming', 'ask them to leave it on the mat', 'say I'll be a minute'. message = the exact words the visitor should
+hear, spoken to them ('I'll be there in a minute'), not a description. Only when the user asks for it. Never mention
+whether anyone is home, or read out codes, names or private details unless the user said those exact words.""",
+      {"type": "OBJECT", "properties": {
+          "message": {"type": "STRING", "description": "The words to say to the visitor"}}, "required": ["message"]})
+def speak_at_door(args: dict, ctx: Ctx) -> str:
+    from .. import door_talk
+    try:
+        door_talk.say(str(args.get("message") or ""))
+    except door_talk.DoorError as e:
+        return str(e)
+    return "Sent to the doorbell's speaker."
+
+
 @tool("ring_doorbell", """RING the doorbell on purpose — ONLY when the user explicitly says 'ring the doorbell' or
 'test the doorbell'. It does what a real press does: takes a picture at the front door and announces it on the
 speakers and tablets. Never use this to show or check the doorbell (that's show_doorbell).""",

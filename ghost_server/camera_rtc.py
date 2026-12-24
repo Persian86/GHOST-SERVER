@@ -98,6 +98,10 @@ def validate_offer(offer):
         raise CameraRTCError('Invalid receive-only camera offer.')
 
 
+def stream_name(url):
+    return 'ghost_' + hashlib.sha256(url.encode()).hexdigest()[:24]
+
+
 async def answer(cam, offer, quality='preview', client_factory=None):
     if store.get('camera_webrtc_enabled') is not True:
         raise CameraRTCError('Direct camera playback is not enabled.')
@@ -106,7 +110,7 @@ async def answer(cam, offer, quality='preview', client_factory=None):
     if not url:
         raise CameraRTCError('Add a direct stream for this camera in Ghost Server settings.')
     base = relay_url()
-    name = 'ghost_' + hashlib.sha256(url.encode()).hexdigest()[:24]
+    name = stream_name(url)
     loop = asyncio.get_running_loop()
     lock = _locks.setdefault(loop, asyncio.Lock())
     factory = client_factory or httpx.AsyncClient
