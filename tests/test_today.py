@@ -91,7 +91,10 @@ def test_tablets_get_a_fresh_link_for_the_seen_today_button(tmp_path, monkeypatc
         r = TestClient(appmod.app).get("/api/v1/today")
         body = r.json()
         assert r.status_code == 200 and body["path"].startswith("/cam/today-")
-        assert body["summary"].startswith("Nothing to report today")
+        assert body["summary"].startswith("Nothing to report today") and body["items"] == []
+        monkeypatch.setattr(today, "gather", lambda now=None: [{"at": 5.0, "kind": "parcel", "icon": "x", "text": "Parcel left", "pic": "f-1"}] * 40)
+        body = TestClient(appmod.app).get("/api/v1/today").json()
+        assert len(body["items"]) == 30 and body["items"][0] == {"at": 5.0, "kind": "parcel", "text": "Parcel left"}
     finally:
         appmod.app.dependency_overrides.clear()
 

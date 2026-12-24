@@ -996,13 +996,6 @@ async def cameras_view(body: dict, dev: dict = Depends(device_auth)):
             "count": len(cams)}
 
 
-@app.get("/api/v1/door")
-async def door_status(dev: dict = Depends(device_auth)):
-    """What a doorbell pop-up can do: talk, hear, and the doorbell's own quick replies."""
-    from . import door_talk
-    return await asyncio.to_thread(door_talk.status)
-
-
 async def _at_door(dev: dict, work, *args):
     from . import door_talk
     try:

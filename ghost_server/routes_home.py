@@ -66,7 +66,8 @@ async def seen_today_link(dev: dict = Depends(device_auth)):
     """A tablet's "Seen today" button: a fresh one-hour link to the timeline page, plus the spoken summary."""
     from . import today
     items = await asyncio.to_thread(today.gather)
-    return {"path": "/cam/" + today.issue(), "summary": today.summary(items)}
+    return {"path": "/cam/" + today.issue(), "summary": today.summary(items),
+            "items": [{"at": i["at"], "kind": i["kind"], "text": i["text"]} for i in items[:30]]}
 
 
 @router.get("/admin/api/alarm")
@@ -453,9 +454,11 @@ async def faces_identify(body: dict, dev: dict = Depends(device_auth)):
 # ── front door ───────────────────────────────────────────────────────────────
 @router.get("/api/v1/door")
 def door_history(limit: int = 20, dev: dict = Depends(device_auth)):
-    """Who came to the door lately: [{at, camera, summary, picture, kind}] newest first."""
+    """Who came to the door lately: [{at, camera, summary, picture, kind}] newest first, and what a doorbell
+    pop-up can do there: {camera, talk, hear, replies}."""
+    from . import door_talk
     st = door.status()
-    return {"items": door.history(max(1, min(int(limit), 60))), "cameras": st["cameras"], "bells": st["bells"]}
+    return {**door_talk.status(), "items": door.history(max(1, min(int(limit), 60))), "cameras": st["cameras"], "bells": st["bells"]}
 
 
 # ── meal planner ─────────────────────────────────────────────────────────────

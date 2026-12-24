@@ -98,3 +98,29 @@ def test_only_this_machine_collects_the_sound(door):
     for route in (("POST", "/api/v1/door/talk"), ("POST", "/api/v1/door/say")):
         assert route not in access.PUBLIC_ROUTES
     assert "speak_at_door" not in access.PUBLIC_TOOLS | access.HOUSEHOLD_TOOLS
+
+
+def test_the_app_answers_with_what_the_doorbell_can_do_and_who_came(door):
+    from ghost_server import app as appmod
+    appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "Kitchen", "kind": "tablet"}
+    try:
+        got = TestClient(appmod.app).get("/api/v1/door").json()
+        assert got["talk"] is True and got["camera"] == "Front Door" and got["hear"] is True and "replies" in got
+        assert got["items"] == [] and "bells" in got
+    finally:
+        appmod.app.dependency_overrides.clear()
+
+
+def test_no_address_is_answered_twice():
+    """A second function at the same address is never reached, so it fails without a word."""
+    import re
+    from collections import Counter
+    from pathlib import Path
+    seen = Counter()
+    for f in (Path(__file__).parents[1] / "ghost_server").rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        prefix = re.search(r'APIRouter\([^)]*prefix="([^"]+)"', text)
+        for how, path in re.findall(r'^@(?:app|router)\.(get|post|put|delete|patch)\(\s*"([^"]*)"', text, re.M):
+            seen[how, (prefix[1] if prefix else "") + re.sub(r"\{(\w+)[^}]*\}", "{}", path)] += 1
+    assert len(seen) > 100
+    assert [k for k, n in seen.items() if n > 1] == []
