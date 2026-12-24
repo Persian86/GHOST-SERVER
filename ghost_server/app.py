@@ -789,6 +789,20 @@ async def dashboard_ep(partial: bool = False, dev: dict = Depends(device_auth)):
     return await asyncio.to_thread(dashboard.build, partial)
 
 
+@app.get("/api/v1/weather")
+async def weather_page_ep(dev: dict = Depends(device_auth)):
+    """Everything for the apps' Weather page."""
+    from . import weather_page
+    return await asyncio.to_thread(weather_page.page)
+
+
+@app.get("/api/v1/news")
+async def news_page_ep(section: str = "top", dev: dict = Depends(device_auth)):
+    """One section of the apps' News page (news_feed.SECTIONS)."""
+    from . import news_feed
+    return await asyncio.to_thread(news_feed.section, section)
+
+
 @app.get("/api/v1/house-health")
 async def house_health(fresh: bool = False, dev: dict = Depends(device_auth)):
     """Is everything working? For the apps' Health page. ?fresh=1 checks again, at most every ten seconds."""
@@ -1485,6 +1499,8 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
     if set(changed) & {"gnews_api_key", "news_country", "city"}:
         with dashboard._lock:
             dashboard._cache.pop("headlines", None)
+        from . import news_feed
+        news_feed.forget()
     if "handoff_enabled" in changed:
         from . import handoff
         handoff.clear()
