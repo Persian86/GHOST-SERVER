@@ -325,8 +325,10 @@ async def lists_get(dev: dict = Depends(device_auth)):
 
 @router.post("/api/v1/lists")
 async def lists_add(body: dict, dev: dict = Depends(device_auth)):
+    """{list, items: ["paint and brushes"]} keeps each one whole; {list, text} is split at commas and "and"."""
     added = await asyncio.to_thread(household.add_items, str(body.get("list") or "shopping"),
-                                    str(body.get("text") or ""), str(body.get("by") or dev["name"]))
+                                    [str(i) for i in body["items"]][:100] if isinstance(body.get("items"), list) else str(body.get("text") or ""),
+                                    str(body.get("by") or dev["name"]))
     return {"added": added}
 
 
