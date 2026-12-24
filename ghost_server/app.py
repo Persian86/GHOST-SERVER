@@ -996,6 +996,75 @@ async def cameras_view(body: dict, dev: dict = Depends(device_auth)):
             "count": len(cams)}
 
 
+@app.get("/api/v1/door")
+async def door_status(dev: dict = Depends(device_auth)):
+    """What a doorbell pop-up can do: talk, hear, and the doorbell's own quick replies."""
+    from . import door_talk
+    return await asyncio.to_thread(door_talk.status)
+
+
+async def _at_door(dev: dict, work, *args):
+    from . import door_talk
+    try:
+        got = await asyncio.to_thread(work, *args)
+    except door_talk.DoorError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't do that at the door ({type(e).__name__}).")
+    store.add_event(dev["id"], "door_talk", {"by": dev["name"]})           # that it happened, never what was said
+    return {"ok": True, "seconds": got or 0}
+
+
+@app.post("/api/v1/door/talk")
+async def door_talk_now(request: Request, dev: dict = Depends(device_auth)):
+    """A short WAV recording, said through the doorbell."""
+    from . import door_talk
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > door_talk.MAX_BYTES:
+            raise HTTPException(413, f"Keep it under {door_talk.MOST_SECONDS} seconds.")
+    return await _at_door(dev, lambda: door_talk.play(door_talk.door_camera(), door_talk.to_alaw(bytes(body))))
+
+
+@app.post("/api/v1/door/say")
+async def door_say(body: dict, dev: dict = Depends(device_auth)):
+    """{text}: Ghost says it at the door. {reply}: one of the doorbell's own quick replies."""
+    from . import door_talk
+    if body.get("reply"):
+        return await _at_door(dev, door_talk.reply, str(body["reply"]))
+    return await _at_door(dev, door_talk.say, str(body.get("text") or ""))
+
+
+@app.get("/door-sound/{tok}")
+async def door_sound(tok: str, request: Request):
+    """The relay collecting what was said: once, and only from this machine."""
+    from fastapi.responses import StreamingResponse
+    from . import door_talk
+    from .away import via_tunnel
+    if not request.client or request.client.host not in ("127.0.0.1", "::1") or via_tunnel({k.lower(): v for k, v in request.headers.items()}):
+        raise HTTPException(404, "not found")
+    sound = door_talk.take(tok)
+    if sound is None:
+        raise HTTPException(404, "not found")
+    return StreamingResponse(door_talk.spoken(sound), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/cam/{tok}/sound/{i}")
+async def cam_sound(tok: str, i: int):
+    """What a camera hears, for as long as its link lasts (16 kHz, 16-bit, mono)."""
+    from fastapi.responses import StreamingResponse
+    from . import door_talk
+    cams = cameras.view(tok)
+    if cams is None or not 0 <= i < len(cams):
+        raise HTTPException(410, "expired")
+    try:
+        body = await door_talk.listen(cams[i], cameras.remaining(tok))
+    except door_talk.DoorError as e:
+        raise HTTPException(409, str(e))
+    return StreamingResponse(body, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/v1/people/map")
 async def people_map(dev: dict = Depends(device_auth)):
     """A live map link (/family/<token>) with everyone on it."""
