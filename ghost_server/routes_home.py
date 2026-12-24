@@ -97,7 +97,7 @@ def admin_away_get(_: bool = Depends(admin_auth)):
 
 @router.post("/admin/api/away")
 def admin_away_set(body: dict, _: bool = Depends(admin_auth)):
-    """{url?, devices?: "Adam Mobile", client_id?, client_secret?}"""
+    """{url?, devices?: "Alex Mobile", client_id?, client_secret?}"""
     import re as _re
     if "url" in body:
         u = str(body["url"] or "").strip().rstrip("/")

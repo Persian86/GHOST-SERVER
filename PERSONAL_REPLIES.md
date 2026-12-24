@@ -6,7 +6,7 @@ routines and conversation handoff are separate follow-up parts.
 After deploying the server update, open **People → Personal replies & vocabulary**.
 Existing people are available, or create a person without camera/voice enrolment.
 Set a preferred name, short/balanced/detailed replies, reply language and units.
-Add up to 30 one-line vocabulary hints, such as `Zoe → Zoey` or
+Add up to 30 one-line vocabulary hints, such as `Mya → Mia` or
 `parramata → Parramatta`. Save the person's form.
 
 In **Personal device assignments**, choose that person for their personal phone or

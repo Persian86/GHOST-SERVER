@@ -2,7 +2,7 @@
 
   • Doorbell press: any Home Assistant entity that changes when the bell is pressed
     (binary_sensor.front_door_visitor, event.doorbell_ring, a Reolink/UniFi/Ring "ding" sensor…).
-    Ghost grabs a picture, says who it is if Visual ID knows them ("It's Hayley at the front door"),
+    Ghost grabs a picture, says who it is if Visual ID knows them ("It's Jane at the front door"),
     otherwise describes them ("a courier with a parcel"). A press always gets through Do Not Disturb.
   • Visitors and deliveries without a press: the front-door camera is watched all the time with the
     same cheap motion check as camera watches (watcher.py); Claude only looks when the picture changes,

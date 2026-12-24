@@ -76,7 +76,7 @@ def test_a_family_car_frigate_knows_by_its_plate_is_not_a_visitor(env):
     _, said = env
     guard.save_settings({"vehicles": True})
     feed((ev("1000.0-ccc", "car", [600, 300, 900, 460], 1000, "new"), 1000),
-         (ev("1000.0-ccc", "car", [100, 300, 400, 460], 1006, stationary=True, sub_label=["Hayley's car", 0.95]), 1006))
+         (ev("1000.0-ccc", "car", [100, 300, 400, 460], 1006, stationary=True, sub_label=["Jane's car", 0.95]), 1006))
     assert said == []
 
 
@@ -93,7 +93,7 @@ def test_a_stranger_is_reported_after_face_recognition_had_its_chance(env):
 def test_someone_frigate_recognises_by_face_is_family(env):
     fake, said = env
     feed((ev("1000.0-p2", "person", [500, 200, 560, 330], 1000, "new"), 1000),
-         (ev("1000.0-p2", "person", [430, 210, 495, 350], 1001, sub_label=["Adam", 0.93]), 1001))
+         (ev("1000.0-p2", "person", [430, 210, 495, 350], 1001, sub_label=["Alex", 0.93]), 1001))
     guard.frigate_tick(1010, background=False)
     assert said == [] and guard._family_looks                # and today's clothes are remembered
     feed((ev("1000.0-p3", "person", [500, 200, 560, 330], 2000, "new"), 2000),   # later, facing away
@@ -127,10 +127,10 @@ def test_false_positives_and_cameras_guard_isnt_watching_are_ignored(env):
 
 
 # ── Frigate's camera setup ──────────────────────────────────────────────────
-def test_camera_setup_keeps_adams_zones_and_uses_the_direct_streams(env, monkeypatch):
+def test_camera_setup_keeps_the_owners_zones_and_uses_the_direct_streams(env, monkeypatch):
     store.put("camera_direct_streams", "Driveway = rtsp://u:p@10.0.0.5/sub")
     store.put("camera_main_streams", "Driveway = rtsp://u:p@10.0.0.5/main")
-    frigate.save_plates("Adam's car = abc 123")
+    frigate.save_plates("Alex's car = abc 123")
     old = yaml.safe_dump({"cameras": {"driveway": {"zones": {"drive": {"coordinates": "0,0,1,1"}}},
                                       "old_one": {"ffmpeg": {}}},
                           "auth": {"enabled": True}})
@@ -141,15 +141,15 @@ def test_camera_setup_keeps_adams_zones_and_uses_the_direct_streams(env, monkeyp
     assert cfg["cameras"]["driveway"]["ffmpeg"]["inputs"][0]["path"] == "rtsp://u:p@10.0.0.5/main"
     assert cfg["cameras"]["driveway"]["zones"] == {"drive": {"coordinates": "0,0,1,1"}}  # kept
     assert "old_one" not in cfg["cameras"] and cfg["auth"] == {"enabled": True}
-    assert cfg["lpr"]["known_plates"] == {"Adam's car": ["ABC123"]}
+    assert cfg["lpr"]["known_plates"] == {"Alex's car": ["ABC123"]}
     assert cfg["face_recognition"]["enabled"] and cfg["detectors"]["onnx"]["type"] == "onnx"
 
 
 def test_plates_must_be_name_equals_plate(env):
     with pytest.raises(ValueError):
         frigate.save_plates("just a plate")
-    frigate.save_plates("Hayley's car = XYZ-987\n")
-    assert frigate.plates() == {"Hayley's car": ["XYZ-987"]}
+    frigate.save_plates("Jane's car = XYZ-987\n")
+    assert frigate.plates() == {"Jane's car": ["XYZ-987"]}
 
 
 def test_only_a_plain_local_address_is_used(env):
@@ -189,15 +189,15 @@ def test_frigate_gets_the_camera_password_plain_and_only_the_gpu_detector(env):
 
 
 def test_a_camera_left_out_never_reaches_frigate_and_guard_keeps_watching_it(env):
-    store.put("camera_direct_streams", "Driveway = rtsp://u:p@10.0.0.5/sub\nZoey Camera = rtsp://u:p@10.0.0.6/sub")
-    zoey = cameras.Cam("camera.zoey", "Zoey Camera", "ha")
-    store.put(frigate.MAP, {"driveway": "Driveway", "zoey_camera": "Zoey Camera"})
-    old = yaml.safe_dump({"cameras": {"zoey_camera": {"ffmpeg": {}}, "driveway": {}}})
-    frigate.save_excluded("zoey camera")
-    text, names = frigate.build(old, [DRIVE, zoey])
-    assert "zoey_camera" not in yaml.safe_load(text)["cameras"] and names == {"driveway": "Driveway"}
+    store.put("camera_direct_streams", "Driveway = rtsp://u:p@10.0.0.5/sub\nMia Camera = rtsp://u:p@10.0.0.6/sub")
+    mia = cameras.Cam("camera.mia", "Mia Camera", "ha")
+    store.put(frigate.MAP, {"driveway": "Driveway", "mia_camera": "Mia Camera"})
+    old = yaml.safe_dump({"cameras": {"mia_camera": {"ffmpeg": {}}, "driveway": {}}})
+    frigate.save_excluded("mia camera")
+    text, names = frigate.build(old, [DRIVE, mia])
+    assert "mia_camera" not in yaml.safe_load(text)["cameras"] and names == {"driveway": "Driveway"}
     store.put(frigate.MAP, names)
     store.put(frigate.ENABLED, True)
     frigate._state.update(connected=True, last=__import__("time").time())
-    assert frigate.covers(DRIVE) and not frigate.covers(zoey)
+    assert frigate.covers(DRIVE) and not frigate.covers(mia)
     frigate._state.update(connected=False, last=0)

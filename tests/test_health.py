@@ -105,7 +105,7 @@ def test_cameras_are_not_judged_while_home_assistant_is_out(tmp_path, monkeypatc
 def test_tablets_and_screens_should_always_be_here_but_phones_leave_home(tmp_path):
     store.init(tmp_path / "h.db")
     now = time.time()
-    for i, (name, kind) in enumerate([("Kitchen tablet", "tablet"), ("Kitchen screen", "room"), ("Adam's phone", "phone")]):
+    for i, (name, kind) in enumerate([("Kitchen tablet", "tablet"), ("Kitchen screen", "room"), ("Alex's phone", "phone")]):
         store.x("INSERT INTO devices (id, name, kind, key_hash, created_at, last_seen) VALUES (?,?,?,?,?,?)",
                 (f"d{i}", name, kind, f"k{i}", now, now - 1200))
     assert set(health.outages(None, now, set()).values()) == {"Kitchen tablet", "Kitchen screen"}

@@ -28,7 +28,7 @@ server as usual. The new WebSocket route is `/api/v1/room-voice`, authenticated
 only by an Authorization Bearer device credential, never a URL query token.
 
 The firmware prototype supports **HTTP/WS on a private LAN IPv4 address only**,
-such as `http://192.168.80.244:8780`. It rejects public addresses and redirects.
+such as `http://192.168.1.10:8780`. It rejects public addresses and redirects.
 Audio and the device credential are not encrypted on that LAN transport. Use a
 trusted home network and do not expose this endpoint or the device to the
 internet. A server configured HTTPS-only rejects it; do not turn off that policy

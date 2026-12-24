@@ -408,13 +408,13 @@ def test_reply_audio_cap_allows_long_answers():
 
 def test_weather_card_is_small_and_complete():
     from ghost_server import cards
-    data = {"city": "Sunbury", "temp": 21, "desc": "Partly cloudy", "is_day": True,
+    data = {"city": "Richmond", "temp": 21, "desc": "Partly cloudy", "is_day": True,
             "days": [{"date": "2026-11-21", "max": 24, "min": 13, "desc": "Light rain", "rain": 60},
                      {"date": "2026-11-22", "max": 27, "min": 15, "desc": "Clear", "rain": 5},
                      {"date": "2026-11-23", "max": 19, "min": 11, "desc": "Thunderstorm", "rain": None},
                      {"date": "2026-11-24", "max": 20, "min": 10, "desc": "Clear", "rain": 0}]}
     card = cards.weather_card(data)
-    assert card["kind"] == "weather" and card["temp"] == 21 and card["city"] == "Sunbury"
+    assert card["kind"] == "weather" and card["temp"] == 21 and card["city"] == "Richmond"
     assert card["days"][0] == ["Sat", 24, 13, "Light rain", 60] and card["days"][2][4] == -1
     assert len(card["days"]) == 3
     assert len(json.dumps(card).encode()) <= cards.MAX_CARD_BYTES
@@ -429,7 +429,7 @@ def test_weather_tool_sends_a_card_to_continuous_screens(monkeypatch):
     monkeypatch.setattr(voice.tools, "declarations", lambda *args: [{"name": "weather"}])
     monkeypatch.setattr(voice.tools, "run", lambda name, args, ctx: "21 and partly cloudy")
     monkeypatch.setattr(voice.cards, "for_tool", lambda name, args, city: {
-        "type": "card", "kind": "weather", "city": "Sunbury", "temp": 21, "desc": "Sunny", "day": True, "days": []})
+        "type": "card", "kind": "weather", "city": "Richmond", "temp": 21, "desc": "Sunny", "day": True, "days": []})
 
     class WeatherCloud(ConversationCloud):
         async def receive(self):

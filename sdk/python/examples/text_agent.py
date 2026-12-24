@@ -1,6 +1,6 @@
 """
 The smallest useful Ghost agent: type to Ghost, and let the house use this
-machine. Run:  python text_agent.py http://192.168.80.244:8780
+machine. Run:  python text_agent.py http://192.168.1.10:8780
 """
 import asyncio
 import platform
@@ -11,7 +11,7 @@ import webbrowser
 sys.path.insert(0, __file__.rsplit("examples", 1)[0])
 from ghost_agent import GhostAgent  # noqa: E402
 
-server = sys.argv[1] if len(sys.argv) > 1 else "http://192.168.80.244:8780"
+server = sys.argv[1] if len(sys.argv) > 1 else "http://192.168.1.10:8780"
 agent = GhostAgent(server, name=f"{platform.node()} (text)", kind="desktop")
 agent.pair_if_needed()
 

@@ -39,7 +39,7 @@ _home_cache: tuple[str, tuple[float, float] | None] = ("", None)
 
 # ── where home is ────────────────────────────────────────────────────────────
 def home() -> tuple[float, float] | None:
-    """(lat, lon) of home: the `fire_home` setting ("-37.58, 144.73") or the household city."""
+    """(lat, lon) of home: the `fire_home` setting ("-36.88, 145.13") or the household city."""
     global _home_cache
     raw = str(store.get("fire_home") or "").strip()
     if raw:

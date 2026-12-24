@@ -7,11 +7,11 @@ PANEL = "alarm_control_panel.house_security_panel"
 CALLER = "alarm_control_panel.kids_caller"
 
 
-def world(panel="disarmed", adam="home", hayley="not_home"):
+def world(panel="disarmed", alex="home", jane="not_home"):
     return [{"entity_id": PANEL, "state": panel, "attributes": {"friendly_name": "Security Panel"}},
             {"entity_id": CALLER, "state": "disarmed", "attributes": {}},
-            {"entity_id": "person.adam", "state": adam, "attributes": {"friendly_name": "Adam"}},
-            {"entity_id": "person.hayley", "state": hayley, "attributes": {"friendly_name": "Hayley"}}]
+            {"entity_id": "person.alex", "state": alex, "attributes": {"friendly_name": "Alex"}},
+            {"entity_id": "person.jane", "state": jane, "attributes": {"friendly_name": "Jane"}}]
 
 
 @pytest.fixture
@@ -39,25 +39,25 @@ def test_the_security_panel_is_found_and_call_buttons_are_never_it(env):
 def test_asks_once_after_everyone_has_been_gone_a_while_and_clears_when_someone_is_back(env):
     sent = env
     assert alarm.tick(world(), 1000) == "status"               # first look: just the card
-    assert alarm.tick(world(adam="not_home"), 1010) == "status"
-    assert alarm.tick(world(adam="not_home"), 1010 + alarm.EVERYONE_GONE_FOR - 1) == ""   # a GPS blip isn't leaving
-    assert alarm.tick(world(adam="not_home"), 1010 + alarm.EVERYONE_GONE_FOR) == "ask"
+    assert alarm.tick(world(alex="not_home"), 1010) == "status"
+    assert alarm.tick(world(alex="not_home"), 1010 + alarm.EVERYONE_GONE_FOR - 1) == ""   # a GPS blip isn't leaving
+    assert alarm.tick(world(alex="not_home"), 1010 + alarm.EVERYONE_GONE_FOR) == "ask"
     ask = next(m for m in sent if m["type"] == "alarm_prompt")
     assert "Turn it on?" in ask["text"] and ask["status"]["everyone_away"]
-    assert alarm.tick(world(adam="not_home"), 2000) == ""      # once per time everyone leaves
-    assert alarm.tick(world(), 2100) == "clear"                # Adam's back
+    assert alarm.tick(world(alex="not_home"), 2000) == ""      # once per time everyone leaves
+    assert alarm.tick(world(), 2100) == "clear"                # Alex's back
     assert kinds(sent).count("alarm_prompt") == 1
 
 
 def test_never_asks_when_its_already_on_and_stops_asking_if_turned_on_elsewhere(env):
     sent = env
-    alarm.tick(world(panel="armed_away", adam="not_home"), 1000)
-    alarm.tick(world(panel="armed_away", adam="not_home"), 2000)
+    alarm.tick(world(panel="armed_away", alex="not_home"), 1000)
+    alarm.tick(world(panel="armed_away", alex="not_home"), 2000)
     assert "alarm_prompt" not in kinds(sent)
     alarm._state.update(away_since=None, asked=False, sig=None)
-    alarm.tick(world(adam="not_home"), 3000)
-    assert alarm.tick(world(adam="not_home"), 3000 + alarm.EVERYONE_GONE_FOR) == "ask"
-    assert alarm.tick(world(panel="armed_away", adam="not_home"), 3500) == "clear"   # armed from its own app
+    alarm.tick(world(alex="not_home"), 3000)
+    assert alarm.tick(world(alex="not_home"), 3000 + alarm.EVERYONE_GONE_FOR) == "ask"
+    assert alarm.tick(world(panel="armed_away", alex="not_home"), 3500) == "clear"   # armed from its own app
 
 
 def test_arm_turns_it_on_and_confirms(env, monkeypatch):
@@ -70,7 +70,7 @@ def test_arm_turns_it_on_and_confirms(env, monkeypatch):
     monkeypatch.setattr(home, "_req", lambda m, path, **kw: calls.append((path, kw.get("json"))) or R())
     monkeypatch.setattr(alarm, "_ha_states", lambda: world(panel="armed_away"))
     monkeypatch.setattr(alarm.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda s: target(*args, wait=1, every=0)})())
-    out = alarm.arm("away", "Adam Mobile")
+    out = alarm.arm("away", "Alex Mobile")
     assert out["panel"] == PANEL
     assert calls == [("/api/services/alarm_control_panel/alarm_arm_away", {"entity_id": PANEL})]
     res = next(m for m in sent if m["type"] == "alarm_result")
@@ -81,8 +81,8 @@ def test_arm_turns_it_on_and_confirms(env, monkeypatch):
 
 def test_prompts_go_to_phones_only_but_status_reaches_the_tablets(env):
     sent = env
-    alarm.tick(world(adam="not_home"), now=1000)
-    alarm.tick(world(adam="not_home"), now=1000 + alarm.EVERYONE_GONE_FOR)
+    alarm.tick(world(alex="not_home"), now=1000)
+    alarm.tick(world(alex="not_home"), now=1000 + alarm.EVERYONE_GONE_FOR)
     prompt = next(m for m in sent if m["type"] == "alarm_prompt")
     status = next(m for m in sent if m["type"] == "alarm_status")
     assert prompt["_tablets"] is False and status["_tablets"] is True

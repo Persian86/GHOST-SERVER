@@ -8,7 +8,7 @@ const context={console,window:{addEventListener(){}},document:{querySelector:nod
  location:{hostname:'localhost',origin:'http://localhost',protocol:'http:'},setInterval:()=>0,clearInterval(){},setTimeout:()=>0,
  fetch:async()=>({ok:true,status:200,json:async()=>({logged_in:false,needs_setup:false})}),confirm:()=>true,prompt:()=>null,Date,JSON};
 vm.createContext(context);vm.runInContext(source,context);
-const sample={people:[{id:1,name:'<img src=x>',preferences:{display_name:'" onfocus="bad',reply_length:'short',language:'auto',units:'metric',vocabulary:[{heard:'Zoe',intended:'</textarea><script>bad</script>'}]}}],
+const sample={people:[{id:1,name:'<img src=x>',preferences:{display_name:'" onfocus="bad',reply_length:'short',language:'auto',units:'metric',vocabulary:[{heard:'Mya',intended:'</textarea><script>bad</script>'}]}}],
 devices:[{id:'dev_one',name:'Personal <phone>',kind:'phone',person_id:1}],languages:{auto:'Follow the conversation'}};
 context.sample=sample;
 vm.runInContext(`api=async()=>sample;drawPersonal();`,context);
@@ -17,7 +17,7 @@ setImmediate(()=>{
  assert(!form.includes('<script>bad') && form.includes('&lt;/textarea&gt;'));
  assert(form.includes('&quot; onfocus=&quot;bad'));
  assert(node('#personalDevices').innerHTML.includes('selected>&lt;img'));
- assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify(vocabularyLines('Zoe → Zoey\\nparramata -> Parramatta'))`,context)),[{heard:'Zoe',intended:'Zoey'},{heard:'parramata',intended:'Parramatta'}]);
+ assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify(vocabularyLines('Mya → Mia\\nparramata -> Parramatta'))`,context)),[{heard:'Mya',intended:'Mia'},{heard:'parramata',intended:'Parramatta'}]);
  for(const input of ['bad line','x → one\nx → two','x → one → two']){
   context.input=input;assert.throws(()=>vm.runInContext('vocabularyLines(input)',context));
  }

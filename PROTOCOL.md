@@ -1,7 +1,7 @@
 # Ghost Agent Protocol (v1)
 
 How any agent (desktop, phone, tablet, room speaker, watch…) talks to Ghost Server.
-Plain HTTP + one WebSocket, JSON everywhere. Server default: `http://192.168.80.244:8780`.
+Plain HTTP + one WebSocket, JSON everywhere. Server default: `http://192.168.1.10:8780`.
 
 ```
             ┌──────────────── Ghost Server (Asustor) ───────────────┐
@@ -63,7 +63,7 @@ A 401 means the key was revoked or is unknown, so pair again.
 GET /api/v1/session
 → {
   "device": {"id": "dev_…", "name": "Kitchen Tablet", "kind": "tablet"},
-  "assistant_name": "Ghost", "owner_name": "Adam",
+  "assistant_name": "Ghost", "owner_name": "Alex",
   "system_instruction": "You are Ghost … [OTHER DEVICES] … [WHAT YOU KNOW] …",
   "server_tools": [ {"name": "remember", "description": "…", "parameters": {"type": "OBJECT", …}}, … ],
   "gemini": {"model": "gemini-3.1-flash-live-preview", "voice": "Fenrir",
@@ -191,7 +191,7 @@ POST /api/v1/timers  {seconds, label} | {alarm: "6:30am", days: "weekdays", labe
 POST /api/v1/timers/{id}  {action: stop | cancel | add, seconds}
 GET  /api/v1/lists                       → {"lists": {"shopping": [{id, text, done}], "to do": [...]}}
 POST /api/v1/lists  {list, text}         POST /api/v1/lists/item/{id}  {done, delete}
-GET  /api/v1/notes?who=Adam              POST /api/v1/notes {text, to, from}     POST /api/v1/notes/{id}
+GET  /api/v1/notes?who=Alex              POST /api/v1/notes {text, to, from}     POST /api/v1/notes/{id}
 POST /api/v1/faces/identify {image: base64 JPEG} → {people: [{name, score}], guests, greet?, notes?, agenda?}
 POST /api/v1/faces/enroll {name, image, admin_password}
 GET  /api/v1/photos → {count, photos: [n…]}       GET /photos/{n}?w=1600&k=<device key>

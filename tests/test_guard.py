@@ -48,7 +48,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(guard.watcher, "save_picture", lambda *a, **k: "/files/x")
     monkeypatch.setattr(guard.cameras, "issue", lambda cams: "tok")
     monkeypatch.setattr(guard, "_devices", lambda: [])
-    monkeypatch.setattr(guard, "family_name", lambda crop: "Adam" if crop == b"adam-face" else "")
+    monkeypatch.setattr(guard, "family_name", lambda crop: "Alex" if crop == b"alex-face" else "")
     guard.tracks.clear()
     guard.vehicles.clear()
     guard._family_looks.clear()
@@ -76,11 +76,11 @@ def test_stranger_is_reported_once_confirmed_then_followed_to_another_camera(env
 
 def test_family_face_silences_the_track(env):
     fake, said, _ = env
-    fake.frames = {b"f1": [(vec(1.0), b"adam-face")], b"f2": [(vec(1.02), b"")], b"f3": [(vec(1.03), b"")]}
+    fake.frames = {b"f1": [(vec(1.0), b"alex-face")], b"f2": [(vec(1.02), b"")], b"f3": [(vec(1.03), b"")]}
     for i, f in enumerate([b"f1", b"f2", b"f3"]):
         guard.consider(DRIVE, f, now=2000 + i)
     assert said == []
-    assert guard.tracks.items[0].family == "Adam"
+    assert guard.tracks.items[0].family == "Alex"
 
 
 def test_two_different_people_are_two_tracks(env):
@@ -105,8 +105,8 @@ def test_everyone_away_rule(env, monkeypatch):
     monkeypatch.setattr(guard, "start", lambda by="", auto=False, reason="": started.append((by, auto)) or guard._status.update(on=True, auto=auto, reason=reason))
     monkeypatch.setattr(guard, "stop", lambda by="", announce=True, manual=True: stopped.append(by) or guard._status.update(on=False, auto=False, reason=""))
     guard._status.update(on=False, auto=False)
-    away = [{"entity_id": "person.adam", "state": "not_home"}, {"entity_id": "person.hayley", "state": "Work"}]
-    home = [{"entity_id": "person.adam", "state": "home"}, {"entity_id": "person.hayley", "state": "Work"}]
+    away = [{"entity_id": "person.alex", "state": "not_home"}, {"entity_id": "person.jane", "state": "Work"}]
+    home = [{"entity_id": "person.alex", "state": "home"}, {"entity_id": "person.jane", "state": "Work"}]
     assert guard.everyone_away(away) is True and guard.everyone_away(home) is False
     assert guard.everyone_away([{"entity_id": "person.x", "state": "unknown"}]) is None
     assert guard.auto_tick(away) == "on" and started == [("Everyone left home", True)]
@@ -119,7 +119,7 @@ def test_everyone_away_rule(env, monkeypatch):
 def test_manual_guard_is_not_switched_off_when_someone_comes_home(env, monkeypatch):
     guard._status.update(on=True, auto=False)
     monkeypatch.setattr(guard, "stop", lambda by="": pytest.fail("must not stop a guard someone turned on"))
-    assert guard.auto_tick([{"entity_id": "person.adam", "state": "home"}]) == ""
+    assert guard.auto_tick([{"entity_id": "person.alex", "state": "home"}]) == ""
     guard._status.update(on=False)
 
 
@@ -189,8 +189,8 @@ def rules(env, monkeypatch):
     return calls
 
 
-HOME = [{"entity_id": "person.adam", "state": "home"}]
-AWAY = [{"entity_id": "person.adam", "state": "not_home"}]
+HOME = [{"entity_id": "person.alex", "state": "home"}]
+AWAY = [{"entity_id": "person.alex", "state": "not_home"}]
 
 
 def test_night_guard_turns_on_and_off_with_the_hours(rules):
@@ -209,7 +209,7 @@ def test_everyone_leaving_upgrades_the_night_guard_and_coming_home_goes_back(rul
 
 def test_turning_the_night_guard_off_by_hand_keeps_it_off_until_tomorrow_night(rules):
     assert guard.auto_tick(HOME, at("23:01")) == "on"
-    guard.stop("Adam")                                                # "Ghost, guard mode off"
+    guard.stop("Alex")                                                # "Ghost, guard mode off"
     for t in ("23:02", "23:30", "02:00", "05:59"):
         assert guard.auto_tick(HOME, at(t)) == ""                     # it doesn't come back on by itself
     assert not guard._status["on"]
@@ -219,7 +219,7 @@ def test_turning_the_night_guard_off_by_hand_keeps_it_off_until_tomorrow_night(r
 
 def test_turned_off_by_hand_while_everyone_is_away_stays_off_until_they_come_and_go(rules):
     assert guard.auto_tick(AWAY, at("12:00")) == "on"
-    guard.stop("Adam")
+    guard.stop("Alex")
     assert guard.auto_tick(AWAY, at("12:01")) == "" and guard.auto_tick(AWAY, at("15:00")) == ""
     assert guard.auto_tick(HOME, at("17:00")) == ""                   # home: the hold is over
     assert guard.auto_tick(AWAY, at("19:00")) == "on"                 # everyone leaves again
@@ -227,7 +227,7 @@ def test_turned_off_by_hand_while_everyone_is_away_stays_off_until_they_come_and
 
 def test_everyone_leaving_still_turns_on_guard_after_the_night_guard_was_switched_off(rules):
     guard.auto_tick(HOME, at("23:01"))
-    guard.stop("Adam")
+    guard.stop("Alex")
     assert guard.auto_tick(HOME, at("23:10")) == ""
     assert guard.auto_tick(AWAY, at("23:20")) == "on" and guard._status["reason"] == "away"
 
@@ -346,14 +346,14 @@ def test_a_quick_flicker_is_not_reported(env):
 
 def test_family_seen_from_behind_in_the_same_clothes_is_not_a_stranger(env):
     fake, said, _ = env
-    fake.frames = {b"face": [(vec(1.0), b"adam-face")]}
+    fake.frames = {b"face": [(vec(1.0), b"alex-face")]}
     for t in (7000, 7001, 7002):
         guard.consider(DRIVE, b"face", now=t)
     guard.tracks.clear()                                  # later: a new sighting, back to the camera
     fake.frames = {b"back": [(vec(1.15), b"")]}
     for t in (9000, 9001, 9002, 9003):
         guard.consider(BACK, b"back", now=t)
-    assert said == [] and guard.tracks.items[0].family == "Adam"
+    assert said == [] and guard.tracks.items[0].family == "Alex"
     fake.frames = {b"other": [(vec(2.4), b"")]}           # someone else entirely is still reported
     for t in (9010, 9011, 9012):
         guard.consider(BACK, b"other", now=t)
@@ -365,17 +365,17 @@ def test_only_break_in_controllers_are_offered_the_button(env, monkeypatch):
     sent = []
     monkeypatch.undo()                                   # the real _announce, not the recording stand-in
     store.init(Path(os.environ.get("TMPDIR", "/tmp")) / "guard-breakin.db")
-    monkeypatch.setattr(guard, "_devices", lambda: ["adam-phone", "hayley-phone", "kitchen"])
+    monkeypatch.setattr(guard, "_devices", lambda: ["alex-phone", "jane-phone", "kitchen"])
     from ghost_server import breakin
     from ghost_server.hub import hub
     monkeypatch.setattr(hub, "send_sync", lambda d, msg: sent.append((d, msg)) or True)
-    monkeypatch.setattr(breakin, "settings", lambda: {"enabled": True, "initiators": ["adam-phone"]})
+    monkeypatch.setattr(breakin, "settings", lambda: {"enabled": True, "initiators": ["alex-phone"]})
     guard._announce("Someone I don't recognise is at the Driveway camera.", extra={"guard": True})
     by = {d: m for d, m in sent}
-    assert by["adam-phone"]["breakin"] is True and by["hayley-phone"]["breakin"] is False
+    assert by["alex-phone"]["breakin"] is True and by["jane-phone"]["breakin"] is False
     assert by["kitchen"]["breakin"] is False
     sent.clear()
-    monkeypatch.setattr(breakin, "settings", lambda: {"enabled": False, "initiators": ["adam-phone"]})
+    monkeypatch.setattr(breakin, "settings", lambda: {"enabled": False, "initiators": ["alex-phone"]})
     guard._announce("x", extra={"guard": True})
     assert not any(m["breakin"] for _, m in sent)        # Break-in mode off: nobody gets the button
     sent.clear()

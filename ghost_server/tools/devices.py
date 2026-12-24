@@ -44,7 +44,7 @@ def _norm(s: str) -> str:
 
 
 def find_speaker(name: str) -> tuple[str, dict] | None:
-    """(hub device id, speaker) for ONE named speaker, e.g. 'kitchen echo dot', 'Zoey's echo'.
+    """(hub device id, speaker) for ONE named speaker, e.g. 'kitchen echo dot', 'Mia's echo'.
     A bare room name ('kitchen') is left to find_room, which speaks once per room."""
     n = _norm(name)
     if not n:
@@ -132,7 +132,7 @@ def device_action(args: dict, ctx: Ctx) -> str:
 
 @tool("announce", """Say something out loud on another device, on ONE named speaker ('kitchen echo dot'),
 in a room ('bedroom', 'office' = every speaker there, once), or on every device ('all'): 'tell the
-kitchen tablet dinner's ready', 'play on Zoey's Echo: bedtime', 'tell the bedroom it's time to get up',
+kitchen tablet dinner's ready', 'play on Mia's Echo: bedtime', 'tell the bedroom it's time to get up',
 'announce to the house that we're leaving in five minutes'. Speaker names are in list_devices.""",
       {"type": "OBJECT", "properties": {
           "text": {"type": "STRING"},
@@ -207,7 +207,7 @@ def _spotify_connect(action: str, query: str, where: str) -> str:
 
 @tool("speaker_music", """Play music from Spotify on the house speakers (Echos, Alexa groups and any Spotify
 speaker), or control what's playing. Use for
-'play Powderfinger in the kitchen', 'play some jazz on Zoey's Echo', 'play the Wiggles everywhere',
+'play Powderfinger in the kitchen', 'play some jazz on Mia's Echo', 'play the Wiggles everywhere',
 'play ACDC on Downstairs', 'pause the music in the lounge', 'next song everywhere'. `where` is an Echo's
 name, a room, or an Alexa speaker group (groups made in the Alexa app, e.g. 'Everywhere', 'Downstairs');
 leave it empty for the room the user is in (or, with Spotify connected, whatever is playing now: 'pause the music', 'next song'). Not for music on this device itself (that's play_music).""",
@@ -321,7 +321,7 @@ def device_events(args: dict, ctx: Ctx) -> str:
 
 
 @tool("find_phone", """Find a phone: make it ring loudly (even on silent), vibrate and flash until someone presses
-'Found it', and say whether it's at home. 'Where's my phone?', 'find Hayley's phone', 'ring my phone'.
+'Found it', and say whether it's at home. 'Where's my phone?', 'find Jane's phone', 'ring my phone'.
 `whose` is a name or 'my'/'' for the person asking. Use stop=true for 'stop ringing / found it'.""",
       {"type": "OBJECT", "properties": {
           "whose": {"type": "STRING", "description": "Name of the person, or empty for the person asking"},

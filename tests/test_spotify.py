@@ -47,9 +47,9 @@ def db(tmp_path):
 
 def connect(fake):
     store.put("spotify_client_id", "abc123")
-    url = spotify.login_url(spotify.redirect_uri("192.168.80.165"))
+    url = spotify.login_url(spotify.redirect_uri("192.168.1.10"))
     q = parse_qs(urlparse(url).query)
-    assert q["code_challenge_method"] == ["S256"] and q["redirect_uri"] == ["https://192.168.80.165:8781/spotify/callback"]
+    assert q["code_challenge_method"] == ["S256"] and q["redirect_uri"] == ["https://192.168.1.10:8781/spotify/callback"]
     assert "user-modify-playback-state" in q["scope"][0]
     spotify.finish_login("thecode", q["state"][0], http=fake)
     return q
@@ -87,7 +87,7 @@ def test_now_playing_search_and_speakers():
         ("GET", "/search"): Resp(200, {"tracks": {"items": [{"type": "track", "uri": "spotify:track:1", "name": "My Happiness",
                                                              "artists": [{"name": "Powderfinger"}], "album": {"images": []}}]},
                                        "playlists": {"items": [None, {"type": "playlist", "uri": "spotify:playlist:9", "name": "Chill",
-                                                                      "owner": {"display_name": "Adam"}, "images": [{"url": "p"}]}]}}),
+                                                                      "owner": {"display_name": "Alex"}, "images": [{"url": "p"}]}]}}),
     })
     connect(fake)
     st = spotify.state(http=fake)
@@ -97,7 +97,7 @@ def test_now_playing_search_and_speakers():
     spotify.state(http=fake)
     assert len(fake.calls) == n, "screens polling together share one Spotify call"
     found = spotify.search("  powderfinger  ", http=fake)
-    assert found["tracks"][0]["uri"] == "spotify:track:1" and found["playlists"][0]["subtitle"] == "Adam"
+    assert found["tracks"][0]["uri"] == "spotify:track:1" and found["playlists"][0]["subtitle"] == "Alex"
     assert fake.calls[-1][3] == {"q": "powderfinger", "type": "track,artist,album,playlist", "limit": 10}
     assert spotify.find_device("the kitchen echo", http=fake)["id"] == "e1"
     assert spotify.find_device("everywhere", http=fake)["id"] == "g1"
@@ -184,7 +184,7 @@ def test_like_add_to_playlist_and_more_like_this():
                                       "artists": [{"name": "Powderfinger", "uri": "spotify:artist:p"}], "album": {}}})
     fake = FakeSpotify({("GET", "/me/player"): now_playing,
                         ("GET", "/me/playlists"): Resp(200, {"items": [{"type": "playlist", "uri": "spotify:playlist:c1",
-                                                                        "name": "Chill Sunday", "owner": {"display_name": "Adam"}}]})})
+                                                                        "name": "Chill Sunday", "owner": {"display_name": "Alex"}}]})})
     connect(fake)
     assert spotify.can_save() is False, "the fake sign-in didn't grant write scopes"
     assert spotify.like_current(http=fake) == "Saved My Happiness to your Liked Songs."

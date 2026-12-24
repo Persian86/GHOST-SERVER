@@ -33,8 +33,8 @@ def test_history_can_be_narrowed(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(test_today, "FRIGATE", test_today.FRIGATE + PETS_AND_SOUNDS)
     store.add_event("", "parcel", {"text": "A parcel was left at the Door bell at 11:10 am."})
     assert today.history(1, "parcels").count("\n") == 0 and "parcel" in today.history(1, "parcels")
-    assert "dog" in today.history(1, "pets") and "Hayley" not in today.history(1, "pets")
-    assert "Hayley got home" in today.history(1, "family") and "dog" not in today.history(1, "family")
+    assert "dog" in today.history(1, "pets") and "Jane" not in today.history(1, "pets")
+    assert "Jane got home" in today.history(1, "family") and "dog" not in today.history(1, "family")
     assert today.history(3, "pets").count("dog") == 1
     assert today.history(99, "everything")                              # capped at a week, not an error
 
@@ -46,14 +46,14 @@ def test_history_topics_keep_to_their_subject(env, monkeypatch):  # noqa: F811
     cars, people = today.history(1, "cars"), today.history(1, "people")
     assert "Guard was on" in cars and "XYZ987" in cars and "dog" not in cars
     assert "dog" not in people and "Smoke alarm" not in people and "XYZ987" not in people
-    assert "Someone the cameras didn't know" in people and "Hayley" in people
-    assert "Hayley at the Driveway" in today.history(1, "family")            # a family face counts as family
+    assert "Someone the cameras didn't know" in people and "Jane" in people
+    assert "Jane at the Driveway" in today.history(1, "family")            # a family face counts as family
 
 
 def test_the_history_tool(env):  # noqa: F811
     from ghost_server.tools import TOOLS, Ctx, load
     load()
-    assert "Hayley got home" in TOOLS["camera_history"].handler({"days": 1, "about": "family"}, Ctx())
+    assert "Jane got home" in TOOLS["camera_history"].handler({"days": 1, "about": "family"}, Ctx())
     assert TOOLS["camera_history"].handler({"days": "lots"}, Ctx())       # bad input: today, not a crash
 
 
@@ -173,7 +173,7 @@ STATES = [
     {"entity_id": "scene.movie_night", "state": "", "attributes": {"friendly_name": "Movie night"}},
     {"entity_id": "lock.front_door", "state": "locked", "attributes": {"friendly_name": "Front door lock"}},
     {"entity_id": "alarm_control_panel.house", "state": "disarmed", "attributes": {"friendly_name": "House alarm"}},
-    {"entity_id": "person.adam", "state": "home", "attributes": {"friendly_name": "Adam"}},
+    {"entity_id": "person.alex", "state": "home", "attributes": {"friendly_name": "Alex"}},
     {"entity_id": "binary_sensor.front_door", "state": "off", "attributes": {"friendly_name": "Front door sensor"}},
     {"entity_id": "automation.x", "state": "on", "attributes": {"id": "ghost_porch_ab12cd", "friendly_name": "Ghost: Porch"}},
     {"entity_id": "automation.y", "state": "on", "attributes": {"id": "1700000", "friendly_name": "Garden lights"}},
@@ -181,14 +181,14 @@ STATES = [
 
 
 def test_home_after_dark_porch_light():
-    cfg, plan, names = automations.build(STATES, {"type": "arrive", "person": "Adam"},
+    cfg, plan, names = automations.build(STATES, {"type": "arrive", "person": "Alex"},
                                          [{"action": "turn_on", "device": "porch light", "brightness": 80}],
                                          only_if=["after_dark"])
-    assert cfg["triggers"] == [{"trigger": "state", "entity_id": "person.adam", "to": "home"}]
+    assert cfg["triggers"] == [{"trigger": "state", "entity_id": "person.alex", "to": "home"}]
     assert cfg["conditions"] == [{"condition": "state", "entity_id": "sun.sun", "state": "below_horizon"}]
     assert cfg["actions"] == [{"action": "light.turn_on", "target": {"entity_id": "light.porch"}, "data": {"brightness_pct": 80}}]
-    assert plan == "When Adam gets home, if it's dark: turn on Porch light at 80%."
-    assert names == ["person.adam", "light.porch"]
+    assert plan == "When Alex gets home, if it's dark: turn on Porch light at 80%."
+    assert names == ["person.alex", "light.porch"]
 
 
 def test_sunset_with_a_turn_off_later_and_weekdays():
@@ -236,10 +236,10 @@ def test_the_tool_asks_first_then_saves(tmp_path, monkeypatch):
     saved = []
     monkeypatch.setattr(automations, "save", lambda name, cfg, req: saved.append((name, cfg, req)) or "ghost_x")
     args = {"name": "Porch light when I get home", "request": "when I get home after dark turn on the porch light",
-            "when": {"type": "arrive", "person": "Adam"}, "only_if": ["after_dark"],
+            "when": {"type": "arrive", "person": "Alex"}, "only_if": ["after_dark"],
             "steps": [{"action": "turn_on", "device": "porch light"}]}
     first = TOOLS["make_automation"].handler(args, Ctx(device_id=""))
-    assert first.startswith("Plan: When Adam gets home, if it's dark") and saved == []
+    assert first.startswith("Plan: When Alex gets home, if it's dark") and saved == []
     done = TOOLS["make_automation"].handler({**args, "confirm": True}, Ctx(device_id=""))
     assert done.startswith("Done") and saved[0][0] == "Porch light when I get home"
     bad = TOOLS["make_automation"].handler({**args, "steps": [{"action": "turn_off", "device": "front door lock"}], "confirm": True}, Ctx())
@@ -289,18 +289,18 @@ def test_the_summary_goes_once_in_the_evening(tmp_path):
 def test_the_summary_reads_well(tmp_path):
     store.init(tmp_path / "e.db")
     from ghost_server import alarm
-    states = [{"entity_id": "person.adam", "state": "home", "attributes": {"friendly_name": "Adam"}},
-              {"entity_id": "person.hayley", "state": "not_home", "attributes": {"friendly_name": "Hayley"}},
+    states = [{"entity_id": "person.alex", "state": "home", "attributes": {"friendly_name": "Alex"}},
+              {"entity_id": "person.jane", "state": "not_home", "attributes": {"friendly_name": "Jane"}},
               {"entity_id": "alarm_control_panel.master_bedroom_security_panel", "state": "disarmed", "attributes": {"friendly_name": "Security Panel"}},
               {"entity_id": "sensor.master_sensor_battery", "state": "12", "attributes": {"device_class": "battery", "unit_of_measurement": "%", "friendly_name": "Master Sensor Battery"}},
-              {"entity_id": "binary_sensor.zoey_smoke", "state": "unavailable", "attributes": {"device_class": "smoke", "friendly_name": "Zoey Smoke"}}]
-    store.put(alarm.QUIET, {"binary_sensor.zoey_smoke": {"since": 0, "warned": True}})
+              {"entity_id": "binary_sensor.mia_smoke", "state": "unavailable", "attributes": {"device_class": "smoke", "friendly_name": "Mia Smoke"}}]
+    store.put(alarm.QUIET, {"binary_sensor.mia_smoke": {"since": 0, "warned": True}})
     items = [{"at": T(11, 10), "kind": "parcel", "icon": "📦", "text": "A parcel was left at the Door Bell at 11:10 am."}]
     text = daily.compose(states, items)
     assert "a parcel was left" in text.lower()
     assert "Now: alarm off, 1 of 2 home." in text
     assert "1 battery low: Master Sensor 12%." in text
-    assert "Still not reporting: Zoey Smoke." in text
+    assert "Still not reporting: Mia Smoke." in text
 
 
 def test_the_summary_waits_for_a_phone(tmp_path, monkeypatch):

@@ -1,12 +1,12 @@
 """Call buttons: a press opens a camera on the tablets and Ghost says who's calling.
 
-Zoey's caller is a Tuya alarm panel in Home Assistant. A press of her button turns it from
+Mia's caller is a Tuya alarm panel in Home Assistant. A press of her button turns it from
 "disarmed" to "triggered" (changed_by SosButton1). While it stays "triggered" another press changes
 nothing Home Assistant can see, so Ghost resets it (disarms it) a little after each call, ready for
 the next one. Only the entities listed here are ever reset.
 
 Admin page → Front door card → "Call buttons", one per line:
-    alarm_control_panel.zoey_bedrrom_zoey_caller = Zoey Camera = Zoey's calling from her room
+    alarm_control_panel.mia_bedroom_mia_caller = Mia Camera = Mia's calling from her room
 (entity = camera = what Ghost says; the last part is optional).
 """
 from __future__ import annotations

@@ -1,8 +1,8 @@
-"""Where's Adam? — family locations from Home Assistant, with a live map.
+"""Where's Alex? — family locations from Home Assistant, with a live map.
 
 Each phone's Home Assistant app (Android or iPhone) reports its location to a
 `person.*` entity. Ghost reads those:
-  * "where's Hayley?" → place name (a Home Assistant zone like Work, or the street
+  * "where's Jane?" → place name (a Home Assistant zone like Work, or the street
     and suburb), how long ago, moving or not, distance and driving time from home
   * a live map link (/track/<token>) opens on the asking screen: the dot moves as
     new positions arrive, with the trail, home, and "Open in Google Maps" buttons

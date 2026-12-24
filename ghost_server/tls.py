@@ -54,7 +54,7 @@ def local_ips() -> list[str]:
             ips.add(info[4][0])
     except OSError:
         pass
-    extra = os.environ.get("GHOST_TLS_HOSTS", "")      # e.g. "192.168.80.244, ghost.local"
+    extra = os.environ.get("GHOST_TLS_HOSTS", "")      # e.g. "192.168.1.10, ghost.local"
     ips.update(x.strip() for x in extra.split(",") if x.strip())
     return sorted(ips)
 

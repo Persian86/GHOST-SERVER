@@ -4,7 +4,7 @@ import pytest
 from ghost_server import follow, spotify, store
 
 SPEAKERS = [{"id": "k", "name": "Kitchen Echo"}, {"id": "b", "name": "Bedroom Echo"},
-            {"id": "z", "name": "Zoey's Echo Dot"}, {"id": "g", "name": "Everywhere"}]
+            {"id": "z", "name": "Mia's Echo Dot"}, {"id": "g", "name": "Everywhere"}]
 DEVICES = {"hub": {"id": "hub", "name": "Kitchen Tablet", "kind": "tablet"},
            "bed": {"id": "bed", "name": "Master Bedroom Hub", "kind": "tablet"}}
 
@@ -27,7 +27,7 @@ def house(monkeypatch):
 def test_speaker_for_a_room():
     assert follow.speaker_for("Kitchen", SPEAKERS)["id"] == "k"
     assert follow.speaker_for("Master Bedroom", SPEAKERS)["id"] == "b", "the only bedroom speaker"
-    assert follow.speaker_for("Zoey Bedroom", SPEAKERS)["id"] == "z"
+    assert follow.speaker_for("Mia Bedroom", SPEAKERS)["id"] == "z"
     assert follow.speaker_for("Garage", SPEAKERS) is None and follow.speaker_for("", SPEAKERS) is None
 
 
@@ -59,15 +59,15 @@ def test_voice_tool(house):
 
 
 def test_echo_names_without_a_room_use_their_home_assistant_area(monkeypatch):
-    """'adam's 2nd Echo' says nothing about a room: its area in Home Assistant does."""
-    spotify = [{"id": "e1", "name": "adam's Echo"}, {"id": "e2", "name": "adam's 2nd Echo"},
-               {"id": "e3", "name": "Smart Hub"}, {"id": "e4", "name": "adam's Echo Spot"},
-               {"id": "e5", "name": "adam's Fire TV"}]
-    ha = [{"id": "media_player.a", "name": "adam's Echo", "area": "Living Room"},
-          {"id": "media_player.b", "name": "adam’s 2nd Echo", "area": "Kitchen"},
+    """'alex's 2nd Echo' says nothing about a room: its area in Home Assistant does."""
+    spotify = [{"id": "e1", "name": "alex's Echo"}, {"id": "e2", "name": "alex's 2nd Echo"},
+               {"id": "e3", "name": "Smart Hub"}, {"id": "e4", "name": "alex's Echo Spot"},
+               {"id": "e5", "name": "alex's Fire TV"}]
+    ha = [{"id": "media_player.a", "name": "alex's Echo", "area": "Living Room"},
+          {"id": "media_player.b", "name": "alex’s 2nd Echo", "area": "Kitchen"},
           {"id": "media_player.c", "name": "Smart Hub", "area": ""},
-          {"id": "media_player.d", "name": "adam's Echo Spot", "area": "Master Bedroom"},
-          {"id": "media_player.e", "name": "adam's Fire TV", "area": "Master Bedroom"}]
+          {"id": "media_player.d", "name": "alex's Echo Spot", "area": "Master Bedroom"},
+          {"id": "media_player.e", "name": "alex's Fire TV", "area": "Master Bedroom"}]
     monkeypatch.setattr(follow, "_ha_speakers", lambda: ha)
     assert follow.speaker_for("Kitchen", spotify)["id"] == "e2"
     assert follow.speaker_for("living room", spotify)["id"] == "e1"

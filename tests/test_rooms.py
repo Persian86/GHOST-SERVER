@@ -7,7 +7,7 @@ from ghost_server import rooms, store, wake
 
 
 DEVICES = {"hub1": {"id": "hub1", "name": "Kitchen Hub", "kind": "tablet"},
-           "ph1": {"id": "ph1", "name": "Adam Phone", "kind": "phone"}}
+           "ph1": {"id": "ph1", "name": "Alex Phone", "kind": "phone"}}
 
 
 @pytest.fixture(autouse=True)
@@ -23,13 +23,13 @@ def db(monkeypatch):
 
 
 def test_guessing_a_room_from_the_device_name():
-    ha = ["Master Bedroom", "Kitchen", "Zoey Bedroom", "Front Lounge", "Office"]
+    ha = ["Master Bedroom", "Kitchen", "Mia Bedroom", "Front Lounge", "Office"]
     assert rooms.guess("Kitchen Tablet", ha) == "Kitchen"
-    assert rooms.guess("Zoey Bedroom Screen", ha) == "Zoey Bedroom", "the longest matching room wins"
+    assert rooms.guess("Mia Bedroom Screen", ha) == "Mia Bedroom", "the longest matching room wins"
     assert rooms.guess("Master Bedroom Hub", ha) == "Master Bedroom"
     assert rooms.guess("Bedroom hub", ["Master Bedroom", "Kitchen"]) == "Master Bedroom", "the only bedroom"
     assert rooms.guess("Bedroom hub", ha) == "Bedroom", "two bedrooms: no guessing which"
-    assert rooms.guess("Adam's PC", ha) == "" and rooms.guess("Office PC", []) == "Office"
+    assert rooms.guess("Alex's PC", ha) == "" and rooms.guess("Office PC", []) == "Office"
 
 
 def test_device_rooms_and_where_you_are():
@@ -49,6 +49,6 @@ def test_device_rooms_and_where_you_are():
 def test_the_prompt_tells_ghost_the_room():
     line = rooms.prompt_line({"id": "x", "name": "Kitchen Tablet", "kind": "tablet"})
     assert "Kitchen" in line and "the lights" in line
-    assert rooms.prompt_line({"id": "y", "name": "Adam Phone", "kind": "phone"}) == ""
+    assert rooms.prompt_line({"id": "y", "name": "Alex Phone", "kind": "phone"}) == ""
     from ghost_server import rooms as r
     assert "[WHERE YOU ARE]" in r.prompt_line({"id": "x", "name": "Kitchen Tablet", "kind": "tablet"})

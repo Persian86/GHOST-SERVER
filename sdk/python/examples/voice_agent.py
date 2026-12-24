@@ -4,7 +4,7 @@ home server supplying the instruction, memory and tools. This is the template
 to grow real agents from — wake word, avatar, UI etc. go on top.
 
     pip install httpx websockets google-genai sounddevice numpy
-    python voice_agent.py http://192.168.80.244:8780
+    python voice_agent.py http://192.168.1.10:8780
 
 Wear headphones for this example — it has no echo cancellation (Ghost
 Desktop's EchoGuard is the piece to bring over for speakers).
@@ -20,7 +20,7 @@ sys.path.insert(0, __file__.rsplit("examples", 1)[0])
 from ghost_agent import GhostAgent  # noqa: E402
 
 IN_RATE, OUT_RATE, BLOCK = 16000, 24000, 1024
-server = sys.argv[1] if len(sys.argv) > 1 else "http://192.168.80.244:8780"
+server = sys.argv[1] if len(sys.argv) > 1 else "http://192.168.1.10:8780"
 agent = GhostAgent(server, name=platform.node(), kind="desktop")
 agent.pair_if_needed()
 

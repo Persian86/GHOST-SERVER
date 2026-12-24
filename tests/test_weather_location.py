@@ -4,8 +4,8 @@ import pytest
 from ghost_server.weather_location import resolve_weather_location
 
 
-SUNBURY = {"name": "Sunbury", "admin1": "Victoria", "country": "Australia", "country_code": "AU",
-           "latitude": -37.57742, "longitude": 144.72607, "timezone": "Australia/Melbourne"}
+SUNBURY = {"name": "Richmond", "admin1": "Victoria", "country": "Australia", "country_code": "AU",
+           "latitude": -36.87742, "longitude": 145.12607, "timezone": "Australia/Melbourne"}
 
 
 def mock_locations(monkeypatch, results):
@@ -17,28 +17,28 @@ def mock_locations(monkeypatch, results):
     return calls
 
 
-@pytest.mark.parametrize("city", ["Sunbury, Victoria, Australia", "Sunbury, VIC, AU",
-                                     " Sunbury , victoria , australia ", "Sunbury, VIC", "Sunbury, Victoria"])
+@pytest.mark.parametrize("city", ["Richmond, Victoria, Australia", "Richmond, VIC, AU",
+                                     " Richmond , victoria , australia ", "Richmond, VIC", "Richmond, Victoria"])
 def test_country_and_state_are_honoured_even_when_wrong_place_is_first(monkeypatch, city):
     usa = dict(SUNBURY, admin1="Pennsylvania", country="United States", country_code="US")
     nsw = dict(SUNBURY, admin1="New South Wales")
     calls = mock_locations(monkeypatch, [usa, nsw, SUNBURY])
     assert resolve_weather_location(city) == SUNBURY
     assert calls[0][1]["params"]["countryCode"] == "AU"
-    assert calls[0][1]["params"]["name"].casefold() == "sunbury, victoria"
+    assert calls[0][1]["params"]["name"].casefold() == "richmond, victoria"
 
 
-@pytest.mark.parametrize("city", ["Sunbury, Australia", "Sunbury, AU"])
+@pytest.mark.parametrize("city", ["Richmond, Australia", "Richmond, AU"])
 def test_country_only_qualifier(monkeypatch, city):
     mock_locations(monkeypatch, [dict(SUNBURY, country="United Kingdom", country_code="GB"), SUNBURY])
     assert resolve_weather_location(city) == SUNBURY
 
 
 @pytest.mark.parametrize("bad", [dict(SUNBURY, country_code="US"), dict(SUNBURY, admin1="New South Wales"),
-                                  dict(SUNBURY, name="Sunbury Heights"), dict(SUNBURY, latitude="nan")])
+                                  dict(SUNBURY, name="Richmond Heights"), dict(SUNBURY, latitude="nan")])
 def test_no_match_does_not_fall_back_to_another_location(monkeypatch, bad):
     mock_locations(monkeypatch, [bad])
-    assert resolve_weather_location("Sunbury, Victoria, Australia") is None
+    assert resolve_weather_location("Richmond, Victoria, Australia") is None
 
 
 def test_plain_city_compatibility(monkeypatch):
@@ -48,7 +48,7 @@ def test_plain_city_compatibility(monkeypatch):
     assert resolve_weather_location("Melbourne") == first
 
 
-@pytest.mark.parametrize("city", ["", "Sunbury,,Australia", "Sunbury, Victoria, Australia, nowhere"])
+@pytest.mark.parametrize("city", ["", "Richmond,,Australia", "Richmond, Victoria, Australia, nowhere"])
 def test_invalid_qualified_input_does_not_issue_a_broader_search(monkeypatch, city):
     calls = mock_locations(monkeypatch, [SUNBURY])
     assert resolve_weather_location(city) is None
@@ -70,32 +70,32 @@ def test_dashboard_and_spoken_weather_use_the_same_verified_coordinates(monkeypa
                 "temperature_2m_max": [18], "precipitation_probability_max": [50]}}
         return httpx.Response(200, request=httpx.Request("GET", url), json=data)
     monkeypatch.setattr(httpx, "get", get)
-    city = "Sunbury, Victoria, Australia"
+    city = "Richmond, Victoria, Australia"
     data = dashboard.weather_data(city)
-    assert data["city"] == "Sunbury" and data["region"] == "Victoria" and data["country"] == "Australia"
-    assert "Sunbury, Victoria, Australia" in weather_text(city)
+    assert data["city"] == "Richmond" and data["region"] == "Victoria" and data["country"] == "Australia"
+    assert "Richmond, Victoria, Australia" in weather_text(city)
     assert calls == [(SUNBURY["latitude"], SUNBURY["longitude"])] * 2
 
 
 def test_wrong_state_never_reaches_forecast(monkeypatch):
     from ghost_server import dashboard
     calls = mock_locations(monkeypatch, [dict(SUNBURY, admin1="Queensland")])
-    assert dashboard.weather_data("Sunbury, Victoria, Australia") is None
+    assert dashboard.weather_data("Richmond, Victoria, Australia") is None
     assert len(calls) == 1
 
 
 def test_a_bare_town_name_means_the_one_near_home(monkeypatch):
-    """'Sunbury' on its own is the Sunbury at home, not Sunbury-on-Thames or Sunbury PA."""
+    """'Richmond' on its own is the Richmond at home, not Richmond-upon-Thames or Richmond PA."""
     from ghost_server import store
-    settings = {"news_country": "Australia", "fire_home": "-37.58, 144.73"}
+    settings = {"news_country": "Australia", "fire_home": "-36.88, 145.13"}
     monkeypatch.setattr(store, "get", lambda k, d=None: settings.get(k, d))
-    thames = dict(SUNBURY, name="Sunbury-on-Thames", admin1="England", country="United Kingdom",
+    thames = dict(SUNBURY, name="Richmond-upon-Thames", admin1="England", country="United Kingdom",
                   country_code="GB", latitude=51.4, longitude=-0.4)
     usa = dict(SUNBURY, admin1="Pennsylvania", country="United States", country_code="US",
                latitude=40.86, longitude=-76.79)
     far_au = dict(SUNBURY, admin1="Queensland", latitude=-27.0, longitude=153.0)
     mock_locations(monkeypatch, [thames, usa, far_au, SUNBURY])
-    assert resolve_weather_location("Sunbury") == SUNBURY
+    assert resolve_weather_location("Richmond") == SUNBURY
 
 
 def test_weather_says_humidity_wind_and_uv(monkeypatch):
@@ -106,7 +106,7 @@ def test_weather_says_humidity_wind_and_uv(monkeypatch):
                 "daily": {"temperature_2m_min": [12, 11], "temperature_2m_max": [24, 20],
                           "precipitation_probability_max": [10, 40], "weather_code": [1, 61], "uv_index_max": [9.4, 6]}}
     monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, request=httpx.Request("GET", url), json=forecast))
-    out = web.weather_text("Sunbury")
+    out = web.weather_text("Richmond")
     assert "humidity 58%" in out and "feels like 21°" in out and "wind 14 km/h gusting 30" in out and "UV up to 9" in out
 
 
@@ -115,12 +115,12 @@ def test_weather_follows_your_phone_when_you_are_away(monkeypatch, tmp_path):
     from ghost_server.tools import Ctx, web
     store.init(tmp_path / "w.db")
     store.put("tracking_enabled", True); store.put("ha_token", "t")
-    store.x("INSERT INTO devices (id, name, kind, key_hash, created_at) VALUES ('p1','Adam Phone','phone','k',0)")
+    store.x("INSERT INTO devices (id, name, kind, key_hash, created_at) VALUES ('p1','Alex Phone','phone','k',0)")
     store.x("INSERT INTO devices (id, name, kind, key_hash, created_at) VALUES ('t1','Kitchen Tablet','tablet','k2',0)")
-    pos = {"lat": -36.76, "lon": 144.28}            # Bendigo, ~110 km from home
-    states = lambda: [{"entity_id": "zone.home", "state": "0", "attributes": {"latitude": -37.58, "longitude": 144.73}},
-                      {"entity_id": "person.adam", "state": "not_home",
-                       "attributes": {"friendly_name": "Adam", "latitude": pos["lat"], "longitude": pos["lon"]}}]
+    pos = {"lat": -36.76, "lon": 144.68}            # Bendigo, ~110 km from home
+    states = lambda: [{"entity_id": "zone.home", "state": "0", "attributes": {"latitude": -36.88, "longitude": 145.13}},
+                      {"entity_id": "person.alex", "state": "not_home",
+                       "attributes": {"friendly_name": "Alex", "latitude": pos["lat"], "longitude": pos["lon"]}}]
     monkeypatch.setattr(tracking, "_ha", lambda *a, **k: type("R", (), {"json": staticmethod(states)})())
     monkeypatch.setattr(tracking, "place_name", lambda lat, lon: "Pall Mall, Bendigo")
     asked = []
@@ -129,10 +129,10 @@ def test_weather_follows_your_phone_when_you_are_away(monkeypatch, tmp_path):
     assert asked[-1][1]["name"] == "Bendigo" and asked[-1][1]["latitude"] == -36.76
     web.weather({}, Ctx(device_id="t1"))                          # the kitchen tablet: home
     assert asked[-1][1] is None
-    pos.update(lat=-37.57, lon=144.72)                            # back home
+    pos.update(lat=-36.87, lon=145.12)                            # back home
     web.weather({}, Ctx(device_id="p1"))
     assert asked[-1][1] is None
     web.weather({"city": "here"}, Ctx(device_id="p1"))            # "the weather here" always uses the phone
-    assert asked[-1][1]["latitude"] == -37.57
+    assert asked[-1][1]["latitude"] == -36.87
     web.weather({"city": "Paris, France"}, Ctx(device_id="p1"))
     assert asked[-1] == ("Paris, France", None)

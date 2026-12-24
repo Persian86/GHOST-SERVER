@@ -111,6 +111,14 @@ def test_a_day_becomes_places_and_trips():
 def test_guests_cannot_open_it_and_the_page_carries_no_names(ha):
     assert ("POST", "/api/v1/people/map") in access.PUBLIC_ROUTES           # the handler itself refuses guests
     html = family.page("abc")
+    from fastapi.testclient import TestClient
+    from ghost_server.app import app
+    c, tok = TestClient(app), tracking.issue(family.EVERYONE)
+    page = c.get("/family/" + tok)
+    assert page.status_code == 200 and page.headers["content-security-policy"] == family.CSP and tok in page.text
+    assert c.get(f"/family/{tok}/live").json()["people"][0]["name"] == "Alex" and c.get("/family/nope/live").status_code == 410
+    assert "maplibre" in c.get("/family/assets/maplibre-gl.js").text[:400].lower() and c.get("/family/assets/app.py").status_code == 404
+    assert c.post("/api/v1/people/map").status_code in (401, 403)
     assert "/family/abc" in html and "innerHTML" not in html and "'unsafe-eval'" not in family.CSP
 
 

@@ -23,7 +23,7 @@ def house(monkeypatch):
     from ghost_server.tools import web
     monkeypatch.setattr(web, "briefing_parts", lambda: {"Weather": "Sunny, 24 degrees.", "Today": "Dentist at 3."})
     monkeypatch.setattr(morning, "_greeting", lambda parts, owner: f"Good morning {owner}. {parts['Weather']}")
-    settings["owner_name"] = "Adam"
+    settings["owner_name"] = "Alex"
     return settings, calls, said
 
 
@@ -48,7 +48,7 @@ def test_fade_in_then_good_morning_then_follow(house):
     vols = [k["volume"] for a, k in calls if a == ("volume",)]
     assert vols == [10, 20, 30, 10, 30], vols                          # fade in, dip for the greeting, back up
     assert (("play", "spotify:playlist:m", "b"), {}) in calls
-    assert said == [("bed", "Good morning Adam. Sunny, 24 degrees.")]
+    assert said == [("bed", "Good morning Alex. Sunny, 24 degrees.")]
     assert settings["music_follow_until"] > 0
 
 

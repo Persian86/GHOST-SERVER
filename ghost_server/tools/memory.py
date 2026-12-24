@@ -6,7 +6,7 @@ from .. import store
 
 
 @tool("remember", """Save a durable fact about the user or household so EVERY Ghost device knows it
-(e.g. 'Zoey's birthday is 12 May', 'Adam takes his coffee black'). Optional section: People, Home,
+(e.g. 'Mia's birthday is 12 May', 'Alex takes his coffee black'). Optional section: People, Home,
 Work, Taste, Health, Routine, Notes.""",
       {"type": "OBJECT", "properties": {
           "fact": {"type": "STRING", "description": "The fact, as a short sentence"},

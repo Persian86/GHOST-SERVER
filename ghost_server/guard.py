@@ -870,7 +870,7 @@ def on_frigate(ev: dict, cam_name: str, now: float | None = None, background: bo
 
 
 def _in_zone(e: dict) -> bool:
-    """If Adam drew zones for this camera on Frigate's page, only things inside them count."""
+    """If Alex drew zones for this camera on Frigate's page, only things inside them count."""
     try:
         from . import frigate
         drawn = frigate.zones(e["fcam"])
