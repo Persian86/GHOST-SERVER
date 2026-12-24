@@ -996,6 +996,75 @@ async def cameras_view(body: dict, dev: dict = Depends(device_auth)):
             "count": len(cams)}
 
 
+@app.post("/api/v1/people/map")
+async def people_map(dev: dict = Depends(device_auth)):
+    """A live map link (/family/<token>) with everyone on it."""
+    _may_track(dev)
+    from . import family, tracking
+    store.add_event(dev["id"], "location_viewed", {"person": "everyone", "by": dev["name"]})
+    return {"path": "/family/" + tracking.issue(family.NOW_ONLY if access.limited(dev["id"]) else family.EVERYONE, dev["name"]), "title": "Family"}
+
+
+@app.get("/family/assets/{name}")
+async def family_asset(name: str):
+    """The map library, the same for everyone and kept by the browser."""
+    kinds = {"maplibre-gl.js": "text/javascript", "maplibre-gl.css": "text/css", "LICENSE.txt": "text/plain"}
+    if name not in kinds:
+        raise HTTPException(404, "not found")
+    return FileResponse(Path(__file__).parent / "static" / "map" / name, media_type=kinds[name],
+                        headers={"Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/family/{tok}", response_class=HTMLResponse)
+async def family_page(tok: str):
+    from . import family
+    if not family.allowed(tok):
+        return HTMLResponse("<body style='background:#0f1216;color:#9aa4b2;font-family:sans-serif;padding:40px'>"
+                            "This map has closed. Open Family again.</body>", 410)
+    return HTMLResponse(family.page(tok), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                                   "Content-Security-Policy": family.CSP})
+
+
+async def _family(work, *args):
+    """One of the family map's requests; the link itself is the permission."""
+    try:
+        data = await asyncio.to_thread(work, *args)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Home Assistant didn't answer")
+    if data is None:
+        raise HTTPException(410, "expired")
+    return data
+
+
+@app.get("/family/{tok}/live")
+async def family_live(tok: str):
+    from . import family
+    return JSONResponse(await _family(family.live, tok), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family/{tok}/route")
+async def family_route(tok: str, frm: str, to: str):
+    from . import family
+    return JSONResponse(await _family(family.route, tok, frm[:80], to[:80]), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family/{tok}/day")
+async def family_day(tok: str, who: str, back: int = 0):
+    from . import family
+    return JSONResponse(await _family(family.day, tok, who[:80], back), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family/{tok}/photo")
+async def family_photo(tok: str, who: str):
+    from . import family
+    if not family.allowed(tok):
+        raise HTTPException(410, "expired")
+    got = await asyncio.to_thread(family.photo, tok, who[:80])
+    if got is None:
+        raise HTTPException(404, "no picture")
+    return Response(got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/track/{tok}", response_class=HTMLResponse)
 async def track_page(tok: str):
     from . import tracking

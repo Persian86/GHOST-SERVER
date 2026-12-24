@@ -40,7 +40,13 @@ def where_is(args: dict, ctx: Ctx) -> str:
         ps = tracking.people(states)
         if not ps:
             return "Nobody is set up in Home Assistant yet — add people (Settings → People) and the Home Assistant app on their phones."
-        return "\n".join(tracking.describe(tracking.snapshot(p, states)) for p in ps)
+        text = "\n".join(tracking.describe(tracking.snapshot(p, states)) for p in ps)
+        if args.get("show_map", True) is not False:
+            from .. import access, family
+            store.add_event(ctx.device_id, "location_viewed", {"person": "everyone", "by": ctx.device_name})
+            tok = tracking.issue(family.NOW_ONLY if access.limited(ctx.device_id) else family.EVERYONE, ctx.device_name)
+            text += _show("/family/" + tok, "Family", str(args.get("device") or "").strip(), ctx)
+        return text
     p = tracking.find_person(want, states)
     if not p:
         names = ", ".join(str(x["attributes"].get("friendly_name") or x["entity_id"]) for x in tracking.people(states))

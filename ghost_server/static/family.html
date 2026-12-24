@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><title>Family</title>
+<link rel="stylesheet" href="assets/maplibre-gl.css">
+<style>
+:root{--panel:rgba(16,18,44,.93);--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.12);--text:#f4f5fb;--soft:#c3c8de;--dim:#949bb8;--sky:#6fc3ff;--green:#57d99a;--amber:#ffb94f;--red:#ff7a6b}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#0a0b1e;color:var(--text);font:16px/1.4 system-ui,"Segoe UI",sans-serif}
+button,a{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;text-align:left}[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+#map{position:absolute;inset:0}
+#panel{position:absolute;z-index:5;background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
+#scroll{overflow-y:auto;overscroll-behavior:contain;padding:4px 14px 18px;flex:1}
+#grab{display:none}
+.tools{position:absolute;z-index:4;display:flex;flex-direction:column;gap:10px;top:calc(76px + env(safe-area-inset-top));right:16px}
+.tools button{min-width:52px;height:52px;padding:0 10px;border-radius:26px;background:var(--panel);border:1px solid var(--line);font-weight:650;font-size:15px;text-align:center}
+.tools button.on{background:var(--sky);color:#08122a}
+@media (min-width:760px) and (orientation:landscape){#panel{left:0;top:0;bottom:0;width:372px;padding-top:12px}.maplibregl-ctrl-bottom-left{left:372px}}
+@media not all and (min-width:760px) and (orientation:landscape){
+ #panel{left:0;right:0;bottom:0;height:42%;border-radius:24px 24px 0 0;transition:height .25s}
+ #panel.tall{height:78%}#panel.low{height:112px}#grab{display:block;width:100%;height:30px;flex:none}
+ #grab::after{content:"";display:block;width:44px;height:5px;border-radius:3px;background:var(--dim);margin:12px auto}
+ .maplibregl-ctrl-bottom-right,.maplibregl-ctrl-bottom-left{bottom:42%}#panel.low~#map .maplibregl-ctrl-bottom-right{bottom:112px}}
+h1{font-size:22px;margin:6px 4px 10px;font-weight:700}h2{font-size:15px;margin:20px 4px 8px;color:var(--soft);font-weight:650}
+.row{display:flex;align-items:center;gap:13px;width:100%;padding:12px;border-radius:18px;background:var(--card);margin-bottom:9px}
+.grow{flex:1;min-width:0}.name{font-weight:680;font-size:18px}.sub{color:var(--soft);font-size:15px;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:14px}
+.av{width:50px;height:50px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:750;font-size:21px;color:#0b0d22;background:var(--c);background-size:cover;background-position:center;border:3px solid var(--c)}
+.batt{font-size:14px;white-space:nowrap;color:var(--soft)}.batt.lowb{color:var(--red);font-weight:650}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:9px}.fact{background:var(--card);border-radius:16px;padding:10px 12px}.fact b{display:block;font-size:18px}
+.go{display:flex;gap:9px;margin:12px 0}.go>*{flex:1;text-align:center;padding:13px 8px;border-radius:16px;background:var(--card);text-decoration:none;font-weight:650}.go .main{background:var(--sky);color:#08122a}
+.place{display:flex;width:100%;padding:11px 12px;border-radius:14px;gap:10px;align-items:center}.place+.place{margin-top:2px}.place:hover,.place.on{background:var(--card)}.place .km{margin-left:auto;font-weight:650;white-space:nowrap}
+.days{display:flex;gap:7px;overflow-x:auto;padding-bottom:8px}.days button{padding:9px 15px;border-radius:20px;background:var(--card);white-space:nowrap}.days .on{background:var(--sky);color:#08122a;font-weight:650}
+.step{display:flex;gap:12px;padding:7px 4px}.step i{width:12px;flex:none;border-radius:6px;background:var(--c)}.step.trip i{width:4px;margin:0 4px;opacity:.6}
+.back{padding:10px 14px 10px 6px;color:var(--sky);font-weight:650}
+.note{padding:14px;border-radius:16px;background:var(--card);color:var(--soft);margin-bottom:10px}
+/* a person on the map */
+.pin{width:58px;height:58px;cursor:pointer}.pin .face{position:relative;width:58px;height:58px;transition:transform .2s}
+.pin .av{width:58px;height:58px;border:4px solid var(--c);box-shadow:0 0 0 2px #fff,0 6px 16px rgba(0,0,0,.45)}
+.pin .tag{position:absolute;top:64px;left:50%;transform:translateX(-50%);background:var(--panel);padding:2px 10px;border-radius:11px;font-size:14px;font-weight:650;white-space:nowrap}
+.pin .arrow{position:absolute;inset:-16px;pointer-events:none}.pin .arrow::before{content:"";position:absolute;left:50%;top:0;margin-left:-9px;border:9px solid transparent;border-top:0;border-bottom:14px solid var(--c)}
+.pin.going .tag{top:80px}.pin.old .av{filter:grayscale(.7)}.pin.sel{z-index:3}.pin.sel .face{transform:scale(1.12)}
+.spot{background:var(--panel);color:var(--soft);border:1px solid var(--line);padding:3px 11px;border-radius:13px;font-size:13px;font-weight:600;cursor:pointer}
+#msg{position:absolute;inset:0;z-index:9;display:grid;place-items:center;text-align:center;padding:30px;background:#0a0b1e;color:var(--soft);font-size:18px}
+.maplibregl-ctrl-attrib{font-size:11px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<section id="panel" aria-label="Family"><button id="grab" aria-label="Make the list taller or shorter"></button><div id="scroll"></div></section>
+<div id="map"></div>
+<div class="tools"><button id="all">Everyone</button><button id="tilt" class="on" aria-pressed="true">3D</button><button id="look">Dark</button></div>
+<div id="msg" role="status">Finding everyone…</div>
+<script src="assets/maplibre-gl.js"></script>
+<script>
+"use strict";
+const BASE = "/family/__TOKEN__", COLOURS = ["#6fc3ff","#ffb94f","#b79bff","#57d99a","#ff8fb3","#ff9d6b","#7fe0e0"];
+const $ = s => document.querySelector(s), calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+let data = null, map = null, pins = {}, spots = {}, sel = null, back = 0, path = null, visits = null, follow = false, framed = false, d3 = true, night = false, styled = false;
+try { night = localStorage.look === "dark"; d3 = localStorage.flat !== "1"; } catch (e) {}
+const keep = (k, v) => { try { localStorage[k] = v; } catch (e) {} };
+
+/* everything shown is put in as text, never as HTML */
+function el(tag, cls, ...kids) {
+  const n = document.createElement(tag); if (cls) n.className = cls;
+  for (const k of kids) if (k != null && k !== false) n.append(k); return n;
+}
+const button = (cls, go, ...kids) => { const b = el("button", cls, ...kids); b.onclick = go; return b; };
+const colour = e => COLOURS[Math.max(0, data.people.findIndex(p => p.entity === e)) % COLOURS.length];
+const person = e => data.people.find(p => p.entity === e);
+const dist = km => km < 1 ? Math.round(km * 100) * 10 + " m" : km < 20 ? km.toFixed(1) + " km" : Math.round(km) + " km";
+const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+function since(t) {
+  const d = new Date(t * 1000), now = new Date();
+  return "since " + (d.toDateString() === now.toDateString() ? "" : d.toLocaleDateString([], {weekday: "short"}) + " ") + clock(t);
+}
+const long = m => m < 60 ? Math.max(1, Math.round(m)) + " min" : Math.floor(m / 60) + " h " + (Math.round(m % 60) ? Math.round(m % 60) + " min" : "");
+const place = p => p.at_home ? "At home" : p.zone ? "At " + p.zone : p.lat == null ? "Not sharing a location" : p.moving ? "Driving near " + (p.place || "here") : p.place ? "Near " + p.place : "Out";
+function face(p, cls) {
+  const a = el("span", "av " + (cls || "")); a.style.setProperty("--c", colour(p.entity)); a.setAttribute("aria-hidden", "true");
+  if (p.photo) a.style.backgroundImage = `url("${BASE}/photo?who=${encodeURIComponent(p.entity)}")`; else a.textContent = (p.name || "?")[0];
+  return a;
+}
+const charge = p => p.battery == null ? null : el("span", "batt" + (p.battery <= 20 && !p.charging ? " lowb" : ""), p.battery + "%" + (p.charging ? " charging" : ""));
+
+/* ── the list and one person's details ── */
+function draw() {
+  const box = $("#scroll"), top = box.scrollTop, p = sel && person(sel);
+  box.replaceChildren(...(p ? details(p) : list())); box.scrollTop = top;
+}
+function list() {
+  const out = [el("h1", "", "Family")];
+  if (!map) out.push(el("div", "note", "The map can't be drawn on this screen, but here's where everyone is."));
+  if (!data.people.length) out.push(el("div", "note", "Nobody is set up yet. In Home Assistant, add each person under Settings, People, and attach the Home Assistant app on their phone."));
+  for (const p of data.people) {
+    const bits = [p.since ? since(p.since) : p.lat != null ? "seen " + p.ago : "", p.moving && p.kmh ? p.kmh + " km/h" : "", p.km ? dist(p.km) + " from home" : ""].filter(Boolean);
+    out.push(button("row", () => pick(p.entity), face(p), el("div", "grow", el("div", "name", p.name), el("div", "sub", place(p)), el("div", "dim", bits.join(", "))), charge(p)));
+  }
+  if (data.places.length) {
+    out.push(el("h2", "", "Saved places"));
+    for (const z of data.places) {
+      const here = data.people.filter(p => z.home ? p.at_home : p.zone === z.name).map(p => p.name);
+      out.push(button("place", () => see(z), el("span", "", z.name), el("span", "km dim", here.length ? here.join(", ") : "nobody there")));
+    }
+  }
+  return out;
+}
+function details(p) {
+  const fact = (a, b) => el("div", "fact", el("b", "", a), el("span", "dim", b)), out = [];
+  out.push(button("back", () => pick(null), "‹ Everyone"));
+  out.push(el("div", "row", face(p), el("div", "grow", el("div", "name", p.name), el("div", "sub", place(p)), el("div", "dim", p.lat == null ? "Their phone isn't telling Home Assistant where it is." : "Seen " + p.ago))));
+  if (p.lat == null) return out;
+  const f = el("div", "facts");
+  if (p.since) f.append(fact(long((Date.now() / 1000 - p.since) / 60), "here so far"));
+  if (!p.at_home) f.append(fact(p.moving ? p.kmh + " km/h" : "Stopped", "speed"));
+  if (p.km != null) f.append(fact(dist(p.km), "from home"));
+  if (p.eta_min) f.append(fact(long(p.eta_min), "drive home"));
+  if (p.battery != null) f.append(fact(p.battery + "%", p.charging ? "battery, charging" : "phone battery"));
+  if (p.acc) f.append(fact("±" + Math.round(p.acc) + " m", "accuracy"));
+  out.push(f);
+  const go = el("a", "main", "Directions"); go.href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving`;
+  const f2 = button("", () => { follow = !follow; if (follow) centre(p); draw(); }, follow ? "Stop following" : "Follow");
+  out.push(el("div", "go", go, map ? f2 : null));
+  out.push(el("h2", "", "How far from here"));
+  const far = [...data.places.map(z => ({id: z.id, name: z.name, km: (p.from || {})[z.id]})),
+               ...data.people.filter(q => q !== p && q.lat != null && !q.at_home).map(q => ({id: q.entity, name: q.name, km: metres([p.lon, p.lat], [q.lon, q.lat]) / 1000}))];
+  for (const z of far) {
+    const on = path && path.from === p.entity && path.to === z.id, r = on && path.r;
+    const more = !on ? null : !r ? "Finding the road…" : !r.ok ? "Couldn't work that out." : r.road ? `${r.km} km by road, about ${long(r.min)}` : "In a straight line. The road finder didn't answer.";
+    out.push(button("place" + (on ? " on" : ""), () => road(p.entity, z.id), el("span", "", z.name, more ? el("div", "dim", more) : null), el("span", "km", z.km == null ? "" : z.km < .1 ? "here" : dist(z.km))));
+  }
+  if (data.days) out.push(...days(p));
+  return out;
+}
+function days(p) {
+  const bar = el("div", "days"), out = [el("h2", "", "Where they've been"), bar];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    bar.append(button(i === back && visits ? "on" : "", () => day(p.entity, i), i === 0 ? "Today" : i === 1 ? "Yesterday" : d.toLocaleDateString([], {weekday: "long"})));
+  }
+  if (!visits) return out;
+  if (visits === "wait") return [...out, el("div", "dim", "Looking back…")];
+  if (visits === "none" || !visits.length) return [...out, el("div", "note", visits === "none" ? "Home Assistant didn't answer. Try again." : "Nothing recorded for that day.")];
+  for (const v of visits) {
+    const i = el("i"); i.style.setProperty("--c", colour(p.entity));
+    out.push(el("div", "step " + v.kind, i, el("div", "grow", el("div", v.kind === "stay" ? "name" : "sub", v.kind === "stay" ? v.name : `${v.km} km trip`),
+      el("div", "dim", `${clock(v.from)} to ${clock(v.to)}, ${long((v.to - v.from) / 60)}`))));
+  }
+  return out;
+}
+function pick(e) {
+  sel = e; path = null; visits = null; back = 0; follow = false; $("#scroll").scrollTop = 0; if (e) $("#panel").classList.remove("low");
+  draw(); lines();
+  const p = e && person(e); if (p && p.lat != null) centre(p, true); else if (!e) everyone();
+  for (const [k, m] of Object.entries(pins)) m.node.classList.toggle("sel", k === e);
+}
+async function ask(what) { const r = await fetch(BASE + what, {cache: "no-store"}); if (!r.ok) { const e = new Error("no"); e.status = r.status; throw e; } return r.json(); }
+async function road(from, to) {
+  if (path && path.from === from && path.to === to) { path = null; draw(); lines(); return; }
+  const mine = path = {from, to, r: null}; draw();
+  try { mine.r = await ask(`/route?frm=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`); } catch (e) { mine.r = {ok: false}; }
+  if (path !== mine) return; follow = false; draw(); lines(); if (mine.r.ok) fit(mine.r.line);
+}
+async function day(who, n) {
+  back = n; visits = "wait"; path = null; draw(); let got; try { got = (await ask(`/day?who=${encodeURIComponent(who)}&back=${n}`)).items; } catch (e) { got = "none"; }
+  if (sel !== who || back !== n) return; visits = got; follow = false; draw(); lines();
+  if (Array.isArray(got) && got.length) fit(got.flatMap(v => v.kind === "stay" ? [[v.lon, v.lat]] : v.line));
+}
+
+/* ── the map ── */
+const metres = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos(a[1] * Math.PI / 180), (a[1] - b[1]) * 111320);
+const side = () => innerWidth >= 760 && innerWidth > innerHeight;
+const room = () => side() ? {left: 372 + 90, right: 90, top: 90, bottom: 90} : {left: 60, right: 130, top: 80, bottom: $("#panel").offsetHeight + 70};
+const style = () => "https://tiles.openfreemap.org/styles/" + (night ? "dark" : "liberty");
+function start() {
+  if (!window.maplibregl) return;
+  try {
+    map = new maplibregl.Map({container: "map", style: style(), center: [0, 0], zoom: 1, pitch: d3 ? 55 : 0, attributionControl: {compact: true}, maxPitch: 70});
+  } catch (e) { map = null; return; }
+  map.on("style.load", () => { styled = true; dress(); lines(); });
+  map.on("dragstart", () => { if (follow) { follow = false; draw(); } });
+  map.on("move", spread);
+}
+/* buildings standing up in both looks, and our own lines under the names */
+function dress() {
+  const first = (map.getStyle().layers.find(l => l.type === "symbol") || {}).id;
+  if (map.getSource("openmaptiles") && !map.getStyle().layers.some(l => l.type === "fill-extrusion"))
+    map.addLayer({id: "tall", source: "openmaptiles", "source-layer": "building", type: "fill-extrusion", minzoom: 14, paint: {"fill-extrusion-color": "#2b3052",
+      "fill-extrusion-height": ["coalesce", ["get", "render_height"], 5], "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": .85}}, first);
+  // routes are drawn over the buildings, so a tower never hides the way
+  const all = map.getStyle().layers, tallest = all.map(l => l.type).lastIndexOf("fill-extrusion"), over = (all.slice(tallest + 1).find(l => l.type === "symbol") || {}).id;
+  const none = {type: "FeatureCollection", features: []};
+  for (const id of ["areas", "been", "road"]) if (!map.getSource(id)) map.addSource(id, {type: "geojson", data: none});
+  map.addLayer({id: "areas", source: "areas", type: "fill", paint: {"fill-color": "#6fc3ff", "fill-opacity": .16, "fill-outline-color": "#6fc3ff"}}, first);
+  map.addLayer({id: "been", source: "been", type: "line", layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": ["get", "c"], "line-width": 6, "line-opacity": .75}}, over);
+  map.addLayer({id: "roadedge", source: "road", type: "line", layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#fff", "line-width": 11}}, over);
+  map.addLayer({id: "road", source: "road", type: "line", layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#2f7df6", "line-width": 7}}, over);
+}
+const line = (c, pts) => ({type: "Feature", properties: {c}, geometry: {type: "LineString", coordinates: pts}});
+function ring(z) {
+  const pts = []; for (let i = 0; i <= 48; i++) { const a = i / 48 * 2 * Math.PI; pts.push([z.lon + z.radius * Math.cos(a) / (111320 * Math.cos(z.lat * Math.PI / 180)), z.lat + z.radius * Math.sin(a) / 111320]); }
+  return {type: "Feature", properties: {}, geometry: {type: "Polygon", coordinates: [pts]}};
+}
+function lines() {
+  if (!map || !styled || !data || !map.getSource("been")) return;
+  const put = (id, features) => map.getSource(id).setData({type: "FeatureCollection", features});
+  put("areas", data.places.map(ring));
+  const trips = sel && Array.isArray(visits) ? visits.filter(v => v.kind === "trip").map(v => line(colour(sel), v.line))
+    : data.people.filter(p => (!sel || p.entity === sel) && (p.trail || []).length > 1).map(p => line(colour(p.entity), [...p.trail.map(q => [q[1], q[0]]), [p.lon, p.lat]]));
+  put("been", trips); put("road", path && path.r && path.r.ok ? [line("", path.r.line)] : []);
+}
+function fit(pts, quick) {
+  if (!map || !pts.length) return;
+  const b = new maplibregl.LngLatBounds(pts[0], pts[0]); pts.forEach(q => b.extend(q));
+  map.fitBounds(b, {padding: room(), maxZoom: 16.5, pitch: d3 ? 50 : 0, duration: quick || calm ? 0 : 1400});
+}
+const everyone = quick => fit(data.people.filter(p => p.lat != null).map(p => [p.lon, p.lat]).concat(data.places.filter(z => z.home).map(z => [z.lon, z.lat])), quick);
+function centre(p, zoom) {
+  if (!map) return; const r = room(), go = {center: [p.lon, p.lat], offset: [(r.left - r.right) / 2, (r.top - r.bottom) / 2], duration: calm ? 0 : 1200};
+  if (zoom) { go.zoom = p.moving ? 15 : 17; go.pitch = d3 ? 60 : 0; } map.easeTo(go);
+}
+function see(z) { follow = false; if (map) centre({lat: z.lat, lon: z.lon}, true); }
+function markers() {
+  if (!map) return;
+  for (const z of data.places) if (!spots[z.id]) {
+    const n = el("button", "spot", z.name); n.onclick = () => see(z);
+    spots[z.id] = new maplibregl.Marker({element: n, anchor: "bottom", offset: [0, -34]}).setLngLat([z.lon, z.lat]).addTo(map);
+  }
+  for (const id in pins) if (!data.people.some(p => p.entity === id && p.lat != null)) { cancelAnimationFrame(pins[id].id); pins[id].m.remove(); delete pins[id]; }
+  for (const p of data.people) {
+    if (p.lat == null) continue; let q = pins[p.entity];
+    if (!q) {
+      const arrow = el("div", "arrow"), f = el("div", "face", arrow, face(p), el("span", "tag", p.name)), node = el("div", "pin", f);
+      node.style.setProperty("--c", colour(p.entity)); node.tabIndex = 0; node.setAttribute("role", "button"); node.setAttribute("aria-label", p.name);
+      node.onclick = () => pick(p.entity); node.onkeydown = e => { if (e.key === "Enter") pick(p.entity); };
+      q = pins[p.entity] = {node, f, arrow, at: [p.lon, p.lat], m: new maplibregl.Marker({element: node}).setLngLat([p.lon, p.lat]).addTo(map)};
+    }
+    q.node.classList.toggle("old", Date.now() / 1000 - p.updated > 3600 && !p.at_home); q.arrow.hidden = !(p.moving && p.course != null); q.node.classList.toggle("going", !q.arrow.hidden); q.course = p.course;
+    glide(q, [p.lon, p.lat], p);
+  }
+  spread();
+}
+/* slide to the new position rather than jumping, unless it's a long way */
+function glide(q, to, p) {
+  const from = q.at; if (from[0] === to[0] && from[1] === to[1]) return; cancelAnimationFrame(q.id);
+  if (calm || metres(from, to) > 5000) { q.at = to; q.m.setLngLat(to); return; }
+  const t0 = performance.now(), ms = 2600;
+  const step = now => { const t = Math.min(1, (now - t0) / ms); q.at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]; q.m.setLngLat(q.at); if (t < 1) q.id = requestAnimationFrame(step); };
+  q.id = requestAnimationFrame(step); if (follow && sel === p.entity) centre(p);
+}
+/* people in the same spot stand side by side, so everyone can be seen and tapped */
+function spread() {
+  const all = Object.values(pins).map(q => ({q, s: map.project(q.at)})), done = new Set();
+  for (const a of all) {
+    if (done.has(a)) continue; const group = all.filter(b => !done.has(b) && Math.hypot(a.s.x - b.s.x, a.s.y - b.s.y) < 46); group.forEach(b => done.add(b));
+    group.forEach((b, i) => { b.q.m.setOffset([(i - (group.length - 1) / 2) * 66, 0]); });
+  }
+  for (const {q} of all) if (!q.arrow.hidden) q.arrow.style.transform = `rotate(${q.course - map.getBearing()}deg)`;
+}
+$("#all").onclick = () => { pick(null); };
+$("#tilt").onclick = () => { d3 = !d3; keep("flat", d3 ? "0" : "1"); shown(); if (map) map.easeTo({pitch: d3 ? 55 : 0, bearing: 0}); };
+$("#look").onclick = () => { night = !night; keep("look", night ? "dark" : "light"); shown(); if (map) { styled = false; map.setStyle(style(), {diff: false}); } };
+function shown() { $("#tilt").classList.toggle("on", d3); $("#tilt").setAttribute("aria-pressed", d3); $("#look").textContent = night ? "Light" : "Dark"; }
+$("#grab").onclick = () => { const c = $("#panel").classList; if (c.contains("tall")) { c.remove("tall"); c.add("low"); } else if (c.contains("low")) c.remove("low"); else c.add("tall"); };
+
+async function tick() {
+  let wait = 6000;
+  try {
+    data = await ask("/live"); $("#msg").hidden = true;
+    if (!map && !framed) { start(); $(".tools").hidden = !map; }
+    draw(); markers(); lines(); if (!framed) { framed = true; everyone(true); }
+    if (data.people.some(p => p.moving)) wait = 3000;
+  } catch (e) {
+    if (e.status === 410) { $("#msg").hidden = false; $("#msg").textContent = "This map has closed. Open Family again."; return; }
+    if (!data) { $("#msg").textContent = e.status ? "Home Assistant didn't answer. Trying again…" : "Can't reach Ghost Server. Trying again…"; } else console.error(e);
+  }
+  setTimeout(tick, document.hidden ? 20000 : wait);
+}
+shown(); tick();
+</script></body></html>
