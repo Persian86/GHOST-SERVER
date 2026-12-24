@@ -827,7 +827,7 @@ async def home_lights_off(dev: dict = Depends(device_auth)):
 
 @app.post("/api/v1/home/switch")
 async def home_switch(body: dict, dev: dict = Depends(device_auth)):
-    """A tap on a home tile. Lights, switches, fans, scenes only — never locks, alarms or doors."""
+    """A tap on a home tile. Lights, switches, fans, scenes, heaters and aircon only — never locks, alarms or doors."""
     eid = str(body.get("entity_id", ""))
     if not re.fullmatch(r"[a-z_]+\.[A-Za-z0-9_]+", eid):
         raise HTTPException(400, "bad entity_id")
