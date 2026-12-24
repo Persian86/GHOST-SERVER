@@ -362,10 +362,16 @@ def build(partial: bool = False) -> dict:
         "home": snapshots["home"][0] or {"connected": False, "tiles": []},
         "headlines": snapshots["headlines"][0] or [],
         "fire": snapshots["fire"][0],
+        "health": _health(),
         "panel_status": {name: value[1] for name, value in snapshots.items()},
         "features": {"faces": bool(store.get("faces_enabled")), "photo_frame_after": _int(store.get("photo_frame_after"), 5)},
         "theme": _theme(),
     }
+
+
+def _health() -> dict:
+    from . import health
+    return health.headline()
 
 
 def _theme() -> dict:
