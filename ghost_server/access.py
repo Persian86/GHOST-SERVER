@@ -23,7 +23,7 @@ PUBLIC_ROUTES = {("GET", "/api/v1/session"), ("GET", "/api/v1/key"),
                  ("GET", "/api/v1/modes"),          # room screens read Guard mode to pick Ghost's hat
                  ("GET", "/api/v1/app-update"),     # every Ghost app keeps itself up to date
                  # family locations: each handler also refuses guests (HOUSEHOLD_TOOLS)
-                 ("GET", "/api/v1/people"), ("POST", "/api/v1/people/track")}
+                 ("GET", "/api/v1/people"), ("POST", "/api/v1/people/track"), ("POST", "/api/v1/people/map")}
 SCHEMA = """CREATE TABLE IF NOT EXISTS device_access(device_id TEXT PRIMARY KEY,role TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS action_approvals(
  id TEXT PRIMARY KEY,device_id TEXT NOT NULL,role TEXT NOT NULL,digest TEXT NOT NULL,
