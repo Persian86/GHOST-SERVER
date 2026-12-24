@@ -13,8 +13,8 @@ substitutions:
   name: ghost-room
   friendly_name: Ghost Room
   room: Room
-  wake_word: hey_jarvis            # hey_jarvis | okay_nabu | hey_mycroft
-  wake_word_name: Hey Jarvis       # what the screen tells you to say
+  wake_word: okay_nabu             # okay_nabu | hey_mycroft (a "Hey Ghost" one has to be trained first)
+  wake_word_name: Okay Nabu       # what the screen tells you to say
   weather_entity: weather.home
   light_1: light.room_light
   light_1_name: Light
