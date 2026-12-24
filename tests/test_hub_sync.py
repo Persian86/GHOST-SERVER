@@ -28,3 +28,17 @@ def test_sync_helpers_never_leave_coroutines_unawaited_or_block_the_loop():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert hub.send_sync("c", {}) is False                # closed loop: no un-awaited coroutine
+
+
+def test_items_sent_one_by_one_stay_whole(tmp_path):
+    from fastapi.testclient import TestClient
+    from ghost_server import app as appmod, store
+    store.init(tmp_path / "whole.db")
+    appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "Kitchen", "kind": "tablet"}
+    try:
+        c = TestClient(appmod.app)
+        sent = c.post("/api/v1/lists", json={"list": "to do", "text": "x", "items": ["buy paint and brushes", " "]}).json()
+        assert sent["added"] == ["buy paint and brushes"]
+        assert c.post("/api/v1/lists", json={"list": "to do", "text": "sweep and mop"}).json()["added"] == ["sweep", "mop"]
+    finally:
+        appmod.app.dependency_overrides.clear()
