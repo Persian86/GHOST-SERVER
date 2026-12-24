@@ -150,6 +150,7 @@ DEFAULTS: dict[str, Any] = {
     "marquee_app_url": "",                                    # optional address reachable by tablets
     "marquee_key": "",
     "calendars": "",
+    "conversation_days": 90,                                # older conversations are deleted; 0 = keep them all
     "local_commands": True,                                 # simple commands without the AI (and without the internet)
     "whisper_url": "", "piper_url": "",                     # speech on the AI PC; blank = this machine (10300 / 10200)
     "calendar_add_to": "",                                  # Home Assistant calendar for new events (blank = the only one)
@@ -384,6 +385,28 @@ def remove_rules(match: str) -> int:
     for r in rows:
         x("DELETE FROM rules WHERE id = ?", (r["id"],))
     return len(rows)
+
+
+def conversation_days() -> int:
+    """How long conversations are kept. 0 = for ever, which is also what anything unreadable means:
+    a typing mistake on the admin page must never delete history."""
+    try:
+        n = int(str(get("conversation_days")).strip())
+    except (TypeError, ValueError):
+        return 0
+    return max(7, min(3650, n)) if n > 0 else 0
+
+
+def prune_turns(now: float | None = None) -> int:
+    """Delete conversations past their limit → how many lines. Facts, rules and reminders are never touched."""
+    days = conversation_days()
+    if not days:
+        return 0
+    before = (time.time() if now is None else now) - days * 86400
+    n = q("SELECT count(*) AS n FROM turns WHERE at < ?", (before,))[0]["n"]
+    if n:
+        x("DELETE FROM turns WHERE at < ?", (before,))
+    return n
 
 
 # ── turns & events ───────────────────────────────────────────────────────────
