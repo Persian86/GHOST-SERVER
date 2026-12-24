@@ -74,7 +74,16 @@ def send(now: float | None = None) -> str:
 async def loop() -> None:
     import logging
     log = logging.getLogger("ghost.daily")
+    pruned = 0.0
     while True:
+        try:
+            if time.monotonic() - pruned > 6 * 3600 or not pruned:
+                pruned = time.monotonic()
+                gone = await asyncio.to_thread(store.prune_turns)
+                if gone:
+                    log.info("Deleted %d conversation lines older than %d days", gone, store.conversation_days())
+        except Exception as e:  # noqa: BLE001
+            log.warning("Old conversations not deleted: %s", type(e).__name__)
         try:
             if store.get("ha_token") and due():
                 await asyncio.to_thread(send)

@@ -472,6 +472,10 @@
 
     <section data-tab="Memory">
       <div class="grid">
+        <div class="card"><h3>Conversations</h3>
+          <label>Delete conversations after (days)</label><input data-k="conversation_days" type="number" min="0" max="3650">
+          <div class="muted" style="margin-top:6px">0 keeps them all; otherwise at least 7. Deleting can't be undone. Things Ghost was asked to remember, rules and reminders are kept.</div>
+        </div>
         <div class="card"><h3>Add a fact</h3>
           <input id="factText" placeholder="Zoey's birthday is 12 May">
           <div class="row" style="margin-top:8px"><input id="factSec" placeholder="Section (People, Home…)" style="max-width:220px">

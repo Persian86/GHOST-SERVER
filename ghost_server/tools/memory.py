@@ -68,6 +68,8 @@ def past_conversations(args: dict, ctx: Ctx) -> str:
         days = max(1, min(365, int(args.get("days") or 30)))
     except (TypeError, ValueError):
         days = 30
+    kept = store.conversation_days()
+    days = min(days, kept) if kept else days
     skip = {"the", "a", "an", "and", "or", "of", "to", "my", "me", "we", "i", "about", "what", "did", "was", "it", "that", "you"}
     words = [w for w in re.findall(r"[a-z0-9']+", str(args.get("words") or "").lower()) if w not in skip][:6]
     stems = [w[:-1] if len(w) > 4 and w.endswith("s") else w for w in words]
@@ -85,7 +87,8 @@ def past_conversations(args: dict, ctx: Ctx) -> str:
         near = [r["at"] for r in rows if any(w in r["text"].lower() for w in stems)]
         rows = [r for r in rows if any(abs(r["at"] - t) < 120 for t in near)]
     if not rows:
-        return f"Nothing in the last {days} days on this device" + (f" mentions {' '.join(words)}." if words else ".")
+        return (f"Nothing in the last {days} days on this device" + (f" mentions {' '.join(words)}." if words else ".")
+                + (f" Conversations are only kept for {kept} days." if kept and days == kept else ""))
     out, last = [], ""
     for r in rows[-24:]:
         when = spoken_time(r["at"]) if _local(r["at"]).date() >= _local(now).date() else _local(r["at"]).strftime("%A %-d %B, %-I:%M%p")
