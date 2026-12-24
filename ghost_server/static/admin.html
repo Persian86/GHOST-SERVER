@@ -379,7 +379,7 @@
         </div>
         <div class="card" id="healthCard"><h3>Health check</h3>
           <div class="muted">Every morning Ghost checks Home Assistant, cameras, batteries, Spotify, his devices and room screens, backups, disk space and the AI brain, and sends you one notification if anything's wrong.</div>
-          <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
+          <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <label><input type="checkbox" id="healthWatch"> Message me when something drops out</label> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
           <div id="healthList" style="margin-top:8px"></div>
           <div class="status" id="healthStatus"></div>
         <div class="card" id="wateringCard"><h3>Garden watering</h3>
@@ -688,13 +688,13 @@ async function healthLoad(show) {
   try {
     if (show) $("#healthStatus").textContent = "Checking…";
     const r = await api("/admin/api/health", {passive: !show});
-    $("#healthOn").checked = r.on; $("#healthTime").value = r.time;
+    $("#healthOn").checked = r.on; $("#healthWatch").checked = r.watch; $("#healthTime").value = r.time;
     $("#healthList").innerHTML = r.checks.map(c => `<div>${c.ok ? "✓" : "⚠"} <b>${esc(c.name)}</b> — ${esc(c.detail)}${c.fix ? `<div class="muted">${esc(c.fix)}</div>` : ""}</div>`).join("");
     $("#healthStatus").textContent = "";
   } catch (e) { $("#healthStatus").textContent = e.message; }
 }
 async function healthSave(btn) {
-  try { await api("/admin/api/health", {method: "PUT", body: JSON.stringify({on: $("#healthOn").checked, time: $("#healthTime").value})}); $("#healthStatus").textContent = "✓ Saved"; }
+  try { await api("/admin/api/health", {method: "PUT", body: JSON.stringify({on: $("#healthOn").checked, time: $("#healthTime").value, watch: $("#healthWatch").checked})}); $("#healthStatus").textContent = "✓ Saved"; }
   catch (e) { $("#healthStatus").textContent = e.message; }
 }
 let wateringItems = [];

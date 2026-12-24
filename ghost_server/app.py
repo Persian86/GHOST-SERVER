@@ -277,7 +277,8 @@ def admin_health(_: bool = Depends(admin_auth)):
     checks = health.run()
     store.put("health_report", {"at": time.time(), "checks": checks})
     return {"checks": checks, "summary": health.summary(checks),
-            "time": store.get("health_time") or "08:00", "on": store.get("health_check") is not False}
+            "time": store.get("health_time") or "08:00", "on": store.get("health_check") is not False,
+            "watch": store.get("health_watch") is not False}
 
 
 @app.put("/admin/api/health")
@@ -285,6 +286,8 @@ def admin_health_set(body: dict, _: bool = Depends(admin_auth)):
     import re as _re
     if "on" in body:
         store.put("health_check", bool(body["on"]))
+    if "watch" in body:
+        store.put("health_watch", bool(body["watch"]))
     if "time" in body:
         t = str(body["time"]).strip()
         if not _re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
@@ -784,6 +787,13 @@ def run_presence(dev: dict, state: str) -> str:
 async def dashboard_ep(partial: bool = False, dev: dict = Depends(device_auth)):
     """The Ghost Hub tablet's always-on screen: weather, calendar, home tiles, headlines."""
     return await asyncio.to_thread(dashboard.build, partial)
+
+
+@app.get("/api/v1/house-health")
+async def house_health(fresh: bool = False, dev: dict = Depends(device_auth)):
+    """Is everything working? For the apps' Health page. ?fresh=1 checks again, at most every ten seconds."""
+    from . import health
+    return await asyncio.to_thread(health.report, 10 if fresh else 60)
 
 
 @app.get("/api/v1/marquee/launch")
