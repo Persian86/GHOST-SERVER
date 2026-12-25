@@ -410,7 +410,7 @@
           <div class="row" style="margin-top:8px"><button class="b" onclick="awaySave()">Save</button></div>
           <div class="status" id="awayState"></div>
         </div>
-        <div class="card" id="appUpdCard"><h3>Tablet &amp; phone app updates</h3>
+        <div class="card" id="appUpdCard"><h3>Tablet, phone &amp; PC app updates</h3>
           <div class="muted">New builds of the Ghost apps arrive from GitHub, signed with Ghost's app key. Nothing reaches a device until you say so. Android installs an update only if it's signed with the same key as the app already there.</div>
           <div id="appUpdToken" style="margin-top:8px"></div>
           <div id="appUpdList" style="margin-top:8px"></div>
@@ -651,7 +651,7 @@ const CARD_HOME = [
   ["Ghost Hub tablet", "Home & garden"], ["Do Not Disturb", "Home & garden"], ["Bushfire", "Cameras & safety"],
   ["Family locations", "People & family"], ["Visual ID", "People & family"], ["Phone presence", "People & family"],
   ["Marquee", "Music & media"], ["Health check", "System & security"], ["Garden watering", "Home & garden"],
-  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet & phone app updates", "System & security"], ["Frigate", "Cameras & safety"], ["Away from home", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
+  ["Update Ghost", "System & security"], ["Room screen updates", "System & security"], ["Tablet, phone & PC app updates", "System & security"], ["Frigate", "Cameras & safety"], ["Away from home", "System & security"], ["Morning routine", "Home & garden"], ["Rooms", "Devices & rooms"],
   ["Music", "Music & media"], ["Calendar", "Home & garden"],
 ];
 // Old tab → new section (its whole content moves).
@@ -800,7 +800,7 @@ async function frigatePush(btn) {
 function appUpdDraw(r) {
   $("#appUpdToken").innerHTML = r.has_token
     ? '<span class="muted">GitHub token saved (read-only).</span> <button class="b" onclick="appUpdToken(true)">Replace</button>'
-    : '<div class="muted">Paste a read-only GitHub token so Ghost can fetch the app builds (the app repositories are private). On GitHub: Settings → Developer settings → Fine-grained tokens → only the three Ghost app repositories → Contents: Read-only.</div>' +
+    : '<div class="muted">Paste a read-only GitHub token so Ghost can fetch the app builds (the app repositories are private). On GitHub: Settings → Developer settings → Fine-grained tokens → only the four Ghost app repositories → Contents: Read-only.</div>' +
       '<div class="row" style="margin-top:6px"><input id="appUpdTokenIn" type="password" autocomplete="off" placeholder="github_pat_…" style="flex:1"> <button class="b" onclick="appUpdToken(false)">Save token</button></div>';
   const ago = t => !t ? "not seen yet" : (Date.now() / 1000 - t < 3600 ? "checked in recently" : `last seen ${new Date(t * 1000).toLocaleString()}`);
   $("#appUpdList").innerHTML = r.apps.map(a => {

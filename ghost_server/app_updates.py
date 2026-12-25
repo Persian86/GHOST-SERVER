@@ -1,13 +1,17 @@
-"""Over-the-air updates for the Ghost Android apps (tablet, bedroom hub, phone).
+"""Updates for the Ghost apps (tablet, bedroom hub, phone, and the Windows desktop app).
 
 Each app's GitHub build signs a release APK with Ghost's permanent app key and publishes it as a
 release (tag app-<versionCode>) on its own private repository. Ghost Server reads those releases
 with a read-only GitHub token you paste on the admin page, downloads the newest APK, checks it
 against its description (package, size, SHA-256) and keeps it in /data/apps. Nothing is offered
 until you approve it (or turn on automatic updates). The apps ask GET /api/v1/app-update; an
-approved, newer build is offered, they download it from /api/v1/apps/<package>/<code>.apk, check
+approved, newer build is offered, they download it from /api/v1/apps/<package>/<code>.apk (or .exe), check
 its SHA-256 and hand it to Android, which installs it only if it's signed with the same key as
 the installed app.
+
+The desktop app works the same way with a Windows installer (app.exe) instead of an APK. Windows has
+no such key check, so the PC relies on the pinned connection to this server and the SHA-256, and it
+always asks the person at the PC before installing.
 """
 from __future__ import annotations
 
@@ -26,14 +30,17 @@ APPS = [
     {"id": "hub", "name": "Bedroom hub app", "repo": "Persian86/ghost-tablet-hub-master-bedroom",
      "package": "com.adam.ghosthub.bedroom"},
     {"id": "phone", "name": "Phone app", "repo": "Persian86/Ghost-Android-Mobile-Agent", "package": "com.adam.ghostagent"},
+    {"id": "desktop", "name": "Desktop app", "repo": "Persian86/DESK-TOP-AI", "package": "com.adam.ghostdesktop",
+     "ext": "exe"},
 ]
 TOKEN = "github_app_token"           # read-only token for the private app repositories
 APPROVED = "app_update_approved"     # {package: version_code}
 AUTO = "app_update_auto"
 SEEN = "app_update_seen"             # {device_id: {"package", "version_code", "can_install", "at"}}
 STATE = "app_update_state"           # {"checked_at", "errors": {package: text}}
-CHECK_EVERY = 5 * 60              # GitHub is asked every 5 minutes (3 small requests)
+CHECK_EVERY = 5 * 60              # GitHub is asked every 5 minutes (one small request per app)
 MAX_APK = 300 * 1024 * 1024
+MAX_EXE = 600 * 1024 * 1024        # the Windows installer carries everything Ghost needs
 KEEP = 2
 _PKG = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
 _lock = threading.Lock()
@@ -42,6 +49,10 @@ store.SECRET_KEYS.add(TOKEN)          # never shown back on the admin page
 
 def _known(package: str) -> dict | None:
     return next((a for a in APPS if a["package"] == package), None)
+
+
+def ext(package: str) -> str:
+    return (_known(package) or {}).get("ext", "apk")
 
 
 def _dir(package: str) -> Path:
@@ -57,7 +68,7 @@ def available(package: str) -> list[dict]:
             m = json.loads(meta.read_text())
         except (OSError, ValueError):
             continue
-        if m.get("package") == package and isinstance(m.get("version_code"), int) and (meta.parent / "app.apk").is_file():
+        if m.get("package") == package and isinstance(m.get("version_code"), int) and (meta.parent / f"app.{ext(package)}").is_file():
             out.append(m)
     return sorted(out, key=lambda m: m["version_code"], reverse=True)
 
@@ -91,8 +102,11 @@ def _verify(app: dict, meta: dict, apk: bytes) -> None:
     if not isinstance(meta.get("version_code"), int) or meta["version_code"] <= 0:
         raise ValueError("release has no version code")
     if len(apk) != meta.get("size") or hashlib.sha256(apk).hexdigest() != meta.get("sha256"):
-        raise ValueError("APK doesn't match its description")
-    if apk[:4] != b"PK\x03\x04":
+        raise ValueError("the download doesn't match its description")
+    if app.get("ext") == "exe":
+        if apk[:2] != b"MZ":
+            raise ValueError("not a Windows program")
+    elif apk[:4] != b"PK\x03\x04":
         raise ValueError("not an APK")
 
 
@@ -115,7 +129,8 @@ def _check_one(app: dict, token: str) -> bool:
     meta = json.loads(_asset(assets["app.json"], token, 16384))
     if meta.get("version_code") != code:
         raise ValueError("release tag and description disagree")
-    apk = _asset(assets["app.apk"], token, MAX_APK)
+    name = f"app.{ext(app['package'])}"
+    apk = _asset(assets[name], token, MAX_EXE if name == "app.exe" else MAX_APK)
     _verify(app, meta, apk)
     clean = {k: meta[k] for k in ("package", "version_code", "version_name", "size", "sha256") if k in meta}
     clean["version_name"] = str(clean.get("version_name", ""))[:32]
@@ -125,7 +140,7 @@ def _check_one(app: dict, token: str) -> bool:
     tmp = _dir(app["package"]) / f".{code}.part"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    (tmp / "app.apk").write_bytes(apk)
+    (tmp / name).write_bytes(apk)
     (tmp / "app.json").write_text(json.dumps(clean))
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
@@ -191,16 +206,16 @@ def offer(package: str, code: int) -> dict | None:
     if not t or t["version_code"] <= code:
         return None
     return {"version_code": t["version_code"], "version_name": t.get("version_name", ""), "size": t["size"],
-            "sha256": t["sha256"], "path": f"/api/v1/apps/{package}/{t['version_code']}.apk"}
+            "sha256": t["sha256"], "path": f"/api/v1/apps/{package}/{t['version_code']}.{ext(package)}"}
 
 
-def apk_path(package: str, code: int) -> Path | None:
+def app_path(package: str, code: int) -> Path | None:
     if not _known(package) or not _PKG.match(package):
         return None
     t = target(package)
     if not t or t["version_code"] != code:
         return None
-    p = _dir(package) / str(code) / "app.apk"
+    p = _dir(package) / str(code) / f"app.{ext(package)}"
     return p if p.is_file() else None
 
 
