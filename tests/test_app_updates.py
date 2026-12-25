@@ -172,3 +172,33 @@ def test_a_device_reports_what_stopped_its_update(env, monkeypatch):
           headers={"Authorization": f"Bearer {key}"})
     dev = au.overview()["apps"][0]["devices"][0]
     assert dev["problem"] == "Android wants a tap "
+
+
+DESK = "com.adam.ghostdesktop"
+
+
+def test_the_desktop_app_gets_a_windows_installer_the_same_way(env, monkeypatch):
+    from ghost_server import app as appmod
+    exe = b"MZ" + bytes(range(256)) * 8
+    meta = {"package": DESK, "version_code": 29000009, "version_name": "0.3.0", "size": len(exe),
+            "sha256": hashlib.sha256(exe).hexdigest(), "commit": "abc"}
+    app = next(a for a in au.APPS if a["package"] == DESK)
+    au._verify(app, meta, exe)
+    with pytest.raises(ValueError):                       # an APK, or anything else, is no Windows program
+        bad = b"PK\x03\x04" + exe
+        au._verify(app, {**meta, "size": len(bad), "sha256": hashlib.sha256(bad).hexdigest()}, bad)
+    d = au._dir(DESK) / "29000009"
+    d.mkdir(parents=True)
+    (d / "app.exe").write_bytes(exe)
+    (d / "app.json").write_text(json.dumps(meta))
+    store.put("approve_new_devices", False)
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Office PC", "desktop")
+    c, h = TestClient(appmod.app), {"Authorization": f"Bearer {key}"}
+    q = f"/api/v1/app-update?package={DESK}&version_code=1"
+    assert c.get(q, headers=h).json() == {}               # nothing until it's approved
+    store.put(au.APPROVED, {DESK: 29000009})
+    o = c.get(q, headers=h).json()
+    assert o["path"] == f"/api/v1/apps/{DESK}/29000009.exe"
+    assert c.get(o["path"], headers=h).content == exe
+    assert c.get(o["path"].replace(".exe", ".apk"), headers=h).status_code == 404
+    assert c.get(o["path"]).status_code == 401

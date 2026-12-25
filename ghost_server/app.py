@@ -528,8 +528,8 @@ def app_update_check(package: str, version_code: int, can_install: bool = True, 
     return app_updates.offer(package, version_code) or {}
 
 
-@app.get("/api/v1/apps/{package}/{code}.apk")
-def app_update_apk(package: str, code: int, request: Request, authorization: str | None = Header(None)):
+@app.get("/api/v1/apps/{package}/{code}.{kind}")
+def app_update_file(package: str, code: int, kind: str, request: Request, authorization: str | None = Header(None)):
     """An approved app build. Any approved device may fetch it whatever its household profile:
     keeping the apps up to date is never a feature to restrict. Android installs it only if it's
     signed with the same key as the app already there."""
@@ -538,11 +538,11 @@ def app_update_apk(package: str, code: int, request: Request, authorization: str
     if row is None:
         raise HTTPException(401, "Unknown or revoked device key — pair this device again")
     _check_device(row, _ip(request), request.url.scheme == "https")
-    path = app_updates.apk_path(package, code)
-    if path is None:
+    path = app_updates.app_path(package, code)
+    if path is None or path.suffix != f".{kind}":
         raise HTTPException(404, "That build isn't approved")
     store.touch_device(row["id"])
-    return FileResponse(path, media_type="application/vnd.android.package-archive",
+    return FileResponse(path, media_type="application/vnd.android.package-archive" if kind == "apk" else "application/octet-stream",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
