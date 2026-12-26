@@ -156,14 +156,18 @@ def deliver(text: str, cam: cameras.Cam, jpeg: bytes = b"", urgent: bool = False
 
 
 def _ring_first(cam: cameras.Cam) -> None:
-    """Tell the tablets at once: working out who it is can take many seconds, and one by the door opens the picture straight away."""
+    """Tell the tablets at once: working out who it is can take many seconds, and one by the door opens the picture straight
+    away. Each is told on its own, so one that has dropped off the Wi-Fi can't hold up the others or the ring."""
     from .hub import hub
+
+    def tell(did: str) -> None:
+        try:
+            hub.send_sync(did, {"type": "door_ring", "camera": cam.name, "at": time.time()})
+        except Exception:  # noqa: BLE001
+            pass
     for c in hub.online():
         if c.kind == "tablet":
-            try:
-                hub.send_sync(c.device_id, {"type": "door_ring", "camera": cam.name, "at": time.time()})
-            except Exception:  # noqa: BLE001 - the ring itself still has to go out
-                pass
+            threading.Thread(target=tell, args=(c.device_id,), name="Door ring", daemon=True).start()
 
 
 def ring(cam: cameras.Cam, source: str = "doorbell") -> str:

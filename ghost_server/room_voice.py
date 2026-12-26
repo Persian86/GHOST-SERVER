@@ -406,7 +406,8 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
             await asyncio.gather(*tasks, return_exceptions=True)
         _active.discard(did)
         if ducking is not None:
-            asyncio.ensure_future(_unduck_after(ducking, did))
+            from . import background
+            background.go(_unduck_after(ducking, did))
         if client is not None:
             try:
                 await client.aio.aclose()

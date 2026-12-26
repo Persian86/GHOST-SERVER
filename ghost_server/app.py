@@ -103,6 +103,7 @@ async def _lifespan(_app):
 
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
+from . import background
 from . import childsafe
 from . import alarm as _alarm
 from . import battery as _battery
@@ -1421,7 +1422,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                     if go:                      # music follows you, when that's turned on
                         from . import follow
                         await asyncio.to_thread(follow.on_wake, did)
-                asyncio.create_task(_answer())
+                background.go(_answer())
             elif kind == "water" and not access.limited(row["id"]):
                 # the Rooms card's tap buttons, via Home Assistant's ghost.water service
                 async def _water(m=msg, ws=ws):
@@ -1437,7 +1438,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                             await ws.send_json(reply)
                         except Exception:  # noqa: BLE001
                             pass
-                asyncio.create_task(_water())
+                background.go(_water())
             elif kind == "ping":
                 store.touch_device(row["id"])
                 await ws.send_json({"type": "pong", "t": time.time()})

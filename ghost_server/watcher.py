@@ -40,7 +40,6 @@ class Watch:
     look_for: str
     notify: list[str]            # device ids to tell
     started_by: str
-    started_at: float = field(default_factory=time.time)
     background: list[float] | None = None
     last_look: float = 0.0
     last_alert: float = 0.0

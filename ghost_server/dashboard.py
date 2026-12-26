@@ -24,7 +24,6 @@ _lock = threading.Lock()
 _panels = PanelCache(_cache, _lock)
 
 SWITCHABLE = {"light", "switch", "fan", "input_boolean", "scene", "script", "media_player"}
-READ_ONLY = {"lock", "alarm_control_panel", "cover", "climate", "sensor", "binary_sensor", "weather"}
 
 
 def _cached(key: str, ttl: float, fn):
