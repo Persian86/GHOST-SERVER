@@ -129,9 +129,17 @@ def _invalidate() -> None:
 def _prints():
     global _cache
     import numpy as np
+    from . import vault
     _schema()
     if _cache is None:
-        rows = store.q("SELECT f.person_id, f.emb, p.name FROM face_prints f JOIN people p ON p.id = f.person_id")
+        rows = []
+        for r in store.q("SELECT f.id, f.person_id, f.emb, p.name FROM face_prints f JOIN people p ON p.id = f.person_id"):
+            emb = vault.unseal(r["emb"])
+            if emb is None:
+                continue                        # locked on another machine: this person needs adding again
+            if not vault.sealed(r["emb"]):      # from before prints were locked
+                store.x("UPDATE face_prints SET emb = ? WHERE id = ?", (vault.seal(emb), r["id"]))
+            rows.append({"person_id": r["person_id"], "name": r["name"], "emb": emb})
         _cache = {"ids": [r["person_id"] for r in rows], "names": {r["person_id"]: r["name"] for r in rows},
                   "mat": np.array([np.frombuffer(r["emb"], dtype="float32") for r in rows]) if rows else None}
     return _cache
@@ -174,6 +182,8 @@ def delete_person(pid: int) -> None:
     voices.delete(pid)
     from . import personal
     personal.remove(pid)
+    from . import childsafe
+    childsafe.forget_person(pid)
 
 
 def _decode(image: str | bytes) -> bytes:
@@ -201,8 +211,9 @@ def enroll(name: str, image: str | bytes) -> dict:
         store.x("INSERT INTO people (name, created_at) VALUES (?, ?)", (name, time.time()))
         p = person(name)
     import numpy as np
+    from . import vault
     store.x("INSERT INTO face_prints (person_id, emb, created_at) VALUES (?, ?, ?)",
-            (p["id"], np.array(found[0][1], dtype="float32").tobytes(), time.time()))
+            (p["id"], vault.seal(np.array(found[0][1], dtype="float32").tobytes()), time.time()))
     extra = store.q("SELECT id FROM face_prints WHERE person_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
                     (p["id"], MAX_PRINTS))
     for r in extra:
@@ -212,17 +223,24 @@ def enroll(name: str, image: str | bytes) -> dict:
     return {"ok": True, "person": p["name"], "samples": n, "faces_in_photo": len(found)}
 
 
-def match(feat) -> tuple[str, float] | None:
+def scores(feat) -> dict[int, float]:
+    """How alike this face is to each person: {person id: -1 to 1}."""
     import numpy as np
     c = _prints()
-    if c["mat"] is None:
-        return None
-    sims = c["mat"] @ np.asarray(feat, dtype="float32")
     best: dict[int, float] = {}
-    for pid, s in zip(c["ids"], sims.tolist()):
+    if c["mat"] is None:
+        return best
+    for pid, s in zip(c["ids"], (c["mat"] @ np.asarray(feat, dtype="float32")).tolist()):
         best[pid] = max(best.get(pid, -1.0), s)
+    return best
+
+
+def match(feat) -> tuple[str, float] | None:
+    best = scores(feat)
+    if not best:
+        return None
     pid, score = max(best.items(), key=lambda kv: kv[1])
-    return (c["names"][pid], round(score, 3)) if score >= MATCH else None
+    return (_prints()["names"][pid], round(score, 3)) if score >= MATCH else None
 
 
 def identify(image: str | bytes, device: dict) -> dict:
@@ -234,6 +252,9 @@ def identify(image: str | bytes, device: dict) -> dict:
             seen.append({"name": m[0], "score": m[1], "box": box})
         elif not m:
             guests += 1
+    from . import childsafe
+    if found and childsafe.on():
+        childsafe.saw(device["id"], [scores(feat) for _, feat in found[:6]])
     now = time.time()
     if found:
         _presence[device["id"]] = {"names": [s["name"] for s in seen], "guests": guests, "at": now,

@@ -12,7 +12,7 @@ from . import (chat, door, faces, household, live, local_commands, meals, pc_spe
                voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
-from . import access
+from . import access, childsafe
 from . import alarm as _alarm
 from . import away as _away
 
@@ -174,7 +174,8 @@ async def session(dev: dict = Depends(device_auth)):
         "assistant_name": store.get("assistant_name"),
         "owner_name": store.get("owner_name"),
         "system_instruction": prompt.build(d),
-        "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"])],
+        "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])],
+        "child_safety": childsafe.public(d["id"]),
         "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
         "gemini": creds,
         "server_time": time.time(),
@@ -195,7 +196,7 @@ async def session(dev: dict = Depends(device_auth)):
     # talk (with their own tools + web search) when they can't reach the server.
     key = str(store.get("gemini_api_key") or "").strip()
     if not access.limited(d["id"]) and store.get("away_mode") and key \
-            and d.get("kind") in ("phone", "tablet"):
+            and d.get("kind") in ("phone", "tablet") and (childsafe.level(d["id"]) == "all" or childsafe.knows(d["id"])):
         out["offline"] = {"api_key": key, "model": store.get("gemini_live_model"),
                           "voice": store.get("gemini_voice")}
     return out
@@ -529,6 +530,102 @@ async def faces_enroll(body: dict, request: Request, dev: dict = Depends(device_
     return {**r, "ticket": tk}
 
 
+# ── child safety (childsafe.py) ──────────────────────────────────────────────
+@router.get("/api/v1/childsafe")
+def childsafe_get(request_id: str = "", dev: dict = Depends(device_auth)):
+    out = childsafe.public(dev["id"])
+    if request_id:
+        out["request"] = childsafe.request_state(dev["id"], request_id)
+    if childsafe.may_answer(dev["id"]):
+        out["requests"] = childsafe.pending()
+    return out
+
+
+@router.post("/api/v1/childsafe/check/start")
+def childsafe_start(dev: dict = Depends(device_auth)):
+    try:
+        return childsafe.start_check(dev["id"])
+    except PermissionError as e:
+        raise HTTPException(429, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/api/v1/childsafe/check")
+async def childsafe_check(body: dict, dev: dict = Depends(device_auth)):
+    """{ticket, images: [jpeg, base64], pcm: 16 kHz mono, base64}. Nothing sent here is kept."""
+    try:
+        return await asyncio.to_thread(childsafe.check, dev["id"], str(body.get("ticket") or ""),
+                                       body.get("images") or [], str(body.get("pcm") or ""))
+    except PermissionError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001 — a missing model never lets anyone through
+        raise HTTPException(503, f"The check isn't working on the server ({type(e).__name__}). Ask on the phone instead.")
+
+
+@router.post("/api/v1/childsafe/ask")
+def childsafe_ask(body: dict, dev: dict = Depends(device_auth)):
+    if not childsafe.on():
+        raise HTTPException(400, "Child safety is off")
+    what = " ".join(str(body.get("what") or "").split())[:80]
+    return childsafe.ask(dev["id"], f"They asked for: {what}." if what else "")
+
+
+@router.post("/api/v1/childsafe/end")
+def childsafe_end(dev: dict = Depends(device_auth)):
+    childsafe.end(dev["id"])
+    return childsafe.public(dev["id"])
+
+
+@router.post("/api/v1/childsafe/requests/{rid}")
+def childsafe_decide(rid: str, body: dict, dev: dict = Depends(device_auth)):
+    """Approve or reject from the owner's phone (the app asks for the fingerprint or PIN first)."""
+    if not childsafe.may_answer(dev["id"]):
+        raise HTTPException(403, "Only the owner's phone can answer this")
+    if type(body.get("approve")) is not bool:
+        raise HTTPException(400, "Choose approve or reject")
+    try:
+        return childsafe.decide(rid, body["approve"], dev["name"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.get("/admin/api/childsafe")
+def childsafe_admin(_: bool = Depends(admin_auth)):
+    return childsafe.overview()
+
+
+@router.post("/admin/api/childsafe")
+def childsafe_admin_set(body: dict, request: Request, _: bool = Depends(admin_auth)):
+    """{person: {id, level, approver}} | {device: {id, mode}} | {alert_phone} | {request: {id, approve}} | {end: device id}"""
+    try:
+        if "person" in body:
+            p = body["person"]
+            childsafe.set_person(int(p["id"]), str(p.get("level") or ""), p.get("approver") is True)
+            security.log("Child safety: who counts as a child or adult changed", _ip(request), "warn")
+        if "device" in body:
+            childsafe.set_device(str(body["device"]["id"]), str(body["device"]["mode"]))
+            security.log("Child safety: a device's setting changed", _ip(request), "warn", str(body["device"]["id"]))
+        if "alert_phone" in body:
+            did = str(body["alert_phone"] or "")
+            row = store.device(did) if did else None
+            if did and (row is None or row["revoked"] or row["kind"] != "phone"):
+                raise ValueError("Choose one of your paired phones")
+            store.put("child_alert_phone", did)
+            security.log("Child safety: the phone that gets asked changed", _ip(request), "warn", did)
+        if "request" in body:
+            childsafe.decide(str(body["request"]["id"]), body["request"].get("approve") is True, "the admin page")
+        if "end" in body:
+            childsafe.end(str(body["end"]))
+    except (KeyError, TypeError) as e:
+        raise HTTPException(400, "That change wasn't complete") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return childsafe.overview()
+
+
 # Voice ID is household personalisation, not proof of identity for permissions.
 @router.post("/api/v1/voices/enroll/start")
 async def voice_enroll_start(body: dict, request: Request, dev: dict = Depends(device_auth)):
@@ -573,7 +670,8 @@ async def voice_identify(body: dict, dev: dict = Depends(device_auth)):
     try:
         if body.get("sample_rate", 16000) != 16000:
             raise ValueError("Use 16 kHz mono PCM")
-        return await asyncio.to_thread(voices.identify, body.get("pcm") or "", dev["id"])
+        r = await asyncio.to_thread(voices.identify, body.get("pcm") or "", dev["id"])
+        return {k: v for k, v in r.items() if k != "person_id"}
     except ValueError:
         return {"person": None, "reason": "unclear_audio"}
     except Exception:

@@ -51,6 +51,8 @@ def command(text: str, ctx, request) -> str:
     cleaned = HERE.sub("", text).strip()
     if re.fullmatch(r"(?:play|watch|start|open|put on)\s+(?:it|this|that)[.!?]?", cleaned, re.I):
         return "Which film or show should I play here? Resolve the title from the conversation or ask the user; don't guess a title from a pronoun."
+    from . import childsafe
+    limit = childsafe.rating(device)
     sent = False
     try:
         capabilities = request("GET", "/ext/v1/assistant/capabilities")
@@ -58,6 +60,8 @@ def command(text: str, ctx, request) -> str:
         caps = capabilities.json()
         if caps.get("strictClientTarget") != 1 or caps.get("ghostHold") != 1:
             return "Update Marquee before using play here. No playback command was sent."
+        if limit is not None and caps.get("maxLevel") != 1:
+            return "Child safety is on here, and this Marquee can't be limited by rating until it's updated. Nothing was played."
         prepared = native(device, "prepare", token)
         client = prepared.get("client_id", "")
         connection = prepared.get("connection_id", "")
@@ -66,7 +70,8 @@ def command(text: str, ctx, request) -> str:
         # Mark uncertain before the HTTP call: a timeout may occur after Marquee accepted it.
         sent = True
         response = request("POST", "/ext/v1/assistant", json={
-            "text": cleaned, "targetClientId": client, "targetConnectionId": connection, "voiceCallId": token})
+            "text": cleaned, "targetClientId": client, "targetConnectionId": connection, "voiceCallId": token,
+            **({} if limit is None else {"maxLevel": limit})})
         response.raise_for_status()
         result = response.json()
         if not result.get("ok"):

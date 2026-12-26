@@ -46,7 +46,8 @@ def test_profile_published_only_after_four_samples_and_retry_is_safe(setup):
         assert bool(voices.profiles()) == (i == 3)
     assert voices.enroll(key, "tablet", 3, pcm(3))["complete"]
     row = store.q("SELECT * FROM voice_profiles")[0]
-    assert len(row["embedding"]) == 32 * 4
+    from ghost_server import vault
+    assert vault.sealed(row["embedding"]) and len(vault.unseal(row["embedding"])) == 32 * 4     # locked in the database
     assert "pcm" not in row.keys()
 
 

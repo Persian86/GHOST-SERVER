@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
-from . import config, store
+from . import config, store, vault
 
 MODEL = "wespeaker_en_voxceleb_resnet34_LM.onnx"
 MODEL_SHA = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
@@ -180,7 +180,7 @@ def enroll(token: str, device: str, index: int, encoded: str):
             center = unit(np.mean(held.vectors, axis=0))
             store.x("INSERT INTO voice_profiles VALUES(?,?,?,?,?,?) ON CONFLICT(person_id,device_id) DO UPDATE SET "
                     "model=excluded.model,embedding=excluded.embedding,samples=excluded.samples,updated_at=excluded.updated_at",
-                    (held.person_id, held.device, MODEL_TAG, center.astype("<f4").tobytes(), len(PHRASES), time.time()))
+                    (held.person_id, held.device, MODEL_TAG, vault.seal(center.astype("<f4").tobytes()), len(PHRASES), time.time()))
             held.complete = True
             held.vectors.clear()
         return _progress(token, held)
@@ -199,11 +199,16 @@ def delete(person_id: int):
             del _enrollments[key]
 
 
-def match(vector, rows):
+def match(vector, rows, children=frozenset()):
+    """Who this voice is. [children]: person ids recognised at a lower bar, because taking someone else for
+    the child only makes Ghost more careful (childsafe.py)."""
     vector = unit(vector)
     best = {}
     for row in rows:
-        stored = np.frombuffer(row["embedding"], dtype="<f4")
+        blob = vault.unseal(row["embedding"])
+        if blob is None:
+            continue                # locked on another machine: this voice needs learning again
+        stored = np.frombuffer(blob, dtype="<f4")
         if stored.shape == vector.shape:
             key = row.get("person_id", row["name"].casefold()) if isinstance(row, dict) else row["person_id"]
             score = float(unit(stored) @ vector)
@@ -211,17 +216,47 @@ def match(vector, rows):
                 best[key] = (score, row)
     scores = list(best.values())
     scores.sort(key=lambda item: item[0], reverse=True)
+    if children:
+        from .childsafe import CHILD_VOICE
+        kid = next(((s, k, r) for k, (s, r) in sorted(best.items(), key=lambda i: -i[1][0]) if k in children), None)
+        if kid and kid[0] >= CHILD_VOICE and scores[0][0] - kid[0] < MARGIN:
+            return {"person": kid[2]["name"], "person_id": kid[1], "score": round(kid[0], 3), "personalisation_only": True}
     if not scores or scores[0][0] < THRESHOLD:
         return {"person": None, "reason": "unknown"}
     if len(scores) > 1 and scores[0][0] - scores[1][0] < MARGIN:
         return {"person": None, "reason": "ambiguous"}
     score, row = scores[0]
-    return {"person": row["name"], "score": round(score, 3), "personalisation_only": True}
+    out = {"person": row["name"], "score": round(score, 3), "personalisation_only": True}
+    pid = _of(row, "person_id")
+    return {**out, "person_id": pid} if pid is not None else out
+
+
+def _of(row, key):
+    return row[key] if key in row.keys() else None
+
+
+def _rows():
+    _schema()
+    rows = store.q("SELECT v.*,p.name FROM voice_profiles v JOIN people p ON p.id=v.person_id WHERE v.model=?", (MODEL_TAG,))
+    for r in rows:
+        if not vault.sealed(r["embedding"]):        # from before prints were locked
+            store.x("UPDATE voice_profiles SET embedding=? WHERE person_id=? AND device_id=?",
+                    (vault.seal(r["embedding"]), r["person_id"], r["device_id"]))
+    return rows
+
+
+def who(encoded: str) -> dict:
+    """One deliberate recording, matched at the full bar and without the per-device pause (a grown-up check)."""
+    rows = _rows()
+    if not rows:
+        return {"person": None, "reason": "not_enrolled"}
+    samples, _ = decode_audio(encoded)
+    return match(engine.extract(samples), rows)
 
 
 def identify(encoded: str, device: str):
-    _schema()
-    rows = store.q("SELECT v.*,p.name FROM voice_profiles v JOIN people p ON p.id=v.person_id WHERE v.model=?", (MODEL_TAG,))
+    from . import childsafe
+    rows = _rows()
     if not rows:
         return {"person": None, "reason": "not_enrolled"}
     with _lock:
@@ -232,4 +267,8 @@ def identify(encoded: str, device: str):
             _last_query.clear()
         _last_query[device] = now
     samples, _ = decode_audio(encoded)
-    return match(engine.extract(samples), rows)
+    if not childsafe.on():
+        return match(engine.extract(samples), rows)
+    result = match(engine.extract(samples), rows, childsafe.children())
+    childsafe.heard(device, result)
+    return result

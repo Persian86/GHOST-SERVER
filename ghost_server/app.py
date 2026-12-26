@@ -93,7 +93,8 @@ async def _lifespan(_app):
           asyncio.create_task(firewatch.fire_loop()), asyncio.create_task(live.token_loop()), asyncio.create_task(net.loop()),
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
-          asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop())]
+          asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop()),
+          asyncio.create_task(childsafe.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -102,6 +103,7 @@ async def _lifespan(_app):
 
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
+from . import childsafe
 from . import alarm as _alarm
 from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
@@ -250,7 +252,7 @@ async def music_devices(dev: dict = Depends(device_auth)):
 @app.get("/api/v1/music/search")
 async def music_search(q: str = "", dev: dict = Depends(device_auth)):
     from . import spotify
-    return await asyncio.to_thread(_spotify, spotify.search, q)
+    return await asyncio.to_thread(_spotify, spotify.search, q, None, childsafe.level(dev["id"]) != "all")
 
 
 @app.get("/api/v1/music/playlists")
@@ -724,6 +726,9 @@ async def llm(body: dict, dev: dict = Depends(device_auth)):
     messages = body.get("messages") or []
     if not isinstance(messages, list) or not messages:
         raise HTTPException(400, "messages is empty")
+    rules = childsafe.prompt_text(dev["id"])
+    if rules:
+        messages = [{"role": "system", "content": rules}, *messages]
     fast = str(body.get("tier", "")).lower() == "fast"
     max_tokens = max(16, min(int(body.get("max_tokens") or 4096), 16000))
 
@@ -786,7 +791,10 @@ def run_presence(dev: dict, state: str) -> str:
 @app.get("/api/v1/dashboard")
 async def dashboard_ep(partial: bool = False, dev: dict = Depends(device_auth)):
     """The Ghost Hub tablet's always-on screen: weather, calendar, home tiles, headlines."""
-    return await asyncio.to_thread(dashboard.build, partial)
+    out = await asyncio.to_thread(dashboard.build, partial)
+    if childsafe.level(dev["id"]) != "all":
+        out = {**out, "headlines": [], "headlines_hidden": True}
+    return out
 
 
 @app.get("/api/v1/weather")
@@ -800,6 +808,8 @@ async def weather_page_ep(dev: dict = Depends(device_auth)):
 async def news_page_ep(section: str = "top", dev: dict = Depends(device_auth)):
     """One section of the apps' News page (news_feed.SECTIONS)."""
     from . import news_feed
+    if childsafe.level(dev["id"]) != "all":
+        return {"section": section, "title": "News", "at": 0, "stories": [], "sections": [], "restricted": True}
     return await asyncio.to_thread(news_feed.section, section)
 
 
@@ -816,7 +826,11 @@ async def marquee_launch_ep(dev: dict = Depends(device_auth)):
     from . import access, marquee_launch
     if not access.tool_allowed(dev['id'],'marquee'):
         raise HTTPException(403,'Marquee is not allowed for this device')
-    return marquee_launch.public_launch()
+    if not childsafe.on():
+        return marquee_launch.public_launch()
+    from .tools import marquee as _marquee
+    return {**marquee_launch.public_launch(), "rating": childsafe.rating(dev["id"]),
+            "limits": await asyncio.to_thread(_marquee.can_limit)}
 
 
 @app.get("/api/v1/home/entities")
@@ -1367,6 +1381,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
     store.touch_device(row["id"])
     await ws.send_json({"type": "welcome", "device_id": row["id"], "name": row["name"],
                         "assistant_name": store.get("assistant_name")})
+    await ws.send_json(await asyncio.to_thread(childsafe.greet, row["id"]))
     if not access.limited(row["id"]):
         await ws.send_json(quiet.snapshot(row["kind"], row["name"]))
     for snap in (household.timers_snapshot, household.lists_snapshot, household.notes_snapshot, meals.snapshot,
@@ -1388,7 +1403,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                 caps = [c for c in (msg.get("capabilities") or []) if isinstance(c, dict) and c.get("name")][:60]
                 conn.capabilities, conn.info = caps, msg.get("info") or {}
                 store.touch_device(row["id"], capabilities=caps, info=conn.info)
-                await ws.send_json({"type": "ready", "server_tools": [t["name"] for t in tools.declarations("live") if access.tool_allowed(row["id"],t["name"])]})
+                await ws.send_json({"type": "ready", "server_tools": [t["name"] for t in tools.declarations("live") if access.tool_allowed(row["id"],t["name"]) and not childsafe.hidden(row["id"],t["name"])]})
             elif kind == "result":
                 hub.resolve(msg, row["id"])
             elif kind == "event":
@@ -1609,6 +1624,8 @@ def _check_settings(body: dict) -> None:
     """The type checks every way into the settings (the form, an imported backup) shares."""
     if "household_access" in body and not isinstance(body["household_access"],bool):
         raise HTTPException(400,"Household access must be on or off")
+    if "child_safety" in body and type(body["child_safety"]) is not bool:
+        raise HTTPException(400, "Child safety must be on or off")
     if "handoff_enabled" in body and type(body["handoff_enabled"]) is not bool:
         raise HTTPException(400,"Conversation handoff must be on or off")
     if "camera_webrtc_enabled" in body and type(body["camera_webrtc_enabled"]) is not bool:
@@ -1632,6 +1649,8 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
             dashboard._cache.pop("headlines", None)
         from . import news_feed
         news_feed.forget()
+    if "child_safety" in changed:
+        childsafe.push_all()
     if "handoff_enabled" in changed:
         from . import handoff
         handoff.clear()
@@ -1642,7 +1661,7 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
         for conn in list(hub.conns.values()):
             _close_device_link(conn.device_id)
     if changed:                           # names only — never the values (keys, tokens)
-        sec = {"household_access", "approve_new_devices", "security_alerts"}
+        sec = {"household_access", "approve_new_devices", "security_alerts", "child_safety"}
         off = [k for k in sec & set(changed) if not body.get(k)]
         security.log(f"{how}: " + ", ".join(sorted(changed))[:180], _ip(request),
                      "warn" if off else "ok",
