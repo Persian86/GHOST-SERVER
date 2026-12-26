@@ -290,3 +290,11 @@ server can't be reached. When the level drops during a conversation, end it and 
 * The phone gets `{"type": "notify", "action": "child_override", "request_id", "device_name", "failed", "expires"}` and answers
   `POST /api/v1/childsafe/requests/{id} {approve}` after its own fingerprint or PIN.
 * `{"type": "child_check", "what"}`: open the check on this screen.
+
+## Toothbrush mode
+
+`POST /api/v1/brushing` → `{path, title}`: a page (`/brush/<token>`) that lasts half an hour, to show full screen. The
+link is the permission. `?start=1` goes straight to the toothpaste countdown. The page asks to be closed by opening
+`/brush/close`. A tablet that offers it declares the capability `open_brushing {path, start}`, which the server calls when
+someone says "toothbrush mode". While it's open the tablet stops listening for "Hey Ghost" (the songs would set it off).
+Songs are added on the admin page (People), cut to two minutes and kept in the data folder, never in this repo.

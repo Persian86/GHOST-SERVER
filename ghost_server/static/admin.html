@@ -518,6 +518,15 @@
         <table id="people"></table>
       </div>
 
+      <h2>Toothbrush mode</h2>
+      <div class="card"><h3>Toothbrush songs</h3>
+        <div class="muted">Say "Hey Ghost, toothbrush mode" or tap Toothbrush on a tablet. Each time, one of these songs plays at random. They are cut to exactly two minutes and stay on this server. With none here, Ghost plays his own tune.</div>
+        <div id="brushSongs" style="margin:10px 0"></div>
+        <label>Add songs (MP3, several at once)<input type="file" id="brushFiles" accept=".mp3,audio/mpeg" multiple onchange="brushAdd(this)"></label>
+        <div id="brushStatus" class="status" role="status"></div>
+        <div class="muted" id="brushCount"></div>
+      </div>
+
       <h2>Child safety</h2>
       <div class="card" id="childCard"><h3>Child safety</h3>
         <label><input type="checkbox" style="width:auto" id="cs_on" onchange="childSet(this.checked)"> Keep shared screens and speakers rated G unless a known adult is there</label>
@@ -1377,6 +1386,27 @@ async function test(what, btn) {
   st.textContent = r.message; st.className = "status " + (r.ok ? "ok" : "bad");
 }
 let csData = null;
+function brushShow(r) {
+  $("#brushSongs").innerHTML = r.songs.map(x => `<div class="row" style="margin:4px 0"><div style="flex:1">${esc(x.title)}</div><button class="b" aria-label="Remove ${esc(x.title)}" onclick="brushRemove('${esc(x.id)}')">Remove</button></div>`).join("") || "<div class='muted'>No songs yet.</div>";
+  $("#brushCount").textContent = `Stickers: ${r.this_week} this week, ${r.total} altogether.`;
+}
+async function drawBrushing() { brushShow(await api("/admin/api/brushing")); }
+async function brushRemove(id) {
+  if (!confirm("Remove this song from Ghost?")) return;
+  brushShow(await api("/admin/api/brushing", {method: "POST", body: JSON.stringify({remove: id})}));
+}
+async function brushAdd(input) {
+  const files = [...input.files], st = $("#brushStatus"), bad = []; input.disabled = true;
+  for (const [i, f] of files.entries()) {
+    st.className = "status"; st.textContent = `Preparing song ${i + 1} of ${files.length}: ${f.name}`;
+    try { await api("/admin/api/brushing/song?name=" + encodeURIComponent(f.name), {method: "POST", body: f}); }
+    catch (e) { bad.push(`${f.name}: ${e.message}`); }
+    await drawBrushing().catch(() => {});
+  }
+  input.disabled = false; input.value = "";
+  st.textContent = bad.length ? "Not added: " + bad.join(". ") : files.length === 1 ? "Song added." : `${files.length} songs added.`;
+  st.className = "status " + (bad.length ? "bad" : "ok");
+}
 const CS_WHY = {child: "a child is here", unsure: "not sure who's there", adult: "a known adult is here", personal: "someone's own device", lifted: "allowed by a grown-up", off: "off"};
 async function drawChild() {
   csData = await api("/admin/api/childsafe");
@@ -1406,6 +1436,7 @@ async function childSet(on) {
 }
 async function drawPeople() {
   drawChild().catch(() => {});
+  drawBrushing().catch(() => {});
   const r = await api("/admin/api/people");
   peopleList = r.people;
   await drawPersonal();

@@ -694,6 +694,8 @@ def admin_frigate_set(body: dict, _: bool = Depends(admin_auth)):
 # The household API (voice, alarm, timers, lists, notes, Visual ID, front door, meals): routes_home.py
 from .routes_home import router as _home_router  # noqa: E402
 app.include_router(_home_router)
+from .brushing import router as _brushing_router  # noqa: E402
+app.include_router(_brushing_router)
 
 
 # ── photo frame ──────────────────────────────────────────────────────────────
