@@ -129,11 +129,13 @@ def test_close_calls_go_to_the_child(env):
     assert .36 < float(FACES["blur"] @ CHILD) < faces.MATCH
     env.look("blur"); assert st(env) == ("G", "child")
     childsafe.end(env.tablet)
-    FACES["mumble"] = between(CHILD, STRANGER, .6)
+    FACES["mumble"] = between(CHILD, STRANGER, .41)
     assert childsafe.CHILD_VOICE < float(FACES["mumble"] @ CHILD) < voices.THRESHOLD
     assert env.speak("mumble")["person"] == "child" and st(env) == ("G", "child")
-    FACES["grown"] = between(PARENT, STRANGER, .6)              # an adult still needs the full match
+    FACES["grown"] = between(PARENT, STRANGER, .41)             # an adult still needs the full match
     childsafe.end(env.tablet); assert env.speak("grown")["person"] is None and st(env) == ("G", "unsure")
+    FACES["husky"] = between(PARENT, STRANGER, .46)             # .65: that's them, but not sure enough to lift anything by voice alone
+    assert env.speak("husky")["person"] == "parent" and st(env) == ("G", "unsure")
     for k in ("blur", "mumble", "grown"): FACES.pop(k)
 
 

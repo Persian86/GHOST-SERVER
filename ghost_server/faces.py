@@ -24,6 +24,7 @@ from pathlib import Path
 from . import config, store
 
 MATCH = 0.40            # SFace cosine similarity; OpenCV's reference threshold is 0.363
+SAME = 0.25             # pictures from one sitting: the same face turned well to the side still scores above this
 MAX_PRINTS = 20         # samples kept per person (newest win)
 GREET_EVERY = 3 * 3600  # don't re-greet the same person on the same device for 3 hours
 PRESENCE_FOR = 300      # "in front of the tablet" for 5 minutes after being seen
@@ -198,19 +199,22 @@ def _decode(image: str | bytes) -> bytes:
         raise ValueError("the photo wasn't valid base64") from e
 
 
-def enroll(name: str, image: str | bytes) -> dict:
+def enroll(name: str, image: str | bytes, session: list | None = None) -> dict:
+    """[session]: the prints already taken in this sitting; every picture in one has to be of the same person."""
     name = " ".join(str(name or "").split())[:40]
     if not name:
         return {"ok": False, "error": "Give the person a name first"}
     found = engine.faces(_decode(image))
     if not found:
         return {"ok": False, "error": "I couldn't see a face. Look straight at the camera in good light."}
+    import numpy as np
+    if session and max(float(np.dot(found[0][1], x)) for x in session) < SAME:
+        return {"ok": False, "error": "That looked like someone else. Only the person being added should be in the picture."}
     _schema()
     p = person(name)
     if p is None:
         store.x("INSERT INTO people (name, created_at) VALUES (?, ?)", (name, time.time()))
         p = person(name)
-    import numpy as np
     from . import vault
     store.x("INSERT INTO face_prints (person_id, emb, created_at) VALUES (?, ?, ?)",
             (p["id"], vault.seal(np.array(found[0][1], dtype="float32").tobytes()), time.time()))
@@ -219,6 +223,8 @@ def enroll(name: str, image: str | bytes) -> dict:
     for r in extra:
         store.x("DELETE FROM face_prints WHERE id = ?", (r["id"],))
     _invalidate()
+    if session is not None:
+        session.append(found[0][1])
     n = store.q("SELECT COUNT(*) AS n FROM face_prints WHERE person_id = ?", (p["id"],))[0]["n"]
     return {"ok": True, "person": p["name"], "samples": n, "faces_in_photo": len(found)}
 

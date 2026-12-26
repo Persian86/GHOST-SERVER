@@ -20,7 +20,12 @@ MODEL_SHA = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
 # Voice prints are tied to the exact model file: prints made with another file never match.
 MODEL_TAG = f"{MODEL}@{MODEL_SHA[:12]}"
 RATE = 16000
-THRESHOLD = .90
+# Measured with this model on real six-second recordings (quiet and noisy): one person's phrases score .46-.85 against
+# each other and .53-.90 against their own four-phrase print; different people reach .57 and .54 at most. The old limits
+# (.88 between phrases, .90 to recognise) were above what the same voice ever scores, so nobody could finish or be known.
+THRESHOLD = .62             # "that's them"
+SURE = .68                  # sure enough to count as an adult being here on the voice alone (childsafe.py)
+SAME = .40                  # phrases of one person while learning a voice: only a clearly different voice is refused
 MARGIN = .08
 PHRASES = [
     "Hello Ghost. This is my voice, and I am speaking naturally.",
@@ -111,6 +116,7 @@ class Enrollment:
     vectors: list = field(default_factory=list)
     hashes: list = field(default_factory=list)
     complete: bool = False
+    misses: int = 0
 
 
 _enrollments: dict[str, Enrollment] = {}
@@ -171,8 +177,13 @@ def enroll(token: str, device: str, index: int, encoded: str):
             raise ValueError("A recording was already accepted. Refresh the enrolment progress.")
         if held.vectors:
             center = unit(np.mean(held.vectors, axis=0))
-            if center.shape != vector.shape or float(center @ vector) < .88:
-                raise ValueError("That voice did not match the earlier phrases. Use the same speaker in a quiet room.")
+            if center.shape != vector.shape or float(center @ vector) < SAME:
+                held.misses += 1
+                if held.misses >= 2:                    # the first one may have been the bad one (a TV, someone else talking)
+                    held.vectors.clear(); held.hashes.clear(); held.misses = 0
+                    raise ValueError("Those didn't sound like the same speaker, so let's start again from the first phrase.")
+                raise ValueError("That didn't sound like the same speaker as before. Try it once more, close to the tablet.")
+        held.misses = 0
         held.vectors.append(vector)
         held.hashes.append(digest)
         if len(held.vectors) == len(PHRASES):
