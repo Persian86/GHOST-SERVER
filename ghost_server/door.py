@@ -155,8 +155,20 @@ def deliver(text: str, cam: cameras.Cam, jpeg: bytes = b"", urgent: bool = False
     return sent
 
 
+def _ring_first(cam: cameras.Cam) -> None:
+    """Tell the tablets at once: working out who it is can take many seconds, and one by the door opens the picture straight away."""
+    from .hub import hub
+    for c in hub.online():
+        if c.kind == "tablet":
+            try:
+                hub.send_sync(c.device_id, {"type": "door_ring", "camera": cam.name, "at": time.time()})
+            except Exception:  # noqa: BLE001 - the ring itself still has to go out
+                pass
+
+
 def ring(cam: cameras.Cam, source: str = "doorbell") -> str:
     """The doorbell was pressed (or "test the doorbell"): look, recognise, tell."""
+    _ring_first(cam)
     jpeg = b""
     try:
         jpeg = cameras.snapshot(cam, timeout=8)
