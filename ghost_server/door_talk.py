@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import camera_rtc, cameras, store
+from . import camera_rtc, store
 
 MOST_SECONDS = 20
 MAX_BYTES = 2_000_000                 # 20 s of 48 kHz mono, with room
@@ -180,12 +180,13 @@ async def listen(cam, most: float):
     url = camera_rtc.source(cam) if ready(cam) else None
     if not url:
         raise DoorError("This camera has no direct stream link, so Ghost can't hear it.")
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-fflags", "nobuffer", "-flags", "low_delay",
-        "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-flush_packets", "1", "pipe:1",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
 
     async def gen():
+        # Started here, not before: if the listener has already gone this never runs, and nothing is left listening.
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-fflags", "nobuffer", "-flags", "low_delay",
+            "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-flush_packets", "1", "pipe:1",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         end = time.monotonic() + most
         try:
             while time.monotonic() < end:

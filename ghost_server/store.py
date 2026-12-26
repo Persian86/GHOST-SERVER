@@ -258,10 +258,6 @@ def redeem_pair_code(code: str, name: str, kind: str, info: dict | None = None) 
     return device_id, key
 
 
-def pair_code_exists(code: str) -> bool:
-    return bool(q("SELECT 1 FROM pair_codes WHERE code = ? AND expires > ?", (str(code).strip(), time.time())))
-
-
 def device_by_key(key: str) -> sqlite3.Row | None:
     if not key:
         return None

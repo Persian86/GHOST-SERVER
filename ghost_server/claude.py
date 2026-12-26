@@ -12,9 +12,8 @@ WHY A FILE OF ITS OWN
     The rest of the app — the pipeline engine's history and core/gemini.py's
     ladder — keeps speaking the OpenAI shape. This file translates at the edge,
     in both directions, so nothing upstream has to know which brain it is
-    talking to. The class exposes exactly the same four methods as
-    OpenAICompatLLM (`complete`, `chat`, `probe`, `ensure_vision_known`), which
-    is the whole contract.
+    talking to. The class exposes the same two methods as
+    OpenAICompatLLM (`complete`, `chat`), which is the whole contract.
 
 WHAT IT ADDS ON TOP
     Prompt caching. A voice assistant re-sends the same large system prompt and
@@ -385,7 +384,6 @@ class AnthropicLLM:
             if choice:
                 self._turn_model = self.fast_model if choice == "fast" else self.model
             model = self._turn_model
-        self.last_model = model
         body = self._body(messages, tools, stream, temperature, model=model)
         async with self._httpx.AsyncClient(timeout=self.timeout) as cl:
             if not stream:
@@ -470,27 +468,6 @@ class AnthropicLLM:
             rows = r.json().get("data") or []
         found = sorted({str(m.get("id")) for m in rows if m.get("id")})
         return found or list(MODELS)
-
-    def ensure_vision_known(self, save=None) -> bool:
-        return True
-
-    def probe(self, check_vision: bool = True) -> tuple[bool, str]:
-        if not self.key:
-            return False, "Paste your Anthropic API key (console.anthropic.com)."
-        t0 = time.monotonic()
-        try:
-            self.complete([{"role": "user", "content": "Reply with the single word: ok"}],
-                          timeout=20.0, max_tokens=8)
-        except Exception as e:
-            msg = str(e)
-            if "401" in msg or "403" in msg:
-                return False, "Anthropic refused the key."
-            if "404" in msg:
-                return False, f"No model called '{self.model}'."
-            if "429" in msg:
-                return False, "Rate limited or out of credit."
-            return False, _terse(msg, 90)
-        return True, f"Claude answered in {time.monotonic() - t0:.2f}s  |  can see images"
 
 
 def _terse(text: str, limit: int = 160) -> str:
