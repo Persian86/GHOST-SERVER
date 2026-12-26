@@ -38,7 +38,7 @@ REQUEST_FOR = 300           # how long the owner's phone has to answer
 CHECK_FOR = 60              # a check has to finish within a minute of starting
 MAX_FAILS, FAILS_IN = 5, 600
 CHILD_FACE = .36            # a child is recognised more easily than an adult: a mistake that way is safe
-CHILD_VOICE = .80
+CHILD_VOICE = .52
 FACE_SURE, FACE_MARGIN = .45, .05
 RANK = {"G": 0, "PG": 1, "all": 4}      # Marquee's own rating levels
 
@@ -232,13 +232,15 @@ def saw(did: str, found: list[dict[int, float]]) -> None:
 
 def heard(did: str, result: dict) -> None:
     """A device's voice match came back (voices.identify)."""
+    from . import voices
     if not on():
         return
     pid, now = result.get("person_id"), time.time()
     if pid in children():
         _note(did, child=now)
     elif pid is not None and pid in _ids("level='adult'"):
-        _note(did, adult_voice=now)
+        if float(result.get("score") or 0) >= voices.SURE:      # a voice alone has to be a clear match to lift the limit
+            _note(did, adult_voice=now)
     elif result.get("reason") in ("unknown", "ambiguous") or pid is not None:
         _note(did, unknown_voice=now)
 

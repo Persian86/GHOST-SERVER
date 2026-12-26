@@ -816,6 +816,9 @@ def test_visual_id_enroll_identify_greet_and_prompt(server, admin, tmp_path, mon
     r = httpx.post(server + "/api/v1/faces/enroll", headers=h,
                    json={"name": "alex", "image": img(b"NOFACE"), "admin_password": "ghost-pass"}).json()
     assert not r["ok"] and "couldn't see a face" in r["error"]
+    # somebody else walking into the picture half way through isn't added to Alex
+    r = httpx.post(server + "/api/v1/faces/enroll", headers=h, json={"name": "Alex", "image": img(b"GUEST"), "ticket": tk}).json()
+    assert not r["ok"] and "someone else" in r["error"]
     # recognised (a slightly different shot), greeted once, with personal notes
     t.call_tool("notes", {"action": "leave", "to": "Alex", "text": "Bins go out tonight"})
     r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"ALEX2")}).json()

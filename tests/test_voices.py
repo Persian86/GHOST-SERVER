@@ -130,3 +130,35 @@ def test_http_requires_pairing_owner_and_bound_ticket(setup, monkeypatch):
         assert voices.profiles() == []
     finally:
         app.dependency_overrides.clear()
+
+
+def _like(score, seed=1):
+    """A voice print that scores exactly [score] against [1, 0, 0...]."""
+    v = np.random.default_rng(seed).normal(size=32); v[0] = 0; v /= np.linalg.norm(v)
+    out = v * np.sqrt(1 - score * score); out[0] = score
+    return out.astype("float32")
+
+
+def test_the_same_person_sounding_a_bit_different_can_finish_and_is_recognised(setup, monkeypatch):
+    # real recordings of one person score about .5 to .8 against each other
+    prints = iter([_like(.80, 1), _like(.75, 2), _like(.85, 3), _like(.78, 4)])
+    monkeypatch.setattr(voices.engine, "extract", lambda _: next(prints))
+    key = voices.ticket("tablet", setup)
+    for i in range(4): result = voices.enroll(key, "tablet", i, pcm(i))
+    assert result["complete"]
+    rows = voices._rows()
+    assert voices.match(_like(.80, 9), rows)["person"] == "Alice"
+    assert voices.match(_like(.30, 9), rows)["person"] is None
+
+
+def test_a_bad_first_phrase_does_not_block_the_rest(setup, monkeypatch):
+    other = np.array([0., 1.] + [0.] * 30, dtype="float32")
+    said = iter([other, _like(.9, 1), _like(.9, 2), _like(.9, 3), _like(.9, 4), _like(.9, 5), _like(.9, 6)])
+    monkeypatch.setattr(voices.engine, "extract", lambda _: next(said))
+    key = voices.ticket("tablet", setup)
+    voices.enroll(key, "tablet", 0, pcm(0))                                  # the television
+    with pytest.raises(ValueError, match="once more"): voices.enroll(key, "tablet", 1, pcm(1))
+    with pytest.raises(ValueError, match="start again"): voices.enroll(key, "tablet", 1, pcm(2))
+    assert voices.begin(key, "tablet", "Alice")["samples"] == 0
+    for i in range(4): result = voices.enroll(key, "tablet", i, pcm(10 + i))
+    assert result["complete"]

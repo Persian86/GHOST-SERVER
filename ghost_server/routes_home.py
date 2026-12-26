@@ -494,7 +494,7 @@ async def meals_shop(body: dict, dev: dict = Depends(device_auth)):
     return {**r, "days": meals.week()}
 
 
-_enrol_tickets: dict[str, tuple[str, float]] = {}
+_enrol_tickets: dict[str, tuple[str, float, str, list]] = {}      # device, until, name, prints this sitting
 
 
 @router.post("/api/v1/faces/enroll")
@@ -510,9 +510,13 @@ async def faces_enroll(body: dict, request: Request, dev: dict = Depends(device_
         tk = secrets.token_urlsafe(16)
         for k in [k for k, v in _enrol_tickets.items() if v[1] < time.time()]:
             _enrol_tickets.pop(k, None)
-        _enrol_tickets[tk] = (dev["id"], time.time() + 600)
+        _enrol_tickets[tk] = (dev["id"], time.time() + 600, "", [])
+    who = " ".join(str(body.get("name") or "").split()).lower()
+    held = _enrol_tickets[tk]
+    if held[2] != who:                                 # another name: another person, so start comparing afresh
+        held = _enrol_tickets[tk] = (held[0], held[1], who, [])
     try:
-        r = await asyncio.to_thread(faces.enroll, str(body.get("name") or ""), body.get("image") or "")
+        r = await asyncio.to_thread(faces.enroll, str(body.get("name") or ""), body.get("image") or "", held[3])
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
