@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Toothbrush mode</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+@font-face{font-family:Fredoka;src:url(assets/fredoka.woff2) format("woff2");font-weight:300 700}
+:root{color-scheme:dark;--sky:#050818;--ink:#f3f8ff;--soft:#b9c8e6;--mint:#6ff0cf;--pink:#ff7db4;--lemon:#ffe27a;--panel:#111a3cd9}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--sky);color:var(--ink);font:500 17px/1.4 Fredoka,"Trebuchet MS",sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--lemon);outline-offset:3px}
+h1,h2,p{margin:0}[hidden]{display:none!important}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#stage{position:absolute;inset:0;overflow:hidden}
+.side{position:absolute;left:max(4vw,20px,env(safe-area-inset-left));top:0;bottom:20px;width:min(36vw,440px);display:flex;flex-direction:column;justify-content:center;gap:18px;align-items:flex-start;z-index:5}
+h1,h2{font-weight:700;font-size:clamp(34px,4.6vw,62px);line-height:1.02;letter-spacing:-.01em;text-wrap:balance}
+.side p{font-size:clamp(17px,1.7vw,22px);color:var(--soft);max-width:26em}
+.big{background:var(--mint);color:#04261f;font-weight:700;font-size:clamp(22px,2.2vw,28px);padding:14px 34px 16px;border-radius:99px;box-shadow:inset 0 -5px 0 #2fbf9c,0 10px 34px #6ff0cf40}
+.big:active{transform:translateY(2px);box-shadow:inset 0 -2px 0 #2fbf9c}
+.pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.pick span{width:100%;color:var(--soft);font-size:16px}
+.pick button{min-height:44px;padding:8px 16px;border-radius:22px;background:var(--panel);border:2px solid #2b3a70}
+.pick button[aria-pressed=true]{border-color:var(--mint);background:#143a4a}
+</style>
+<main id="stage"><canvas id="back"></canvas><canvas id="gl"></canvas><canvas id="front"></canvas>
+
+<section class="side" id="hello">
+  <h1>Toothbrush mode</h1>
+  <p>Ghost brushes along with you for 2 minutes. Copy his brush like you're looking in a mirror.</p>
+  <button class="big" id="go">Let's brush</button>
+  <div class="pick" id="hats"><span>Dress Ghost</span></div>
+  <div class="pick" id="brushes"><span>Pick his brush</span></div>
+</section>
+
+<style>
+#ready{align-items:center;text-align:center;inset:auto 0 44px 0;width:auto;gap:4px;justify-content:flex-end}
+#ready b{font-size:clamp(90px,17vh,170px);line-height:.95;color:var(--lemon);font-weight:700;text-shadow:0 4px 0 #050818}
+#ready h2{text-shadow:0 2px 14px #050818}
+#play{gap:14px}
+#play .now{display:flex;gap:16px;align-items:center}
+#where{font-size:clamp(32px,4.2vw,58px)}
+#how{color:var(--ink)}
+#time{font-weight:700;font-size:clamp(64px,10.5vw,150px);line-height:.88;font-variant-numeric:tabular-nums;color:var(--lemon);letter-spacing:-.02em}
+.mouth{display:grid;grid-template-columns:repeat(2,clamp(62px,7.4vw,100px));gap:7px}
+.mouth i{display:block;height:clamp(44px,5vw,68px);background:#1a2550;border:3px solid #33447f;position:relative;overflow:hidden}
+.mouth i::before{content:"";position:absolute;inset:0;background:var(--mint);transform-origin:bottom;transform:scaleY(var(--f,0))}
+.mouth i.on{border-color:var(--lemon)}
+.mouth i:nth-child(1){border-radius:46px 10px 10px 10px}.mouth i:nth-child(2){border-radius:10px 46px 10px 10px}.mouth i:nth-child(3){border-radius:10px 10px 10px 46px}.mouth i:nth-child(4){border-radius:10px 10px 46px 10px}
+#move{font-size:16px;color:var(--soft)}
+#done{gap:14px;overflow-y:auto;justify-content:safe center;padding:4px}
+.stick{display:flex;flex-wrap:wrap;gap:8px}.stick button{width:66px;height:66px;padding:7px;border-radius:20px;background:var(--panel);border:2px solid #2b3a70}
+.stick button:hover{border-color:var(--lemon)}.stick svg,.week svg{width:100%;height:100%;display:block}
+.week{display:grid;grid-template-columns:auto repeat(7,minmax(0,44px));gap:5px;align-items:center;font-size:14px;color:var(--soft);text-align:center;width:100%}
+.week div{aspect-ratio:1;border-radius:12px;background:#111a3ccc;padding:4px}.week div.next{outline:3px dashed var(--lemon);outline-offset:-3px}
+.week div.new{animation:land .7s cubic-bezier(.2,1.6,.4,1)}@keyframes land{0%{transform:scale(4) rotate(-40deg);opacity:0}}
+.week{background:#0a1230e6;border-radius:20px;padding:10px 12px}.week em{font-style:normal;text-align:left;padding-right:6px}
+</style>
+<section class="side" id="ready" hidden><h2>Toothpaste on!</h2><b id="count">5</b></section>
+<section class="side" id="play" hidden>
+  <div id="time" role="timer">2:00</div>
+  <h2 id="where">Top left</h2>
+  <p id="how"></p>
+  <div class="mouth" id="mouth" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <p id="move"></p>
+  <button class="pill" id="pause">Pause</button>
+</section>
+<section class="side" id="done" hidden>
+  <h2 id="yay">All sparkling!</h2>
+  <p id="tip">Spit, don't rinse, so the toothpaste keeps working. Now pick a sticker.</p>
+  <div class="stick" id="stick"></div>
+  <div class="week" id="week"></div>
+  <button class="big" id="again" hidden>Finished</button>
+</section>
+
+<style>
+#shut{position:absolute;right:max(16px,env(safe-area-inset-right));top:max(16px,env(safe-area-inset-top));width:52px;height:52px;border-radius:50%;background:var(--panel);border:2px solid #2b3a70;z-index:9;display:grid;place-items:center}
+#shut svg{width:22px;height:22px}
+.pill{min-height:52px;padding:8px 26px;border-radius:26px;background:var(--panel);border:2px solid #2b3a70;font-size:19px}
+.pick button:disabled{opacity:.62;cursor:default}
+@media(max-aspect-ratio:1/1){
+ .side{left:20px;right:20px;width:auto;top:max(18px,env(safe-area-inset-top));bottom:22px;justify-content:flex-start;gap:9px}
+ #hello{align-items:center;text-align:center}#hello .big{order:9;margin-top:4px}#hello .pick{justify-content:center;gap:6px}#hello #hats{margin-top:auto}.pick span{font-size:15px}
+ .pick button{padding:6px 13px;font-size:16px}
+ #ready{top:auto;bottom:40px}
+ #play{display:grid;grid-template-columns:minmax(0,1fr) auto 58px;align-content:start;align-items:center;gap:4px 12px}
+ #time{grid-area:1/1;font-size:clamp(60px,18vw,120px)}.mouth{grid-area:1/2;gap:5px;grid-template-columns:repeat(2,54px)}.mouth i{height:38px}
+ #where,#how,#move{grid-column:1/-1}#pause{position:absolute;bottom:0;left:50%;transform:translateX(-50%)}
+ #hello h1,#done h2{padding-inline:58px}
+ #done{align-items:center;text-align:center;justify-content:flex-start}#done .stick{justify-content:center;margin-top:auto}#done .stick[hidden]+.week{margin-top:auto}.week{max-width:400px}
+ .stick{gap:6px!important}.stick button{width:50px;height:50px;padding:5px;border-radius:15px}
+}
+@media(max-height:560px) and (min-aspect-ratio:1/1){.side{gap:8px;bottom:10px}.pick span{display:none}h1,h2{font-size:32px}.side p{font-size:16px}.stick button{width:48px;height:48px}.week{gap:3px;grid-template-columns:auto repeat(7,30px)}}
+</style>
+<button id="shut" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+</main>
+<script src="assets/ghost.js"></script><script src="assets/song.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),{PI,sin,cos,min,max,abs,floor,exp,random,hypot}=Math,clamp=(v,a=0,b=1)=>min(b,max(a,v)),mix=(a,b,k)=>a+(b-a)*k,ease=v=>{v=clamp(v);return v*v*(3-2*v)};
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// ── what happens when ──
+const CORNERS=[{n:'Top left',x:-1,y:1},{n:'Top right',x:1,y:1},{n:'Bottom right',x:1,y:-1},{n:'Bottom left',x:-1,y:-1}];
+const HOW=['Little circles on the outside','Now the inside, flick away from the gums','Scrub the chewing tops, back and forth'];
+const MOVES=['The wobble','The bouncy castle','The twirl','The moon float'];
+const HATS={none:'No hat',party:'Party hat',bunny:'Bunny ears',beanie:'Beanie',crown:'Crown',wizard:'Wizard hat'},BRUSH={mint:['Mint',[.10,.85,.66],[1,.49,.70]],candy:['Candy',[1,.36,.62],[1,.88,.35]],rainbow:['Rainbow',[.35,.55,1],[1,.85,.3]],gold:['Gold',[1,.74,.16],[.98,.98,1]],galaxy:['Galaxy',[.36,.22,.86],[.35,.9,1]]};
+const HERE=location.pathname.replace(/\/$/,''),ask=async(what,body)=>{const r=await fetch(HERE+'/'+what,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()};
+const leave=()=>location.href='/brush/close';
+let info={hats:{},brushes:{},week:[],today:0,half:'morning'};
+let phase='hello',hat='party',brushKind='mint',t=0,paused=false,startedAt=0,phaseAt=0,clock=0,last=performance.now(),nextBar=0,sticker=null,giggle=-9,popped=0;
+// this time's song: Ghost deals them out, so each gets a turn before one comes round again
+let song=null,tune=null,playing=null,music=null,settled=false;
+async function getReady(){settled=false;try{info=await ask('state');hat=info.hat;brushKind=info.brush;dress();drawWeek();song=info.song;if(song){const f=await fetch(HERE+'/song/'+song.id);if(!f.ok)throw Error(f.status);tune=await new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(2,1,44100).decodeAudioData(await f.arrayBuffer())}}catch(e){console.warn('not ready',e);tune=null}settled=true}
+// fast songs are danced at half speed, so he brushes gently
+const beatAt=s=>{if(!playing)return s/Song.BEAT;const b=60/playing.bpm*(playing.bpm>145?2:1);return(s-playing.first)/b+16};
+let ac,bus;
+const sound=()=>{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();bus=Song.mix(ac);bus.gain.value=.8}ac.resume();return ac};
+function show(p){phase=p;phaseAt=clock;quietAt=Date.now();for(const k of['hello','ready','play','done'])$(k).hidden=k!==p;}
+let quietAt=Date.now(),wait=5;addEventListener('pointerdown',()=>quietAt=Date.now());
+setInterval(()=>{const m=(Date.now()-quietAt)/60000;if((phase==='done'&&m>3)||(phase==='hello'&&m>5)||(phase==='play'&&paused&&m>8))leave()},5000);
+function quietNow(){if(music){try{music.stop()}catch{}music=null}if(!ac)return;bus.disconnect();bus=Song.mix(ac);bus.gain.value=.8}
+function seek(s){quietNow();t=s;startedAt=ac.currentTime+.06-s;nextBar=Math.ceil(s/Song.BAR-.001);popped=floor(s/Song.END*12+.001);const b=s/Song.BAR;if(b%1>.01)nextBar=Math.ceil(b);playing=tune?song:null;corner0=floor(s/30);
+ if(tune){music=ac.createBufferSource();music.buffer=tune;volume=ac.createGain();music.connect(volume).connect(bus);music.start(startedAt+s,s)}}
+let volume=null,corner0=0;
+function chime(){const n=ac.currentTime;if(volume){volume.gain.setTargetAtTime(.4,n,.05);volume.gain.setTargetAtTime(1,n+.9,.25)}[0,4,7,12].forEach((k,i)=>Song.tick(ac,bus,n+i*.07,i===3))}
+function begin(){sound();ask('start',{}).catch(e=>console.warn(e));show('play');seek(0);paused=false;$('pause').textContent='Pause';foam=0}
+function end(){show('done');t=Song.END;$('again').hidden=true;sticker=null;$('stick').hidden=false;$('yay').textContent='All sparkling!';$('tip').textContent=TIP;drawWeek();burst(220)}
+const TIP="Spit, don't rinse, so the toothpaste keeps working. Now pick a sticker.";
+function ready(n){sound();wait=n;show('ready');for(let i=max(0,n-5);i<n;i++)Song.tick(ac,bus,ac.currentTime+i,0);Song.tick(ac,bus,ac.currentTime+n,1)}
+$('go').onclick=()=>ready(5);$('ready').onclick=()=>{if(settled)begin()};$('again').onclick=leave;$('shut').onclick=leave;
+function pause(p){if(phase!=='play'||p===paused)return;paused=p;if(p)quietNow();else{sound();seek(t)}$('pause').textContent=p?'Carry on':'Pause'}
+$('pause').onclick=()=>pause(!paused);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(true)});
+function picks(el,all,left,get,set){for(const b of el.querySelectorAll('button'))b.remove();for(const k in all){const b=document.createElement('button'),n=left[k]||0;b.textContent=(Array.isArray(all[k])?all[k][0]:all[k])+(n?`: ${n} more`:'');b.disabled=n>0;b.onclick=()=>{set(k);giggle=clock;for(const o of el.querySelectorAll('button'))o.setAttribute('aria-pressed',o===b);ask('look',{hat,brush:brushKind}).catch(()=>{})};b.setAttribute('aria-pressed',k===get());el.append(b)}}
+function dress(){picks($('hats'),HATS,info.hats,()=>hat,k=>hat=k);picks($('brushes'),BRUSH,info.brushes,()=>brushKind,k=>brushKind=k)}
+// ── stickers ──
+const P=(d,f,x='')=>`<path d="${d}" fill="${f}" ${x}/>`,C=(x,y,r,f)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}"/>`,svg=b=>`<svg viewBox="0 0 48 48" aria-hidden="true">${b}</svg>`,face=(x,y)=>C(x-5,y,1.9,'#20244a')+C(x+5,y,1.9,'#20244a')+`<path d="M${x-4} ${y+4}q4 4 8 0" fill="none" stroke="#20244a" stroke-width="2" stroke-linecap="round"/>`;
+const STICK={Star:svg(P('M24 3l6.3 13 14.2 1.900-10.400 9.900 2.600 14.200L24 35l-12.700 7 2.600-14.200L3.500 17.900 17.700 16z','#ffe27a')+face(24,22)),
+ Tooth:svg(P('M10 8c5-5 9-1 14-1s9-4 14 1c6 7 1 16-1 21-2 6-1 14-5 14s-3-12-8-12-4 12-8 12-3-8-5-14c-2-5-7-14-1-21z','#f4fbff')+face(24,18)),
+ Rainbow:svg(['#ff7db4','#ffe27a','#6ff0cf','#6aa8ff'].map((c,i)=>`<path d="M${5+i*4} 34a${19-i*4} ${19-i*4} 0 0 1 ${38-i*8} 0" fill="none" stroke="${c}" stroke-width="4.200"/>`).join('')+[7,12,36,41].map(x=>C(x,35,5,'#f4fbff')).join('')),
+ Planet:svg(C(24,24,14,'#ff9d6e')+P('M12 17q12 6 25 1 1 3 1 5-13 5-28 1 0-4 2-7z','#ffc48f')+`<ellipse cx="24" cy="26" rx="22" ry="5.500" fill="none" stroke="#6ff0cf" stroke-width="3" transform="rotate(-14 24 26)"/>`+C(19,22,1.8,'#20244a')+C(29,21,1.8,'#20244a')),
+ Heart:svg(P('M24 43C2 28 4 8 15 7c5 0 8 4 9 7 1-3 4-7 9-7 11 1 13 21-9 36z','#ff7db4')+face(24,21)),
+ Rocket:svg(P('M16 31l-8 8 1-12 7-6zM32 31l8 8-1-12-7-6z','#ff7db4')+P('M24 3c9 7 10 20 7 31H17C14 23 15 10 24 3z','#f4fbff')+C(24,19,5,'#6aa8ff')+P('M19 35h10l-5 11z','#ffe27a'))};
+const names=Object.keys(STICK);
+$('stick').innerHTML=names.map(n=>`<button aria-label="${n} sticker" data-n="${n}">${STICK[n]}</button>`).join('');
+const many=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+$('stick').onclick=async e=>{const b=e.target.closest('button');if(!b||sticker)return;sticker=b.dataset.n;giggle=clock;
+ try{info=await ask('done',{sticker});const won=info.won||[];$('yay').textContent=won.length?`You won ${won.join(' and ')}!`:`${many(info.this_week,'sticker')} this week!`;
+  $('tip').textContent=(info.streak>1?`${many(info.streak,'whole day')} in a row, morning and night. `:'')+(info.next?`${info.next.left} more for ${info.next.what}.`:'You have won everything!');burst(won.length?240:90)}
+ catch(x){$('yay').textContent='All sparkling!';$('tip').textContent="Ghost couldn't save the sticker this time."}
+ drawWeek();$('stick').hidden=true;$('again').hidden=false;if(ac){Song.pop(ac,bus,ac.currentTime);Song.tick(ac,bus,ac.currentTime+.12,1)}};
+function drawWeek(){const row=h=>[0,1,2,3,4,5,6].map(d=>{const v=(info.week[d]||{})[h],now=d===info.today&&h===info.half;return`<div class="${now?(sticker?'new':'next'):''}">${STICK[v]||''}</div>`}).join('');
+ $('week').innerHTML='<em></em>'+'MTWTFSS'.split('').map(d=>`<span>${d}</span>`).join('')+'<em>Morning</em>'+row('morning')+'<em>Night</em>'+row('night')}
+// ── drawing Ghost: the app's own model and shaders ──
+const back=$('back'),glc=$('gl'),front=$('front'),B=back.getContext('2d'),F=front.getContext('2d'),gl=glc.getContext('webgl',{alpha:true,antialias:true});
+let W=1,H=1,D=1,sharp=1.6,slow=0,frames=0;
+const prog=(v,f)=>{const p=gl.createProgram();for(const[k,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(k);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}
+ gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));p.u={};p.a={};return p};
+const HEAD='precision highp float;varying vec2 local;varying vec3 facing;uniform vec4 uPlace;';
+// shiny toy plastic for the brush, hats, bugs and foam
+const TOY_F=HEAD+`uniform vec3 colour;uniform float shine,soft;void main(){vec3 n=normalize(facing);if(n.z<0.)n=-n;vec3 l=normalize(vec3(-.45,.8,.75));
+ float d=max(dot(n,l),0.)*.68+.34;float r=pow(1.-clamp(n.z,0.,1.),2.5);float s=pow(max(dot(n,normalize(l+vec3(0,0,1))),0.),60.)*shine;
+ vec3 c=colour*d+colour*max(n.y,0.)*.10+vec3(.35,.45,.95)*r*.38+vec3(s)+soft*vec3(.10,.13,.22);gl_FragColor=vec4(pow(clamp(c,0.,1.),vec3(.8)),1.)*uPlace.w;}`;
+// his brushing grin: 24 teeth in four corners, each getting whiter as its corner is brushed
+const GRIN_F=HEAD+`uniform float open,time;uniform vec4 clean;uniform vec2 at;
+float h(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
+void main(){vec2 p=local;float w=.95;float k=sqrt(max(0.,1.-p.x*p.x/(w*w)));float top=mix(.10,.44,open)+.24*p.x*p.x;float ends=mix(.10,.44,open)+.24*w*w;float bot=ends-.03-mix(.22,1.50,open)*k;
+ float inside=min(top-p.y,p.y-bot);float a=smoothstep(-.012,.02,inside);
+ vec3 c=mix(vec3(.24,.03,.10),vec3(.06,.01,.05),smoothstep(-.5,.3,p.y));
+ float tg=1.-smoothstep(.9,1.05,length((p-vec2(0.,-.80))/vec2(.52,.42)));c=mix(c,vec3(.93,.34,.46)*(.72+.4*smoothstep(-1.,-.4,p.y)),tg);
+ for(int j=0;j<2;j++){float up=j==0?1.:-1.;float edge=j==0?top:bot;float y=(edge-p.y)*up;float ax=abs(p.x)/.30;float n=floor(ax);if(n>2.5)continue;
+  float tall=(j==0?.44:.34)-n*.045;float fx=fract(ax)-.5;float y0=.10;vec2 q=vec2(fx*.30,y-y0-tall*.5);vec2 b=vec2(.136,tall*.5)-.055;vec2 e=abs(q)-b;float s=length(max(e,0.))+min(max(e.x,e.y),0.)-.055;
+  float gum=smoothstep(.13+.03*cos(fx*6.28),.09+.03*cos(fx*6.28),y);c=mix(c,vec3(.95,.45,.56)*(1.-.25*smoothstep(.0,.12,y)),gum);
+  float m=smoothstep(.012,-.012,s);float q4=p.x<0.?(j==0?clean.x:clean.w):(j==0?clean.y:clean.z);float mine=clamp(q4*3.-(2.-n),0.,1.);
+  float grub=.55+.45*sin(p.x*31.+sin(p.y*23.)*2.);vec3 dirty=mix(vec3(1.,.94,.66),vec3(.96,.82,.46),grub*.8);vec3 white=vec3(.95,.985,1.);
+  vec3 t=mix(dirty,white,mine);t*=.80+.20*smoothstep(-.02,-.07,s);t+=vec3(.35)*mine*smoothstep(.035,.0,length(vec2(fx*.30+.055,(y-y0-tall*.30)*.55)));
+  float glint=smoothstep(.10,.0,abs(p.x*.8+p.y*.6-(fract(time*.22)*5.-2.5)));t+=glint*mine*.5;c=mix(c,t,m);}
+ float lip=smoothstep(.075,.0,abs(inside-.0))*step(abs(p.x),w);c=mix(c,vec3(.36,.38,.74),lip*.75);float glow=smoothstep(-.10,.0,inside)*(1.-a);
+ gl_FragColor=vec4(c*a+vec3(.42,.45,.95)*glow*.35,a+glow*.35)*uPlace.w;}`;
+const G=window.GHOST;
+// Happy closed eyes: a bright curve instead of a dark lid (new for this mode)
+G.EYE_F=G.EYE_F.replace('gl_FragColor = seen(color * 1.12, 1.0);','float shut=max(moodLaugh,eyeSide>0.0?moodWink:0.0);float line=(1.0-smoothstep(.09,.17,abs(p.y-(.38-.85*p.x*p.x))))*(1.0-smoothstep(.72,.86,abs(p.x)));vec3 joyful=mix(color*1.12,vec3(.62,.70,1.0),line*shut);gl_FragColor=seen(joyful,mix(1.0,line,smoothstep(.55,.95,shut)));');
+G.GLASS_V=G.GLASS_V.replace('uniform float clothTime','uniform vec3 reach; uniform float clothTime').replace('p.x+=lower*(clothLagX','p+=reach*smoothstep(.74,1.34,original.x)*exp(-sq((original.y-.34)/.42));\n    p.x+=lower*(clothLagX');
+// his hand: the same night-blue glass as his sheet
+const HAND_F=HEAD+`uniform float glow;void main(){vec3 n=normalize(facing);float g=pow(1.-clamp(abs(n.z),0.,1.),2.2);vec3 l=normalize(vec3(-.45,.8,.75));
+ vec3 c=vec3(.012,.012,.055)+mix(vec3(.03,.06,.30),vec3(.16,.035,.26),.5-.5*n.y)*(.22+glow*.22)+vec3(.27,.31,.62)*g*.50;c+=vec3(.018,.022,.075)*max(dot(n,l),0.)+vec3(.55,.6,.8)*pow(max(dot(n,normalize(l+vec3(0,0,1))),0.),45.)*.55;
+ gl_FragColor=vec4(pow(c,vec3(1./2.2)),1.)*uPlace.w;}`;
+const PR={glass:prog(G.GLASS_V,G.GLASS_F),eye:prog(G.FACE_V,G.EYE_F),brow:prog(G.FACE_V,G.BROW_F),toy:prog(G.FACE_V,TOY_F),grin:prog(G.FACE_V,GRIN_F),hand:prog(G.FACE_V,HAND_F)};
+const U=(p,n)=>n in p.u?p.u[n]:p.u[n]=gl.getUniformLocation(p,n),A=(p,n)=>n in p.a?p.a[n]:p.a[n]=gl.getAttribLocation(p,n),set=(p,o)=>{for(const k in o){const v=o[k];Array.isArray(v)?gl['uniform'+v.length+'fv'](U(p,k),v):gl.uniform1f(U(p,k),v)}};
+class Place{constructor(m){this.m=m||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}copy(){return new Place(this.m.slice())}
+ move(x,y,z){const m=this.m;for(let r=0;r<3;r++)m[12+r]+=m[r]*x+m[4+r]*y+m[8+r]*z;return this}
+ size(x,y=x,z=x){const m=this.m;for(let r=0;r<3;r++){m[r]*=x;m[4+r]*=y;m[8+r]*=z}return this}
+ turn(nod,turn,tilt){this.spin(turn,8,0);this.spin(nod,4,8);this.spin(tilt,0,4);return this}
+ spin(d,a,b){if(!d)return;const c=cos(d*PI/180),s=sin(d*PI/180),m=this.m;for(let r=0;r<3;r++){const p=m[a+r],q=m[b+r];m[a+r]=p*c+q*s;m[b+r]=q*c-p*s}}
+ axes(x,y,z){const m=this.m,o=m.slice();for(let r=0;r<3;r++){m[r]=o[r]*x[0]+o[4+r]*x[1]+o[8+r]*x[2];m[4+r]=o[r]*y[0]+o[4+r]*y[1]+o[8+r]*y[2];m[8+r]=o[r]*z[0]+o[4+r]*z[1]+o[8+r]*z[2]}return this}
+ at(x,y,z){const m=this.m;return[0,1,2].map(r=>m[r]*x+m[4+r]*y+m[8+r]*z+m[12+r])}}
+const raw=Uint8Array.from(atob(G.sheet),c=>c.charCodeAt(0)),dv=new DataView(raw.buffer),corners=dv.getInt32(4,true),count=dv.getInt32(8,true);
+const buf=(d,k=gl.ARRAY_BUFFER)=>{const b=gl.createBuffer();gl.bindBuffer(k,b);gl.bufferData(k,d,gl.STATIC_DRAW);return b};
+const sheet=buf(raw.slice(12,12+corners*28)),order=buf(raw.slice(12+corners*28,12+corners*28+count*2),gl.ELEMENT_ARRAY_BUFFER);
+const shape=pts=>({b:buf(new Float32Array(pts)),n:pts.length/6});
+const lathe=(line,s=26)=>{const o=[],put=(k,q)=>{const l=line[k],a=q*2*PI/s;o.push(cos(a)*l[0],l[1],-sin(a)*l[0],cos(a)*l[2],l[3],-sin(a)*l[2])};for(let i=0;i<line.length-1;i++)for(let q=0;q<s;q++){put(i,q);put(i+1,q);put(i+1,q+1);put(i,q);put(i+1,q+1);put(i,q+1)}return shape(o)};
+const arc=(n,to=PI)=>Array.from({length:n+1},(_,i)=>{const a=to*i/n;return[sin(a)*50,cos(a)*50,sin(a),cos(a)]});
+const BALL=lathe(arc(12)),CONE=lathe([[0,100,.894,.447],[50,0,.894,.447],[50,0,0,-1],[0,0,0,-1]]),PILL=lathe([...arc(6,PI/2).map(l=>[l[0]*.5,50+l[1]*.5-25,l[2],l[3]]),...arc(6,PI/2).reverse().map(l=>[l[0]*.5,-50-l[1]*.5+25,l[2],-l[3]])]);
+const DOME=(()=>{const o=[],put=(r,s)=>{const d=sin(r*PI/16),a=s*PI/20,n=[cos(a)*d,sin(a)*d,cos(r*PI/16)];o.push(...n.map(v=>v*50),...n)};for(let r=0;r<8;r++)for(let s=0;s<40;s++){put(r,s);put(r+1,s);put(r+1,s+1);put(r,s);put(r+1,s+1);put(r,s+1)}return shape(o)})(),CARD=shape([-50,-50,0,0,0,1,50,-50,0,0,0,1,50,50,0,0,0,1,-50,-50,0,0,0,1,50,50,0,0,0,1,-50,50,0,0,0,1]);
+// a finger: a round tube curled round the handle, back over the top and down the front
+const FINGER=(()=>{const o=[],A0=2.75,A1=-1.05,R=15,put=(i,j)=>{const u=i/22,a=mix(A0,A1,u),e=i===0||i===22?0:sin(clamp(min(u,1-u)*7)*PI/2),r=7.2*(1-.12*u)*max(e,.001),b=j/14*2*PI,n=[sin(b),cos(b)*sin(a),cos(b)*cos(a)];o.push(n[0]*r,sin(a)*R+n[1]*r,cos(a)*R+n[2]*r,...n)};for(let i=0;i<22;i++)for(let j=0;j<14;j++){put(i,j);put(i+1,j);put(i+1,j+1);put(i,j);put(i+1,j+1);put(i,j+1)}return shape(o)})();
+const glassy=(on,s,x,y,z,w,h,d,turn)=>{const p=PR.hand,q=on.copy().move(x,y,z);if(turn)q.turn(...turn);q.size(w,h,d);use(p,q);set(p,{glow:.5});draw(p,s)};
+const view={x:0,y:0,zoom:1,show:1};
+function use(p,place){gl.useProgram(p);gl.uniformMatrix4fv(U(p,'uModel'),false,place.m);gl.uniform4f(U(p,'uPlace'),view.x,view.y,view.zoom,view.show);gl.uniform2f(U(p,'uView'),W,H)}
+function draw(p,s){gl.bindBuffer(gl.ARRAY_BUFFER,s.b);const a=A(p,'aPlace'),b=A(p,'aFacing');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,3,gl.FLOAT,false,24,0);if(b>=0){gl.enableVertexAttribArray(b);gl.vertexAttribPointer(b,3,gl.FLOAT,false,24,12)}gl.drawArrays(gl.TRIANGLES,0,s.n)}
+const toy=(on,s,x,y,z,w,h,d,colour,o={})=>{const p=PR.toy,q=on.copy().move(x,y,z);if(o.turn)q.turn(...o.turn);q.size(w,h,d);use(p,q);set(p,{colour,shine:o.shine??.7,soft:o.soft||0});draw(p,s)};
+const onScreen=q=>[view.x+q[0]*view.zoom,view.y-(q[1]+20)*view.zoom,q[2]];
+const norm=v=>{const l=hypot(...v)||1;return v.map(x=>x/l)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],RAIN=[[1,.36,.45],[1,.66,.25],[1,.9,.35],[.3,.9,.55],[.35,.65,1],[.72,.5,1]];
+const MX=66,MY=47,MC=[0,17,71];                                             // his mouth: half width, half height, middle
+const toothAt=(c,n)=>[MC[0]+c.x*(.15+n*.30)*MX,MC[1]+(c.y>0?.24+.05*n:-.60+.13*n*n*.6)*MY,MC[2]+3-n*n*2.2];
+// three sugar bugs live in each corner, furthest back first; one goes each time a tooth is done
+const BUGS=CORNERS.flatMap((c,q)=>[2,1,0].map((n,i)=>({q,n,i,at:toothAt(c,n),hue:[[.95,.42,.35],[.62,.45,1],[.98,.62,.2],[.35,.75,.95]][(q*3+i)%4],jump:q*1.7+i})));
+let foam=0,foamAt=[],lastMouth=[0,0,1];
+const FOAM=Array.from({length:30},(_,i)=>{const a=PI*(1.08+.84*((i*.618)%1)),r=1.0+.18*((i*.37)%1);return{x:cos(a)*MX*r*.93,y:sin(a)*MY*r*1.0+6,z:-1+7*((i*.73)%1),s:.13+.13*((i*.29)%1),k:i/30}});
+// springs keep every pose change soft
+const S={};const spring=(k,to,dt,f=5,d=.75)=>{const s=S[k]||(S[k]={v:to,s:0});const w=f*2,n=Math.ceil(dt*120)||1,h=dt/n;for(let i=0;i<n;i++){s.s+=((to-s.v)*w*w-2*d*w*s.s)*h;s.v+=s.s*h}return s.v};
+function drawGhost(dt){
+ const beat=beatAt(t),q=clamp(floor(t/30),0,3),inQ=t-q*30,play=phase==='play',go=play&&!paused,party=phase==='done',part=inQ<10?0:inQ<20?1:2,corner=CORNERS[q],k=calm?.35:1;
+ const hop=abs(sin(beat*PI)),sway=sin(beat*PI/2),half=sin(beat*PI);let x=0,y=0,roll=0,yaw=0,pitch=0,sq=0;const time=clock;
+ if(go){if(q===0){x=sway*22;roll=-sway*9;y=hop*7;sq=(1-hop)*.035}
+  if(q===1){y=hop*30;x=sin(beat*PI/4)*26;roll=sway*5;sq=(1-hop)*.10}
+  if(q===2){const b=beat%8,s=b>6?ease((b-6)/2):0;yaw=s*360*(floor(beat/8)%2?-1:1);y=hop*10+sin(s*PI)*34;x=sway*30;roll=-sway*6+sin(s*PI*2)*8;sq=(1-hop)*.05-sin(s*PI)*.05}
+  if(q===3){x=sin(beat*PI/4)*44;y=18+sin(beat*PI/2)*24;roll=-cos(beat*PI/4)*13;yaw=sin(beat*PI/8)*16;pitch=sin(beat*PI/4)*5}}
+ else if(party){const b=(time-phaseAt)*2.13,j=abs(sin(b*PI/2));y=j*34;roll=sin(b*PI/2)*8;sq=(1-j)*.07;const s=clamp((time-phaseAt)/1.1);if(s<1)yaw=ease(s)*720}
+ else{x=sin(time*.7)*10;y=sin(time*1.35)*9;roll=sin(time*.9)*3;yaw=sin(time*.5)*6}
+ const g=time-giggle;if(g<1.2){roll+=sin(g*26)*7*(1.2-g);y+=sin(g/1.2*PI)*16}
+ x=spring('x',x*k,dt,9);y=spring('y',y*k,dt,11);roll=spring('roll',roll*k,dt,8);pitch=spring('pitch',pitch*k,dt,7);sq=spring('sq',sq*k,dt,12);if(calm)yaw=0;
+ const him=new Place().move(x,y,0).turn(pitch,yaw,roll).size(1+sq*1.1,1-sq*1.3+sin(time*1.35)*.008,1);
+ // where the brush is: small circles, then flicks, then scrubbing, always on the tooth that's being done
+ const n=2-clamp(floor(inQ/10),0,2),T=toothAt(corner,n),w=beat*PI*2*(part===2?1:1);let bx=T[0],by=T[1];
+ if(part===0){bx+=cos(w)*7;by+=sin(w)*6}else if(part===1){bx+=sin(w/2)*5;by+=corner.y*(-abs(sin(w/2))*15+7)}else{bx+=sin(w)*16;by-=corner.y*7-cos(w*2)*1.5}
+ const use1=spring('hold',play?1:0,dt,4,.9),wave=party?sin(time*7)*11:sin(time*1.6)*3,rest=[134+wave,72+abs(wave)*.3,58];
+ const head3=[spring('bx',mix(rest[0]-20,bx,use1),dt,play?16:6,.8),spring('by',mix(rest[1]+52,by,use1),dt,play?16:6,.8),mix(58,84,use1)];
+ const ht=spring('ht',play?corner.x*7+sin(w)*1.6:sin(time*.8)*6,dt,5),hp=spring('hp',play?-corner.y*7:sin(time*.6)*3,dt,5),tilt=spring('tilt',play?-corner.x*5+half*2:sin(time*.7)*5,dt,5);
+ const hd=him.copy().move(0,55,0).turn(hp,ht,tilt).move(0,-55,0);
+ const armR=spring('armR',play?.30+sin(w)*.07+(by-20)*.004:party?.75+sin(time*12)*.2:.35+sin(time*1.6)*.08,dt,9),armL=spring('armL',play?-.10-hop*.28:party?-.75-sin(time*12)*.2:-.05-sin(time*1.3)*.1,dt,9);
+ const grip=[mix(136,120,use1),mix(42,44-(by-20)*.12,use1),mix(44,60,use1)],ca=cos(armR),sa=sin(armR),tipX=.72+.66*ca-.24*sa,tipY=.12+.66*sa+.24*ca,reach=[grip[0]/100-tipX+.02,grip[1]/100-tipY-.02,grip[2]/100-.16];
+ gl.viewport(0,0,glc.width,glc.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
+ {const p=PR.glass;use(p,him.copy().size(100));const vx=S.x.s,vy=S.y.s;set(p,{reach,clothTime:time*1.25%100.53,leftArm:armL,rightArm:armR,clothLagX:clamp(-vx*.0011,-.3,.3),clothLagZ:clamp(sin(yaw*PI/180)*.2,-.3,.3),flutterX:clamp(vx*.0004,-.045,.045),flutterZ:.02*sin(time*3),flutterLift:clamp(vy*.0003,-.025,.025),headTurn:ht,headTilt:tilt,headPitch:hp,restBlend:0,starEnergy:go?.35+.5*exp(-(beat%1)*4):.25});
+ gl.bindBuffer(gl.ARRAY_BUFFER,sheet);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,order);[['aPlace',3,0],['aFacing',3,12],['aDown',1,24]].forEach(([a,c,o])=>{const i=A(p,a);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,c,gl.FLOAT,false,28,o)});
+ gl.colorMask(false,false,false,false);gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0);gl.colorMask(true,true,true,true);gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0);gl.disableVertexAttribArray(A(p,'aDown'))}
+ // eyes and brows, smiling with the beat
+ const blink=time%3.7<.16?abs(time%3.7-.08)/.08:1,laugh=spring('laugh',party||g<1.2?1:go&&part===2&&beat%16>14?.9:0,dt,7),wink=go&&beat%16>7&&beat%16<8.5?1:0,wk=spring('wink',wink,dt,9),up=spring('up',go?.35:.1,dt);
+ for(const s of[-1,1]){const eye=hd.copy().move(s*30.5,88,60).turn(-6,s*8,-s*4);
+  use(PR.eye,eye.copy().size(.466,.42,.105));set(PR.eye,{eyeBlink:blink,eyeRest:0,eyeJoy:.35,eyeCurious:0,eyeSkeptic:0,eyeSide:s,pupilX:spring('px',play?corner.x*.10:sin(time*.5)*.15,dt,4),pupilY:spring('py',play?-.13:0,dt,4),moodLaugh:laugh,moodWink:wk});draw(PR.eye,DOME);
+  gl.depthMask(false);gl.disable(gl.CULL_FACE);use(PR.brow,eye.copy().move(0,29+up*7+half*(go?2:0),-10).turn(6,-s*8,s*-4).size(.36,.13,1));draw(PR.brow,CARD);gl.depthMask(true);gl.enable(gl.CULL_FACE)}
+ const open=spring('open',play?(part===2?1:.92)+half*.03:party?.95:.72,dt,6),clean=party?[1,1,1,1]:play?CORNERS.map((_,i)=>clamp((t-i*30)/29)):[.0,.0,.0,.0];
+ const face=hd.copy().move(...MC);gl.depthMask(false);gl.disable(gl.CULL_FACE);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);if(cos((yaw+ht)*PI/180)>.35)gl.disable(gl.DEPTH_TEST);use(PR.grin,face.copy().size(MX/50,MY/50,1));set(PR.grin,{open,time,clean,at:[0,0]});draw(PR.grin,CARD);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.enable(gl.CULL_FACE);
+ // sugar bugs
+ for(const b of BUGS){const due=b.q*30+(b.i+1)*9.6;if(party||(play&&t>=due))continue;const near=play&&b.q===q&&2-b.i===n,shake=near?sin(time*34+b.jump)*1.6:0,bob=abs(sin((go?beat*PI:time*3)+b.jump))*3,on=hd.copy().move(b.at[0]+shake,b.at[1]+bob*(b.at[1]>MC[1]?-.6:.6),b.at[2]+7).turn(0,0,sin((go?beat*PI:time*2)+b.jump)*14).size(near?1.12:1);
+  toy(on,BALL,0,0,0,.155,.135,.13,b.hue);for(const s of[-1,1]){toy(on,BALL,s*3.4,2.6,5.4,.062,.07,.04,[1,1,1]);toy(on,BALL,s*3.2,2.4+(near?1:0),7,.028,.034,.02,[.05,.03,.12],{shine:0});toy(on,PILL,s*4,8,0,.018,.06,.02,b.hue,{turn:[0,0,-s*24]});toy(on,BALL,s*5.4,11,0,.034,.034,.034,[1,.9,.4])}toy(on,BALL,0,-2.6,6.2,near?.04:.05,near?.045:.018,.02,[.2,.02,.1],{shine:0})}
+ // foam gathers round his mouth, and starts fresh in each corner
+ foam+=((play?.18+.82*clamp(inQ/26):party?.12:0)-foam)*min(1,dt*1.6);
+ for(const f of FOAM){const s=clamp((foam-f.k)*5)*f.s*(1+.10*sin(time*4+f.k*40));if(s>.01)toy(hd,BALL,MC[0]+f.x,MC[1]+f.y,MC[2]+f.z,s,s,s*.8,[.86,.95,1],{shine:.9,soft:1})}
+ // the brush: bristles tip towards the teeth, handle runs back to his arm
+ {const b=head3,bristle=norm([mix(-1,0,use1),mix(.1,corner.y*.80,use1),mix(.55,-.62,use1)]),arm=grip,dir=norm([arm[0]-b[0],arm[1]-b[1],arm[2]-b[2]]),side=norm(cross(dir,bristle)),up2=norm(cross(side,dir)).map(v=>v),L=max(118,hypot(arm[0]-b[0],arm[1]-b[1])+26);
+  const on=hd.copy().move(b[0]-bristle[0]*10,b[1]-bristle[1]*10,b[2]-bristle[2]*10).axes(dir,up2,side),K=BRUSH[brushKind],rb=brushKind==='rainbow';
+  toy(on,BALL,2,0,0,.44,.10,.21,K[1]);toy(on,PILL,34,-1,0,.10,.42,.10,K[1],{turn:[0,0,90]});toy(on,PILL,34+(L-34)/2,-2,0,.24,(L-28)/100,.22,K[1],{turn:[0,0,90]});
+  for(let i=0;i<3;i++)toy(on,BALL,40+i*8,-1,0,.05,.155,.115,rb?RAIN[i]:K[2]);
+  for(let i=0;i<6;i++)for(const s of[-1,0,1])toy(on,PILL,-14+i*6.2,8+(i%5?0:1.5),s*5.4,.058,.13,.055,rb?RAIN[i]:i%2?K[2]:[.95,.98,1],{shine:.25});
+  if(play)for(let i=0;i<9;i++){const s=(.05+.05*((i*.37)%1))*(1+.25*sin(time*9+i*2));toy(on,BALL,-16+i*4.4,14+3*sin(time*7+i*3),7*sin(i*2.4),s,s,s,[.88,.96,1],{soft:1,shine:.9})}
+  // his hand: palm behind the handle, three fingers curled over it, thumb along the front
+  const w3=norm([-dir[0]*dir[2],-dir[1]*dir[2],1-dir[2]*dir[2]]),v3=cross(w3,dir),h=hd.copy().move(...grip).axes(dir,v3,w3);
+  glassy(h,BALL,1,-3,-11,.50,.46,.30);
+  for(let i=0;i<3;i++)glassy(h,FINGER,-13+i*13,0,0,1,[.98,1.06,.96][i],1,[0,0,(i-1)*-5]);
+  glassy(h,PILL,-10,-15,9,.26,.34,.24,[0,0,68])}
+ // hats rest on his head
+ {const h=hd.copy();if(hat==='party'){const c=h.copy().move(0,138,0).turn(0,0,-7);toy(c,CONE,0,0,0,.60,.58,.60,[1,.36,.62]);for(let i=0;i<9;i++){const y=5+i*5.2,r=30*(1-y/58),a=((i*2)%5-2)*.55;toy(c,BALL,sin(a)*r,y,cos(a)*r,.08,.08,.05,RAIN[(i*2+1)%6])}toy(c,BALL,0,59,0,.17,.17,.17,[1,.88,.35])}
+ if(hat==='bunny')for(const s of[-1,1]){const a=s*-12-S.roll.v*.6;toy(h,BALL,s*22,176,0,.24,.80,.16,[.96,.95,1],{turn:[0,0,a]});toy(h,BALL,s*22,176,7,.12,.60,.05,[1,.55,.72],{turn:[0,0,a]})}
+ if(hat==='crown'){const G2=[1,.78,.2];for(let i=0;i<20;i++){const a=i/20*2*PI,c=cos(a),z=sin(a);toy(h,BALL,c*38,141,z*36,.17,.24,.17,G2)}for(let i=0;i<8;i++){const a=i/8*2*PI+PI/8,c=cos(a)*38,z=sin(a)*36;toy(h,CONE,c,146,z,.26,.30,.20,G2);toy(h,BALL,c*1.04,177,z*1.04,.11,.11,.11,RAIN[i%6]);toy(h,BALL,c*1.14,142,z*1.14,.09,.11,.07,RAIN[(i+3)%6])}}
+ if(hat==='wizard'){const c=h.copy().move(0,132,0).turn(0,0,-6);toy(c,BALL,0,3,0,1.30,.13,1.15,[.24,.16,.66]);toy(c,CONE,0,4,0,.74,.76,.70,[.32,.22,.82]);toy(c,BALL,0,10,0,.76,.15,.72,[1,.8,.25]);for(let i=0;i<8;i++){const y=18+i*6.2,r=37*(1-y/80),a=((i*2)%5-2)*.5;toy(c,BALL,sin(a)*r,y,cos(a)*r,.09,.09,.05,i%2?[1,.88,.35]:[.8,.95,1])}toy(c,BALL,0,81,0,.15,.15,.15,[1,.88,.35])}
+ if(hat==='beanie'){toy(h,BALL,0,140,0,.92,.52,.82,[.10,.72,.62]);toy(h,BALL,0,129,0,.97,.17,.87,[.94,.97,1]);toy(h,BALL,0,168,0,.22,.22,.22,[1,.88,.35])}}
+ gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ lastMouth=onScreen(hd.at(...head3));facingUs=cos(yaw*PI/180)>.4;
+ // a bug's time is up: pop it where it stood
+ if(play){const now=BUGS.filter(b=>t>=b.q*30+(b.i+1)*9.6).length;if(now>popped&&now-popped<3){const b=BUGS[now-1],p=onScreen(hd.at(...b.at));popAt(p[0],p[1],b.hue);if(ac&&!paused)Song.pop(ac,bus,ac.currentTime)}popped=now}
+}
+let facingUs=true;
+// ── sky, lights, soap bubbles, foam and confetti ──
+let sky,puff,soap;const bits=[],bubs=[],SEA=[];
+const sprite=(s,f)=>{const c=document.createElement('canvas');c.width=c.height=s;f(c.getContext('2d'),s);return c};
+function resize(){const r=$('stage').getBoundingClientRect();W=max(1,r.width);H=max(1,r.height);D=min(devicePixelRatio||1,sharp);for(const c of[back,glc,front]){c.width=W*D;c.height=H*D}
+ sky=document.createElement('canvas');sky.width=W;sky.height=H;const s=sky.getContext('2d'),g=s.createLinearGradient(0,0,0,H);g.addColorStop(0,'#040716');g.addColorStop(.6,'#0b1a48');g.addColorStop(1,'#14548a');s.fillStyle=g;s.fillRect(0,0,W,H);
+ for(const[x,y,r2,c]of[[.75,.25,.5,'#1b7fa833'],[.25,.65,.55,'#7a2f8a2e'],[.6,.8,.6,'#1fb39a2b']]){const n=s.createRadialGradient(x*W,y*H,0,x*W,y*H,r2*max(W,H));n.addColorStop(0,c);n.addColorStop(1,'#0000');s.fillStyle=n;s.fillRect(0,0,W,H)}
+ for(let i=0;i<W*H/2600;i++){s.globalAlpha=.25+random()*.7;s.fillStyle=['#fff','#bfe6ff','#ffd9ec'][i%3];s.beginPath();s.arc(random()*W,random()*H*.9,random()**3*1.8+.4,0,7);s.fill()}s.globalAlpha=1;
+ SEA.length=0;for(let i=0;i<W/15;i++)SEA.push({x:(i+.5)*15+random()*10,s:26+random()*34,k:random()*7,d:random()})}
+puff=sprite(96,(c,s)=>{const g=c.createRadialGradient(s*.38,s*.32,s*.04,s/2,s/2,s/2);g.addColorStop(0,'#fff');g.addColorStop(.55,'#d9f3ff');g.addColorStop(.92,'#8fc6ee');g.addColorStop(1,'#8fc6ee00');c.fillStyle=g;c.beginPath();c.arc(s/2,s/2,s/2,0,7);c.fill()});
+soap=sprite(128,(c,s)=>{const g=c.createRadialGradient(s/2,s/2,s*.28,s/2,s/2,s*.48);g.addColorStop(0,'#bfefff08');g.addColorStop(.75,'#8fe8ff30');g.addColorStop(.92,'#ffb8e66e');g.addColorStop(1,'#d9fff000');c.fillStyle=g;c.fillRect(0,0,s,s);c.fillStyle='#ffffffd0';c.beginPath();c.ellipse(s*.33,s*.29,s*.09,s*.05,-.7,0,7);c.fill();c.fillStyle='#ffffff70';c.beginPath();c.arc(s*.68,s*.72,s*.03,0,7);c.fill()});
+for(let i=0;i<16;i++)bubs.push({x:random(),y:random(),s:16+random()**2*70,v:.018+random()*.04,k:random()*7});
+const COL=['#ff7db4','#ffe27a','#6ff0cf','#6aa8ff','#ff9d6e','#ffffff'];
+function burst(n){for(let i=0;i<n;i++){const left=i%2;bits.push({x:left?-10:W+10,y:H*.75,vx:(left?1:-1)*(180+random()*W*.75),vy:-(H*.7+random()*H*.75),c:COL[i%6],w:7+random()*8,h:5+random()*7,r:random()*7,vr:(random()-.5)*14,life:4.5,g:H*.95,kind:0})}}
+function popAt(x,y,h){const c=`rgb(${h.map(v=>v*255|0)})`;for(let i=0;i<16;i++){const a=i/16*2*PI,v=90+random()*170;bits.push({x,y,vx:cos(a)*v,vy:sin(a)*v-60,c:i%3?c:'#fff',w:4+random()*6,life:.7,g:260,kind:1})}bits.push({x,y,vx:0,vy:-50,life:.8,g:0,kind:2,w:26})}
+function star(c,x,y,r,a){c.save();c.translate(x,y);c.rotate(a);c.beginPath();for(let i=0;i<8;i++){const q=i%2?r*.28:r;c.lineTo(cos(i*PI/4)*q,sin(i*PI/4)*q)}c.closePath();c.fill();c.restore()}
+const SEAFRONT=()=>phase==='play'?.03+.13*t/120:phase==='done'?.10:.02;let sea=.02;
+function world(dt){
+ const beat=beatAt(t),on=phase==='play'&&!paused||phase==='done',pulse=on?exp(-((phase==='done'?(clock-phaseAt)*2.13:beat)%1)*3.5):0,q=clamp(floor(t/30),0,3);
+ B.setTransform(D,0,0,D,0,0);B.drawImage(sky,0,0,W,H);
+ if(on){B.save();B.globalCompositeOperation='lighter';const A2=[['#ff7db4','#6aa8ff'],['#6ff0cf','#ffe27a'],['#6aa8ff','#ff7db4'],['#ffe27a','#6ff0cf']][q];for(let i=0;i<6;i++){const a=PI/2+sin((calm?0:clock)*.5+i*1.05)*.75,x=view.x+(i-2.5)*W*.09,L=H*1.5;B.globalAlpha=(.05+.09*pulse)*(calm?.5:1);B.fillStyle=A2[i%2];B.beginPath();B.moveTo(x,-20);B.lineTo(x+cos(a-.09)*L,sin(a-.09)*L);B.lineTo(x+cos(a+.09)*L,sin(a+.09)*L);B.fill()}
+  const r=view.zoom*230*(1+pulse*.07),g=B.createRadialGradient(view.x,view.y,r*.2,view.x,view.y,r);g.addColorStop(0,'#3fd0ff');g.addColorStop(1,'#3fd0ff00');B.globalAlpha=.22+.16*pulse;B.fillStyle=g;B.fillRect(view.x-r,view.y-r,r*2,r*2);B.restore()}
+ for(const b of bubs){b.y-=b.v*dt*(on?1.8:1);if(b.y<-.15){b.y=1.1;b.x=random()}B.drawImage(soap,b.x*W+sin(clock+b.k)*14-b.s/2,b.y*H-b.s/2,b.s,b.s)}
+ sea+=(SEAFRONT()-sea)*min(1,dt*1.2);
+ F.setTransform(D,0,0,D,0,0);F.clearRect(0,0,W,H);
+ // the foam rises with the two minutes, up over his hem
+ const base=H-14-sea*min(H,800);for(const layer of[1,0,-1])for(const s of SEA){const r=s.s*(layer>0?1.1:1.35),y=base+(layer>0?-4:layer?66:22)+sin(clock*1.4+s.k+s.x*.008)*7-pulse*6*s.d+(layer>0?s.d*12:s.d*14);F.globalAlpha=layer>0?.8:1;F.drawImage(puff,s.x-r,y-r+18,r*2,r*2)}F.globalAlpha=1;F.fillStyle='#cfeaff';F.fillRect(0,base+44,W,H);
+ if(phase==='play'&&!paused&&facingUs&&random()<dt*16)bits.push({x:lastMouth[0]+(random()-.5)*30,y:lastMouth[1]+(random()-.5)*20,vx:(random()-.5)*70,vy:-30-random()*60,w:6+random()*12,life:1.5,g:-18,kind:3});
+ if(phase==='done'&&random()<dt*5)bits.push({x:lastMouth[0]*0+view.x+(random()-.5)*150*view.zoom,y:view.y-30*view.zoom+(random()-.5)*70*view.zoom,vx:0,vy:0,w:14+random()*16,life:.9,g:0,kind:2});
+ for(let i=bits.length;i--;){const p=bits[i];p.life-=dt;if(p.life<=0||p.y>H+40){bits.splice(i,1);continue}p.vy+=p.g*dt;if(!p.kind){p.vx*=1-dt*1.3;p.vy=min(p.vy,170)}p.x+=p.vx*dt;p.y+=p.vy*dt;F.globalAlpha=min(1,p.life*2.5);
+  if(p.kind===0){p.r+=p.vr*dt;F.save();F.translate(p.x,p.y);F.rotate(p.r);F.scale(1,cos(p.r*1.7));F.fillStyle=p.c;F.fillRect(-p.w/2,-p.h/2,p.w,p.h);F.restore()}
+  else if(p.kind===1){F.fillStyle=p.c;F.beginPath();F.arc(p.x,p.y,p.w*min(1,p.life*2),0,7);F.fill()}
+  else if(p.kind===2){F.fillStyle='#fffbe0';star(F,p.x,p.y,p.w*sin(min(1,p.life/.9)*PI),clock*.8)}
+  else F.drawImage(soap,p.x-p.w,p.y-p.w,p.w*2,p.w*2)}
+ F.globalAlpha=1;
+}
+glc.parentElement.addEventListener('pointerdown',e=>{if(e.target.closest('button,nav'))return;const dx=e.clientX-view.x,dy=e.clientY-view.y;if(hypot(dx,dy)<150*view.zoom&&phase!=='ready'){giggle=clock;for(let i=0;i<12;i++)bits.push({x:e.clientX,y:e.clientY,vx:(random()-.5)*240,vy:-random()*200,w:6+random()*14,life:1.2,g:-10,kind:3});if(ac)Song.pop(ac,bus,ac.currentTime)}});
+// ── the clock: the song itself keeps time, so the timer, the brush and the music can't drift apart ──
+const say=(el,v)=>{if(el.textContent!==v)el.textContent=v};
+function words(){const q=clamp(floor(t/30),0,3),inQ=t-q*30,left=max(0,Math.ceil(120-t-.02)),part=inQ<10?0:inQ<20?1:2;say($('time'),floor(left/60)+':'+String(left%60).padStart(2,'0'));say($('where'),(CORNERS[q].n)+' teeth');say($('how'),HOW[part]);say($('move'),playing?'Song: '+playing.title:"Ghost's dance: "+MOVES[q].toLowerCase());
+ const cells=$('mouth').children;[0,1,3,2].forEach((c,i)=>{cells[c].style.setProperty('--f',clamp((t-i*30)/30));cells[c].classList.toggle('on',i===q)})}
+function layout(){const wide=W>H;let x,y,z;if(wide){z=min((H-20)/440,W*.52/290);x=W*.69;y=H*.56}else{const top=phase==='play'?.60:phase==='done'?.42:phase==='ready'?.40:.42;z=min(W/325,H*(phase==='play'?.62:phase==='done'?.36:.42)/360);x=W/2;y=H*top}
+ if(phase==='ready'&&wide)x=W*.5,y=H*.40,z*=.86;view.x=spring('vx',x,1/60,4,1);view.y=spring('vy',y,1/60,4,1);view.zoom=spring('vz',z,1/60,4,1)}
+function step(dt){clock+=dt;
+ if(phase==='ready'){const n=wait-floor(clock-phaseAt);if(n<=0&&(settled||n<=-12))begin();else if(n<=0)say($('count'),'1');else say($('count'),String(n))}
+ if(phase==='play'){if(!paused){t=manual?t+dt:max(0,ac.currentTime-startedAt);if(!manual)while(!playing&&nextBar<64&&startedAt+nextBar*Song.BAR<ac.currentTime+.4){Song.bar(ac,bus,nextBar,startedAt+nextBar*Song.BAR);nextBar++}const c=floor(t/30);if(playing&&c>corner0&&c<4){corner0=c;chime()}if(t>=Song.END){if(!manual)Song.finale(ac,bus,ac.currentTime+.02);end()}}words()}
+ layout();world(dt);drawGhost(dt)}
+let manual=false;
+function loop(now){const dt=min(.05,(now-last)/1000);last=now;if(!manual){step(dt);frames++;slow+=dt>.021;if(frames===90){if(slow>45&&min(devicePixelRatio||1,sharp)>.7){sharp=min(devicePixelRatio||1,sharp)*.8;resize()}frames=slow=0}}requestAnimationFrame(loop)}
+new ResizeObserver(resize).observe($('stage'));resize();dress();drawWeek();
+// asked for out loud: straight to the toothpaste countdown
+getReady().then(()=>{if(new URLSearchParams(location.search).has('start')&&phase==='hello')ready(10)});
+window.brush={at(p,s,n=60){manual=true;show(p);t=s;popped=99;paused=false;if(p==='play')words();if(p==='done')end();for(let i=0;i<n;i++)step(1/60)},pause:()=>pause(true),wear(h,b){hat=h;brushKind=b},seek,state:()=>({song,playing,tune:tune&&tune.duration,t,phase,paused,sharp,settled})};
+requestAnimationFrame(loop);
+}
+</script></body></html>

@@ -69,7 +69,14 @@ def parse(text: str) -> tuple[str, dict] | None:
     t = _clean(text)
     if not t:
         return None
-    return _timers(t) or _reminder(t) or _say(t) or _house(t)
+    return _brushing(t) or _timers(t) or _reminder(t) or _say(t) or _house(t)
+
+
+def _brushing(t: str):
+    if re.fullmatch(r"(?:(?:start|open|do|begin|turn on|go (?:in)?to|it's|time for) )?(?:the |my |a )?(?:2 minute )?(?:tooth ?brush(?:ing)?|teeth brush(?:ing)?)(?: (?:mode|time|timer|song|party))?"
+                    r"|(?:(?:(?:it's )?time to|let's|help me|start|i need to|i want to|can we) )?brush(?:ing)? (?:my |our |your |the )?teeth(?: with me)?", t):
+        return "toothbrush_mode", {}
+    return None
 
 
 def _timers(t: str):

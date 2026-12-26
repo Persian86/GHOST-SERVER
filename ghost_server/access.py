@@ -12,7 +12,7 @@ import time
 from . import store
 
 ROLES = ("owner", "adult", "child", "guest")
-PUBLIC_TOOLS = {"weather", "news", "think_deeply", "fires_near_me"}
+PUBLIC_TOOLS = {"weather", "news", "think_deeply", "fires_near_me", "toothbrush_mode"}
 HOUSEHOLD_TOOLS = {"where_is"}          # every household member (children too), never guests
 PUBLIC_ROUTES = {("GET", "/api/v1/session"), ("GET", "/api/v1/key"),
                  ("POST", "/api/v1/key/rotate"),
@@ -24,6 +24,7 @@ PUBLIC_ROUTES = {("GET", "/api/v1/session"), ("GET", "/api/v1/key"),
                  ("GET", "/api/v1/app-update"),     # every Ghost app keeps itself up to date
                  # child safety only ever tightens a restricted device, or asks a grown-up
                  ("GET", "/api/v1/childsafe"), ("POST", "/api/v1/childsafe/end"), ("POST", "/api/v1/childsafe/ask"),
+                 ("POST", "/api/v1/brushing"),      # brushing teeth is for everyone
                  # family locations: each handler also refuses guests (HOUSEHOLD_TOOLS)
                  ("GET", "/api/v1/people"), ("POST", "/api/v1/people/track"), ("POST", "/api/v1/people/map")}
 SCHEMA = """CREATE TABLE IF NOT EXISTS device_access(device_id TEXT PRIMARY KEY,role TEXT NOT NULL);
