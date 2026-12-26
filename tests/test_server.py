@@ -833,7 +833,7 @@ def test_visual_id_enroll_identify_greet_and_prompt(server, admin, tmp_path, mon
     # a stranger is a guest, and nothing about them is stored
     r = httpx.post(server + "/api/v1/faces/identify", headers=h, json={"image": img(b"GUEST")}).json()
     assert r["people"] == [] and r["guests"] == 1
-    assert "don't recognise" in prompt.build(dict(store.device_by_key(t.key)))
+    assert "matched the face yet" in prompt.build(dict(store.device_by_key(t.key)))
     people = admin.get("/admin/api/people").json()["people"]
     assert [(p["name"], p["samples"]) for p in people] == [("Alex", 2)]
     # delete removes every print

@@ -24,6 +24,10 @@ from pathlib import Path
 from . import config, store
 
 MATCH = 0.40            # SFace cosine similarity; OpenCV's reference threshold is 0.363
+NAMED = 0.363           # enough to call somebody by name, when nobody else at home comes close (child safety keeps to MATCH)
+APART = 0.08            # how far ahead of the next person that has to be
+STILL = 0.25            # someone recognised a moment ago is still them at a poor angle, down to this
+STILL_FOR = 60          # seconds
 SAME = 0.25             # pictures from one sitting: the same face turned well to the side still scores above this
 MAX_PRINTS = 20         # samples kept per person (newest win)
 GREET_EVERY = 3 * 3600  # don't re-greet the same person on the same device for 3 hours
@@ -249,11 +253,27 @@ def match(feat) -> tuple[str, float] | None:
     return (_prints()["names"][pid], round(score, 3)) if score >= MATCH else None
 
 
+def name_for(feat, lately: tuple[str, ...] = ()) -> tuple[str, float] | None:
+    """Who to call this face. A little easier than [match], which decides what somebody may do: here a clear
+    lead over everyone else counts, and so does being the person who was recognised a moment ago ([lately])."""
+    best = sorted(((s, pid) for pid, s in scores(feat).items()), reverse=True)
+    if not best:
+        return None
+    (score, pid), second = best[0], best[1][0] if len(best) > 1 else -1.0
+    name = _prints()["names"][pid]
+    if score >= MATCH or (score >= NAMED and score - second >= APART) or (score >= STILL and name in lately):
+        return name, round(score, 3)
+    return None
+
+
 def identify(image: str | bytes, device: dict) -> dict:
     found = engine.faces(_decode(image))
-    seen, guests = [], 0
+    before = _presence.get(device["id"]) or {}
+    sure = {n: t for n, t in (before.get("sure") or {}).items() if time.time() - t < STILL_FOR}
+    seen, guests, closest = [], 0, 0.0
     for box, feat in found[:6]:
-        m = match(feat)
+        m = name_for(feat, tuple(sure))
+        closest = max([closest, *scores(feat).values()])
         if m and m[0] not in [s["name"] for s in seen]:
             seen.append({"name": m[0], "score": m[1], "box": box})
         elif not m:
@@ -263,7 +283,10 @@ def identify(image: str | bytes, device: dict) -> dict:
         childsafe.saw(device["id"], [scores(feat) for _, feat in found[:6]])
     now = time.time()
     if found:
-        _presence[device["id"]] = {"names": [s["name"] for s in seen], "guests": guests, "at": now,
+        # Only a proper match keeps a name going, or one good look would last all day.
+        sure.update({s["name"]: now for s in seen if s["score"] >= NAMED})
+        _presence[device["id"]] = {"names": [s["name"] for s in seen], "guests": guests, "at": now, "sure": sure,
+                                   "closest": round(closest, 2),
                                    "device": device.get("name", "")}
     out = {"people": seen, "guests": guests, "faces": len(found)}
     if seen:
@@ -297,8 +320,25 @@ def presence_text(device_id: str) -> str:
         extra = f", plus {p['guests']} person you don't recognise" if p["guests"] else ""
         return (f"[WHO IS HERE]\nThis device's camera recognises {names}{extra}. Address them by name "
                 f"naturally (not in every sentence). Recognition can be wrong; if they say otherwise, believe them.")
-    return ("[WHO IS HERE]\nSomeone you don't recognise is in front of this device. Treat them as a guest "
-            "and don't share anything personal about the household.")
+    return ("[WHO IS HERE]\nThis device's camera sees someone but hasn't matched the face yet. Don't share anything "
+            "personal about the household. If they ask who they are or say you should know them, call who_is_here, "
+            "which has the newest answer; the picture itself can't tell you.")
+
+
+def who_now(device_id: str) -> str:
+    """In words, for "who am I?" and "do you know who I am?"."""
+    p = here(device_id)
+    if not _prints()["ids"]:
+        return "Nobody has been set up in Visual ID yet, so faces can't be recognised."
+    if not p:
+        return "This device's camera hasn't had a clear look at a face in the last few minutes."
+    if p["names"]:
+        more = f", with {p['guests']} other face not recognised" if p["guests"] else ""
+        return f"In front of this device now: {' and '.join(p['names'])}{more}."
+    near = p.get("closest", 0) >= STILL
+    return ("The camera sees a face but can't match it to anyone set up in Visual ID"
+            + (", though it was close. Coming nearer, facing the tablet and turning a light on should do it."
+               if near else ". If they are set up, scanning again in Settings, Visual ID, in the room's usual light, will help."))
 
 
 def last_seen() -> list[dict]:
