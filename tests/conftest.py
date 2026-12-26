@@ -1,3 +1,9 @@
+import os
+import tempfile
+
+# before anything from Ghost is imported: tests never touch the real data folder (/data)
+os.environ.setdefault("GHOST_DATA", tempfile.mkdtemp(prefix="ghost-tests-"))
+
 import pytest
 
 
