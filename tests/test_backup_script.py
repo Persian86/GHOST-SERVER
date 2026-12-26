@@ -17,6 +17,7 @@ def test_backup(tmp_path):
     g = tmp_path / "ghost"
     (g / "ghost-server" / "models").mkdir(parents=True)
     (g / "ghost-server" / "models" / "big.bin").write_bytes(b"x" * 1000)
+    (g / "ghost-server" / "recognition.key").write_bytes(b"k" * 32)
     (g / "ghost-server" / "docs").mkdir()
     (g / "ghost-server" / "docs" / "note.txt").write_text("hi")
     db = sqlite3.connect(g / "ghost-server" / "ghost.db")
@@ -35,6 +36,7 @@ def test_backup(tmp_path):
         assert "./ghost-server/docs/note.txt" in names and "./homeassistant/configuration.yaml" in names
         assert not any("models" in n or "home-assistant_v2" in n or n.endswith("-wal") for n in names)
         assert names.count("./ghost-server/ghost.db") == 1
+        assert not any("recognition.key" in n for n in names), "a backup can't unlock face and voice prints"
         t.extract("./ghost-server/ghost.db", tmp_path / "restore")
     db.close()
     assert sqlite3.connect(tmp_path / "restore" / "ghost-server" / "ghost.db").execute("select x from t").fetchone() == (42,)

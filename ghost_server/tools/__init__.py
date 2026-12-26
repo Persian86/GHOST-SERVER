@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 TOOLS: dict[str, "Tool"] = {}
-_MODULES = ("brain", "memory", "home", "marquee", "web", "documents", "devices", "tasks", "security", "quiet", "household", "routines", "handoff", "location", "automate")
+_MODULES = ("brain", "memory", "home", "marquee", "web", "documents", "devices", "tasks", "security", "quiet", "household", "routines", "handoff", "location", "automate", "childsafe")
 _loaded = False
 
 
@@ -96,6 +96,12 @@ def run(name: str, args: dict | None, ctx: Ctx) -> str:
             from .. import action_feedback
             action_feedback.record(ctx, "blocked", "Action", "This device's household access profile does not allow that action. No action was sent.")
             return "Permission denied by this device's household access profile."
+        from .. import childsafe
+        no = childsafe.refuse(ctx.device_id, name, dict(args or {})) if ctx.device_id else None
+        if no:
+            from .. import action_feedback
+            action_feedback.record(ctx, "blocked", "Action", "Child safety is on here. A grown-up can allow it.")
+            return no
         out = t.handler(dict(args or {}), ctx)
         return out if isinstance(out, str) else str(out)
     except Exception as e:

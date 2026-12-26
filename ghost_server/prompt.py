@@ -17,6 +17,13 @@ def _now() -> dt.datetime:
 
 
 def build(device: dict) -> str:
+    """The instruction for one session, with this device's child safety rules last so nothing comes after them."""
+    from . import childsafe
+    rules = childsafe.prompt_text(device.get("hub_id") or device.get("id", ""))
+    return _build(device) + ("\n\n" + rules if rules else "")
+
+
+def _build(device: dict) -> str:
     from . import access
     name = store.get("assistant_name") or "Ghost"
     if access.limited(device.get("hub_id") or device.get("id", "")):

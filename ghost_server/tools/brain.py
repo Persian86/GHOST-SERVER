@@ -30,9 +30,10 @@ def think_deeply(args: dict, ctx: Ctx) -> str:
     q = str(args.get("question", "")).strip()
     if not q:
         return "No question was given."
+    from .. import childsafe
     model = "claude-opus-5-5" if str(args.get("effort", "")).lower() == "max" else None
     text, _ = claude(model).complete(
-        [{"role": "system", "content": _SYSTEM},
+        [{"role": "system", "content": _SYSTEM + (("\n\n" + rules) if (rules := childsafe.prompt_text(ctx.device_id)) else "")},
          {"role": "user", "content": q + (f"\n\nContext:\n{args['context']}" if args.get("context") else "")}],
         timeout=180, max_tokens=6000)
     return text.strip() or "Claude returned nothing."

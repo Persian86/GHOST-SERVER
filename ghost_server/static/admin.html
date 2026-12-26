@@ -518,6 +518,22 @@
         <table id="people"></table>
       </div>
 
+      <h2>Child safety</h2>
+      <div class="card" id="childCard"><h3>Child safety</h3>
+        <label><input type="checkbox" style="width:auto" id="cs_on" onchange="childSet(this.checked)"> Keep shared screens and speakers rated G unless a known adult is there</label>
+        <div class="muted">When Ghost isn't sure who is there, he stays at G. A child stays "here" for 10 minutes after being seen or heard. YouTube, the News page and films above G are off until a grown-up allows them. Recognising a young child's voice isn't reliable, which is why G is the starting point.</div>
+        <div id="csWarn" class="status bad" role="status"></div>
+        <h3 style="margin-top:14px">Who's who</h3>
+        <div class="muted">Add each person's face and voice on a tablet first: Settings → Visual ID → Add a person. Prints are locked on this server and never sent out. "Can allow PG" needs both face and voice.</div>
+        <table id="csPeople"></table>
+        <h3 style="margin-top:14px">Waiting for an answer</h3><div id="csAsks"></div>
+        <h3 style="margin-top:14px">Your devices</h3>
+        <table id="csDevices"></table>
+        <label>Phone that gets Approve / Reject when a check fails</label>
+        <select id="csPhone" onchange="childSave({alert_phone:this.value})"></select>
+        <div id="csStatus" class="status" role="status"></div>
+      </div>
+
       <h2>Personal replies &amp; vocabulary</h2>
       <div class="card"><h3>Conversation handoff</h3>
         <label><input type="checkbox" id="handoffEnabled" onchange="setHandoff(this.checked)"> Allow requested recaps between personal phones and desktops</label>
@@ -1360,7 +1376,36 @@ async function test(what, btn) {
   const r = await api("/admin/api/test/" + what, {method: "POST"});
   st.textContent = r.message; st.className = "status " + (r.ok ? "ok" : "bad");
 }
+let csData = null;
+const CS_WHY = {child: "a child is here", unsure: "not sure who's there", adult: "a known adult is here", personal: "someone's own device", lifted: "allowed by a grown-up", off: "off"};
+async function drawChild() {
+  csData = await api("/admin/api/childsafe");
+  $("#cs_on").checked = csData.on;
+  const kids = csData.people.filter(p => p.level === "child"), able = csData.people.filter(p => p.approver && p.face && p.voice);
+  $("#csWarn").textContent = !csData.on ? "" : [kids.length ? "" : "Nobody is marked as a child yet.", able.length ? "" : "Nobody can allow PG by face and voice yet, so every request goes to your phone."].filter(Boolean).join(" ");
+  $("#csPeople").innerHTML = csData.people.map(p => `<tr><td style="width:160px"><b>${esc(p.name)}</b><div class="muted">${p.face ? "Face added" : "No face yet"} · ${p.voice ? "voice added" : "no voice yet"}</div></td>
+    <td><select aria-label="${esc(p.name)} is" onchange="childPerson(${p.id},this.value,false)">${[["", "Not set (treated as unsure)"], ["child", "Child: G rated"], ["adult", "Adult"]].map(([v, t]) => `<option value="${v}" ${v === p.level ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+    <td>${p.level === "adult" ? `<label><input type="checkbox" style="width:auto" ${p.approver ? "checked" : ""} onchange="childPerson(${p.id},'adult',this.checked)"> Can allow PG</label>` : ""}</td></tr>`).join("") || "<tr><td class='muted'>Nobody yet. Add people from a tablet.</td></tr>";
+  $("#csAsks").innerHTML = csData.requests.map(r => `<div class="row" style="margin:6px 0"><div style="flex:1"><b>${esc(r.device)}</b><div class="muted">${esc(r.why)}</div></div><button class="b p" onclick="childSave({request:{id:'${r.id}',approve:true}})">Approve</button><button class="b" onclick="childSave({request:{id:'${r.id}',approve:false}})">Reject</button></div>`).join("") || "<div class='muted'>Nothing waiting.</div>";
+  $("#csDevices").innerHTML = csData.devices.map(d => `<tr><td style="width:180px"><b>${esc(d.name)}</b><div class="muted">${csData.on ? `${d.level === "all" ? "No limit" : "Up to " + d.level}: ${CS_WHY[d.why] || ""}${d.left ? `, ${Math.ceil(d.left / 60)} min left` : ""}` : "Off"}</div></td>
+    <td><select aria-label="${esc(d.name)} is" onchange="childSave({device:{id:'${d.id}',mode:this.value}})">${[["auto", ["phone", "desktop", "laptop"].includes(d.kind) ? "Automatic (someone's own)" : "Automatic (shared)"], ["shared", "Shared: starts at G"], ["personal", "Someone's own: no limit"]].map(([v, t]) => `<option value="${v}" ${v === d.mode ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+    <td>${d.why === "lifted" ? `<button class="b" onclick="childSave({end:'${d.id}'})">Back to G</button>` : ""}</td></tr>`).join("");
+  const phones = csData.devices.filter(d => d.kind === "phone");
+  $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+}
+async function childSave(body) {
+  const st = $("#csStatus");
+  try { await api("/admin/api/childsafe", {method: "POST", body: JSON.stringify(body)}); st.textContent = "Saved."; st.className = "status ok"; }
+  catch (e) { st.textContent = e.message; st.className = "status bad"; }
+  await drawChild();
+}
+function childPerson(id, level, approver) { return childSave({person: {id, level, approver}}); }
+async function childSet(on) {
+  if (!on && !confirm("Turn child safety off? Nothing will be limited on any screen.")) { drawChild(); return; }
+  await secSet("child_safety", on); await drawChild();
+}
 async function drawPeople() {
+  drawChild().catch(() => {});
   const r = await api("/admin/api/people");
   peopleList = r.people;
   await drawPersonal();

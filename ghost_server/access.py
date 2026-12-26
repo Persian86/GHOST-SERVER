@@ -22,6 +22,8 @@ PUBLIC_ROUTES = {("GET", "/api/v1/session"), ("GET", "/api/v1/key"),
                  ("GET", "/api/v1/fires"),
                  ("GET", "/api/v1/modes"),          # room screens read Guard mode to pick Ghost's hat
                  ("GET", "/api/v1/app-update"),     # every Ghost app keeps itself up to date
+                 # child safety only ever tightens a restricted device, or asks a grown-up
+                 ("GET", "/api/v1/childsafe"), ("POST", "/api/v1/childsafe/end"), ("POST", "/api/v1/childsafe/ask"),
                  # family locations: each handler also refuses guests (HOUSEHOLD_TOOLS)
                  ("GET", "/api/v1/people"), ("POST", "/api/v1/people/track"), ("POST", "/api/v1/people/map")}
 SCHEMA = """CREATE TABLE IF NOT EXISTS device_access(device_id TEXT PRIMARY KEY,role TEXT NOT NULL);
@@ -86,7 +88,7 @@ def outgoing_allowed(did, message):
     if enabled():
         row = store.device(parent(did))
         if row is None or row["revoked"] or not row["approved"]: return False
-    return (not limited(did) or message.get("type") in {"welcome", "ready", "pong", "app_update"}
+    return (not limited(did) or message.get("type") in {"welcome", "ready", "pong", "app_update", "child_safety", "child_check"}
             or message.get("safety") is True)
 
 

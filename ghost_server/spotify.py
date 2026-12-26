@@ -253,13 +253,14 @@ def devices(http=None) -> list[dict]:
     return [_device(d) for d in ((_api("GET", "/me/player/devices", http) or {}).get("devices") or [])]
 
 
-def search(query: str, http=None) -> dict:
+def search(query: str, http=None, clean: bool = False) -> dict:
+    """[clean]: leave out songs Spotify marks explicit (it doesn't mark albums, artists or playlists)."""
     query = " ".join(str(query or "").split())[:200]
     if not query:
         return {"tracks": [], "artists": [], "albums": [], "playlists": []}
     # Development Mode apps get at most 10 results per type (Spotify, Feb 2026).
     data = _api("GET", "/search", http, params={"q": query, "type": "track,artist,album,playlist", "limit": 10}) or {}
-    return {k: [_item(i) for i in ((data.get(k) or {}).get("items") or []) if i]
+    return {k: [_item(i) for i in ((data.get(k) or {}).get("items") or []) if i and not (clean and i.get("explicit"))]
             for k in ("tracks", "artists", "albums", "playlists")}
 
 
@@ -324,9 +325,9 @@ def control(action: str, uri: str = "", device_id: str = "", volume: int | None 
     raise SpotifyError(f"Unknown music action '{action}'.")
 
 
-def best(query: str, http=None) -> dict | None:
+def best(query: str, http=None, clean: bool = False) -> dict | None:
     """What 'play <query>' most likely means: an exact artist, playlist or album name, else the top song."""
-    found = search(query, http)
+    found = search(query, http, clean=True) if clean else search(query, http)
     q = " ".join(str(query or "").lower().split())
     for kind in ("artists", "playlists", "albums"):
         for item in found[kind]:

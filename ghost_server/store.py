@@ -102,6 +102,8 @@ def x(sql: str, args: tuple = ()) -> int:
 # ── settings ─────────────────────────────────────────────────────────────────
 DEFAULTS: dict[str, Any] = {
     "handoff_enabled": False,
+    "child_safety": False,      # G rated unless a known adult is here (childsafe.py)
+    "child_alert_phone": "",    # the phone that gets Approve / Reject (empty = the owner's phones)
     "household_access": False,  # opt-in; admin assigns device access ceilings
     "owner_name": "",
     "assistant_name": "Ghost",

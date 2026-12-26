@@ -267,3 +267,26 @@ leaves, stars, sparkles. `accessory`: none, witch_hat, santa_hat, bunny_ears, pa
 poppy, bow_tie, sunglasses, beanie. `orb` may be null (keep Ghost's normal colours). Birthdays add `"for": "<name>"`
 and the greeting already contains the name. Settings: theme_mode (auto / off / a theme id to preview),
 theme_off, theme_seasons, theme_effects, theme_hemisphere, theme_birthdays.
+
+## Child safety
+
+Off by default; see `CHILD_SAFETY.md`. The server decides each device's level. An app that enforces it says
+`"info": {"child_safety": 1}` in its `hello`, and gets this on connect and whenever it changes (also as `child_safety` in
+`/api/v1/session`):
+
+```json
+{"type": "child_safety", "on": true, "level": "G", "why": "child", "until": 0, "blocked": ["youtube", "look"],
+ "news": false, "youtube": false, "rating": 0, "away_rules": "…"}
+```
+
+`level`: G, PG or all. `why`: child, unsure, adult, personal, lifted, off. `blocked`: the device's own abilities it must neither
+offer nor run. `rating`: Marquee's highest level (0 = G, 1 = PG, null = no limit). `away_rules`: the instruction to add when the
+server can't be reached. When the level drops during a conversation, end it and start a new session.
+
+* `GET /api/v1/childsafe[?request_id=]`: the same, plus `request` (pending, approved, rejected, gone). The owner's phone also gets `requests`.
+* `POST /api/v1/childsafe/check/start` → `{ticket, say, photos, seconds}`, then `POST /api/v1/childsafe/check`
+  `{ticket, images: [jpeg], pcm}` (base64, 16 kHz mono) → `{ok, who}` or `{ok: false, face, voice, asked, request_id}`.
+* `POST /api/v1/childsafe/ask {what?}` asks the owner's phone. `POST /api/v1/childsafe/end` goes back to the safe level.
+* The phone gets `{"type": "notify", "action": "child_override", "request_id", "device_name", "failed", "expires"}` and answers
+  `POST /api/v1/childsafe/requests/{id} {approve}` after its own fingerprint or PIN.
+* `{"type": "child_check", "what"}`: open the check on this screen.

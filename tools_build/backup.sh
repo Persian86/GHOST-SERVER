@@ -13,7 +13,8 @@
 # What goes in: Ghost's database (copied safely while Ghost is running), documents
 # and settings in /opt/ghost/ghost-server, Home Assistant's configuration (not its
 # history database, which can be huge — HA keeps its own backups), the compose and
-# go2rtc files and .env. Big re-downloadable model caches are left out.
+# go2rtc files and .env. The key that unlocks face and voice prints is left out on purpose (a backup
+# can't identify anyone; re-add people after restoring on another machine). Big re-downloadable model caches are left out.
 #
 # Where: /var/backups/ghost and /var/backups/ghost/monthly (root only). Set COPY_TO to a
 # mounted folder (a NAS share or USB drive) to keep a second copy off this PC:
@@ -105,7 +106,7 @@ local history=(--exclude='./homeassistant/home-assistant_v2.db*')
 tar -cf "$work.tar" \
     "${history[@]}" --exclude='./homeassistant/backups' \
     --exclude='./homeassistant/tts' --exclude='./homeassistant/*.log*' \
-    --exclude='./ghost-server/models' --exclude='./ghost-server/cache' --exclude='./ghost-server/*/cache' \
+    --exclude='./ghost-server/recognition.key' --exclude='./ghost-server/models' --exclude='./ghost-server/cache' --exclude='./ghost-server/*/cache' \
     --exclude='*/__pycache__' "${dbs[@]}" \
     -C "$GHOST_DIR" "${items[@]}"
 tar -rf "$work.tar" -C "$work" .                 # the safe database copies

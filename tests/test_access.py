@@ -235,6 +235,8 @@ def test_restricted_socket_snapshots_pushes_and_result_sender_binding(env):
     key=ch['Authorization'].split(' ',1)[1]
     with c.websocket_connect('/api/v1/agent?key='+key) as ws:
         assert ws.receive_json()['type']=='welcome'
+        assert ws.receive_json()=={'type':'child_safety','on':False,'level':'all','why':'off','until':0,'blocked':[],
+                                   'news':True,'youtube':True,'rating':None,'away_rules':''}
         ws.send_json({'type':'hello','capabilities':[]})
         assert ws.receive_json()['type']=='ready'  # no notes/calendar/quiet snapshots ahead of it
         ws.send_json({'type':'ping'});assert ws.receive_json()['type']=='pong'

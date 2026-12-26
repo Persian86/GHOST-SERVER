@@ -173,7 +173,7 @@ def _alexa_hubs() -> list[str]:
 EVERYWHERE = ("everywhere", "all", "every room", "the house", "whole house", "all speakers")
 
 
-def _spotify_connect(action: str, query: str, where: str) -> str:
+def _spotify_connect(action: str, query: str, where: str, clean: bool = False) -> str:
     """Through Spotify Connect when Spotify is connected on the admin page: the speaker by its
     Spotify name ('Kitchen Echo', 'Everywhere'), else whatever is playing now. '' = use the Alexa route."""
     from .. import spotify
@@ -191,7 +191,7 @@ def _spotify_connect(action: str, query: str, where: str) -> str:
             spotify.control(verb, device_id=dev)
             return {"pause": "Paused", "resume": "Playing", "next": "Skipped", "previous": "Back one"}.get(verb, "Done") + \
                 (f" on {target['name']}." if target else ".")
-        item = spotify.best(query)
+        item = spotify.best(query, None, True) if clean else spotify.best(query)
         if not item:
             return f"I couldn't find {query} on Spotify."
         spotify.control("play", item["uri"], dev)
@@ -223,7 +223,9 @@ def speaker_music(args: dict, ctx: Ctx) -> str:
         action = "play"
     if action == "play" and not query:
         return "What should I play?"
-    said = _spotify_connect(action, query, where)
+    from .. import childsafe
+    clean = {"clean": True} if childsafe.level(ctx.device_id) != "all" else {}      # no explicit songs
+    said = _spotify_connect(action, query, where, **clean)
     if said:
         return said
     hubs = _alexa_hubs()
