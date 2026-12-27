@@ -22,7 +22,7 @@ def _show(path: str, title: str, want: str, ctx: Ctx) -> str:
 
 
 @tool("where_is", """Where a family member is right now, from their phone's location in Home Assistant —
-"where's Alex?", "is Jane still at work?", "how far away is Alex?", "show me where Alex is". Says the place,
+"where's Alex?", "is Jane still at work?", "how far away is Alex?", "show me where Alex is", "open the map" or "show the family map" (person = everyone). Says the place,
 whether they're moving, distance and driving time home, and opens a LIVE map on the screen (their dot moves in
 real time, with an Open in Google Maps button). person = a name, or "everyone". device = another screen to show
 the map on (empty = this device). show_map = false for a quick spoken answer only.""",
@@ -36,7 +36,7 @@ def where_is(args: dict, ctx: Ctx) -> str:
         return "Location sharing is turned off in Ghost's settings."
     states = tracking._ha("GET", "/api/states").json()
     want = str(args.get("person") or "").strip()
-    if want.lower() in ("", "everyone", "everybody", "all", "the family", "family"):
+    if want.lower() in ("", "everyone", "everybody", "all", "the family", "family", "map", "the map", "family map", "the family map"):
         ps = tracking.people(states)
         if not ps:
             return "Nobody is set up in Home Assistant yet — add people (Settings → People) and the Home Assistant app on their phones."

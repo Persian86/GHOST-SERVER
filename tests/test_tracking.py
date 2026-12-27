@@ -92,6 +92,7 @@ def test_where_is_tool_opens_live_map_and_pings_phone(ha):
 def test_everyone(ha):
     load()
     out = TOOLS["where_is"].handler({"person": "everyone"}, Ctx())
+    assert TOOLS["where_is"].handler({"person": "the map"}, Ctx()) == out          # "open the map" is everyone
     assert "Alex" in out and "Jane is at home" in out and "Mia is at Work" in out
 
 
