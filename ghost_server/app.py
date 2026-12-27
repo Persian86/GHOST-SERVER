@@ -1627,8 +1627,9 @@ def _check_settings(body: dict) -> None:
     """The type checks every way into the settings (the form, an imported backup) shares."""
     if "household_access" in body and not isinstance(body["household_access"],bool):
         raise HTTPException(400,"Household access must be on or off")
-    if "child_safety" in body and type(body["child_safety"]) is not bool:
-        raise HTTPException(400, "Child safety must be on or off")
+    for k, what in (("child_safety", "Child safety"), ("child_watch", "Child alerts")):
+        if k in body and type(body[k]) is not bool:
+            raise HTTPException(400, f"{what} must be on or off")
     if "handoff_enabled" in body and type(body["handoff_enabled"]) is not bool:
         raise HTTPException(400,"Conversation handoff must be on or off")
     if "camera_webrtc_enabled" in body and type(body["camera_webrtc_enabled"]) is not bool:
@@ -1664,7 +1665,7 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
         for conn in list(hub.conns.values()):
             _close_device_link(conn.device_id)
     if changed:                           # names only — never the values (keys, tokens)
-        sec = {"household_access", "approve_new_devices", "security_alerts", "child_safety"}
+        sec = {"household_access", "approve_new_devices", "security_alerts", "child_safety", "child_watch"}
         off = [k for k in sec & set(changed) if not body.get(k)]
         security.log(f"{how}: " + ", ".join(sorted(changed))[:180], _ip(request),
                      "warn" if off else "ok",

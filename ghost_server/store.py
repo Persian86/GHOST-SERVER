@@ -103,6 +103,7 @@ def x(sql: str, args: tuple = ()) -> int:
 DEFAULTS: dict[str, Any] = {
     "handoff_enabled": False,
     "child_safety": False,      # G rated unless a known adult is here (childsafe.py)
+    "child_watch": True,        # with child safety on: tell the parent's phone what a child says that they'd want to know (childwatch.py)
     "child_alert_phone": "",    # the phone that gets Approve / Reject (empty = the owner's phones)
     "household_access": False,  # opt-in; admin assigns device access ceilings
     "owner_name": "",
@@ -412,6 +413,8 @@ def add_turn(device_id: str, role: str, text: str) -> None:
     if text and text.strip():
         x("INSERT INTO turns (device_id, role, text, at) VALUES (?,?,?,?)",
           (device_id, role[:12], text[:4000], time.time()))
+        from . import childwatch
+        childwatch.heard(device_id, role, text)
 
 
 def recent_turns(limit: int = 20, device_id: str | None = None) -> list[dict]:
