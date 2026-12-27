@@ -36,20 +36,34 @@ async def speech_get(text: str = "", dev: dict = Depends(device_auth)):
 @router.get("/api/v1/alarm")
 async def alarm_get(dev: dict = Depends(device_auth)):
     try:
-        return await asyncio.to_thread(_alarm.status)
+        s = await asyncio.to_thread(_alarm.status)
+        return {**s, "may_turn_off": _alarm.may_turn_off(dev["id"])}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
 
 
 @router.post("/api/v1/alarm/arm")
 async def alarm_arm(body: dict, dev: dict = Depends(device_auth)):
-    """{mode: away|home}: turn the alarm on. Phones can't turn it off from here."""
+    """{mode: away|home}: turn the alarm on."""
     try:
         return await asyncio.to_thread(_alarm.arm, str((body or {}).get("mode") or "away"), dev["name"])
     except ValueError as e:
         raise HTTPException(409, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@router.post("/api/v1/alarm/disarm")
+async def alarm_disarm(body: dict, dev: dict = Depends(device_auth)):
+    """{code?}: turn the alarm off. Only phones allowed on the admin page (alarm.may_turn_off)."""
+    try:
+        return await asyncio.to_thread(_alarm.disarm, dev["id"], dev["name"], str((body or {}).get("code") or ""))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).") from None
 
 
 @router.get("/api/v1/security")
@@ -72,16 +86,20 @@ async def seen_today_link(dev: dict = Depends(device_auth)):
 
 @router.get("/admin/api/alarm")
 def admin_alarm_get(_: bool = Depends(admin_auth)):
-    return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}
+    return {**_alarm.last(), "panel": store.get(_alarm.PANEL) or "", "off_phones": _alarm.off_phones()}
 
 
 @router.post("/admin/api/alarm")
 def admin_alarm_set(body: dict, _: bool = Depends(admin_auth)):
+    body = body or {}
     try:
-        _alarm.save_panel((body or {}).get("panel", ""))
+        if "panel" in body:
+            _alarm.save_panel(body["panel"])
+        if "off_phone" in body:
+            _alarm.set_off_phone(str(body["off_phone"]), body.get("allowed") is True)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"panel": store.get(_alarm.PANEL) or ""}
+    return {"panel": store.get(_alarm.PANEL) or "", "off_phones": _alarm.off_phones()}
 
 
 @router.get("/api/v1/away")

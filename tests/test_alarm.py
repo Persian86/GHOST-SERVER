@@ -1,4 +1,4 @@
-"""The alarm on the phone: asked once everyone's gone, cleared when someone's back, arm only."""
+"""The alarm on the phone: asked once everyone's gone, cleared when someone's back, off only from allowed phones."""
 import pytest
 
 from ghost_server import alarm, callers, store
@@ -76,7 +76,7 @@ def test_arm_turns_it_on_and_confirms(env, monkeypatch):
     res = next(m for m in sent if m["type"] == "alarm_result")
     assert res["ok"] and res["title"] == "Alarm is on"
     with pytest.raises(ValueError):
-        alarm.arm("disarm")                                   # phones can only turn it on
+        alarm.arm("disarm")                                   # not a way to turn it off
 
 
 def test_prompts_go_to_phones_only_but_status_reaches_the_tablets(env):
@@ -141,3 +141,112 @@ def test_the_alarm_panel_itself_is_watched(env, monkeypatch):
     sent = alarm.quiet_check(world(panel="unavailable"), now=0)
     sent = alarm.quiet_check(world(panel="unavailable"), now=alarm.QUIET_FOR)
     assert sent and "Security Panel" in sent[0]
+
+
+# ── turning it off ──────────────────────────────────────────────────────────
+@pytest.fixture
+def off(env, monkeypatch):
+    from ghost_server import access, app_updates, childsafe
+    from ghost_server.tools import home
+    monkeypatch.setattr(childsafe, "_childs_own", lambda did: False)
+    alarm._fails.clear()
+    e = type("E", (), {})()
+    e.sent, e.calls, e.state, e.works, e.code = env, [], "armed_away", True, None
+
+    def pair(name, kind, package):
+        did, key = store.redeem_pair_code(store.new_pair_code(), name, kind)
+        store.put(app_updates.SEEN, {**(store.get(app_updates.SEEN) or {}), did: {"package": package}})
+        return did
+    store.put("approve_new_devices", False)
+    e.phone, e.tablet = pair("Alex Mobile", "phone", alarm.PHONE_APP), pair("Kitchen", "tablet", alarm.TABLET_APP)
+
+    def states():
+        w = world(panel=e.state)
+        if e.code:
+            w[0]["attributes"]["code_format"] = "number"
+        return w
+
+    def req(method, path, **kw):
+        e.calls.append((path, kw.get("json")))
+        ok = e.works and (not e.code or kw["json"].get("code") == e.code)
+        if ok:
+            e.state = "disarmed"
+        return type("R", (), {"status_code": 200 if ok else 500})()
+    monkeypatch.setattr(home, "_req", req)
+    monkeypatch.setattr(alarm, "_ha_states", states)
+    monkeypatch.setattr(alarm, "OFF_WAITS", (0, 0))
+    e.access = access
+    return e
+
+
+def events():
+    return [x["what"] for x in store.security_events()]
+
+
+def test_nobody_may_turn_it_off_until_the_admin_page_says_so(off):
+    assert [p["allowed"] for p in alarm.off_phones()] == [False] and not alarm.may_turn_off(off.phone)
+    with pytest.raises(PermissionError):
+        alarm.disarm(off.phone, "Alex Mobile")
+    assert off.calls == [] and off.state == "armed_away"
+
+
+def test_an_allowed_phone_turns_it_off_and_everyone_is_told(off):
+    alarm.set_off_phone(off.phone, True)
+    out = alarm.disarm(off.phone, "Alex Mobile")
+    assert out["ok"] and out["status"]["state"] == "disarmed"
+    assert off.calls == [("/api/services/alarm_control_panel/alarm_disarm", {"entity_id": PANEL})]
+    told = off.sent[-1]
+    assert told["type"] == "alarm_result" and told["title"] == "Alarm is off" and "Alex Mobile" in told["text"]
+    assert "Alarm turned off from Alex Mobile" in events()
+    alarm.set_off_phone(off.phone, False)
+    assert not alarm.may_turn_off(off.phone)
+
+
+def test_a_tablet_a_revoked_phone_or_a_childs_phone_never_can(off, monkeypatch):
+    from ghost_server import childsafe
+    with pytest.raises(ValueError):
+        alarm.set_off_phone(off.tablet, True)
+    store.put(alarm.OFF_PHONES, [off.tablet, off.phone])
+    assert not alarm.may_turn_off(off.tablet) and alarm.may_turn_off(off.phone)
+    with monkeypatch.context() as m:
+        m.setattr(childsafe, "_childs_own", lambda did: True)
+        assert not alarm.may_turn_off(off.phone)
+    with monkeypatch.context() as m:
+        m.setattr(off.access, "limited", lambda did: True)
+        assert not alarm.may_turn_off(off.phone)
+    store.x("UPDATE devices SET revoked=1 WHERE id=?", (off.phone,))
+    assert not alarm.may_turn_off(off.phone)
+
+
+def test_the_panels_own_code_is_passed_on_but_never_kept_and_guessing_is_stopped(off):
+    alarm.set_off_phone(off.phone, True); off.code = "4826"
+    with pytest.raises(ValueError, match="wants its code"):
+        alarm.disarm(off.phone, "Alex Mobile")
+    assert off.calls == []
+    for _ in range(alarm.MAX_FAILS):
+        with pytest.raises(ValueError, match="still on"):
+            alarm.disarm(off.phone, "Alex Mobile", "1111")
+    with pytest.raises(PermissionError, match="Too many"):
+        alarm.disarm(off.phone, "Alex Mobile", "4826")
+    alarm._fails.clear()
+    assert alarm.disarm(off.phone, "Alex Mobile", "4826")["ok"]
+    assert not any("4826" in w or "1111" in w for w in events()) and "4826" not in str(off.sent)
+
+
+def test_it_never_says_off_when_the_panel_is_still_on_or_silent(off):
+    alarm.set_off_phone(off.phone, True); off.works = False
+    with pytest.raises(ValueError, match="still on"):
+        alarm.disarm(off.phone, "Alex Mobile")
+    assert not any(m.get("title") == "Alarm is off" for m in off.sent)
+    off.state = "unavailable"
+    with pytest.raises(ValueError, match="isn't answering"):
+        alarm.disarm(off.phone, "Alex Mobile")
+
+
+def test_only_the_admin_page_can_allow_a_phone(off):
+    from fastapi.testclient import TestClient
+    from ghost_server.app import app
+    c = TestClient(app)
+    assert c.post("/admin/api/alarm", json={"off_phone": off.phone, "allowed": True}).status_code in (401, 403)
+    assert c.post("/api/v1/alarm/disarm", json={}).status_code == 401
+    assert not alarm.may_turn_off(off.phone)

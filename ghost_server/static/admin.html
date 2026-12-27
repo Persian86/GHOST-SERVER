@@ -243,6 +243,8 @@
           <label style="margin-top:14px">Alarm panel (the phone asks "Everyone's left. Turn the alarm on?" and Nebula shows its card). Empty = the first one called security.</label>
           <div class="row"><input id="alarmPanel" placeholder="alarm_control_panel.…"> <button class="b" onclick="alarmSave()">Save</button></div>
           <div class="status" id="alarmState"></div>
+          <label style="margin-top:14px">Phones that may turn the alarm off. The phone asks for a fingerprint, face or PIN every time, and every phone is told who did it. Tablets never can.</label>
+          <div id="alarmPhones" class="status"></div>
         </div>
         <div class="card" id="frigateCard"><h3>Frigate (better camera detection)</h3>
           <div class="muted">Frigate runs beside Ghost on this PC and uses the graphics card. It does Guard mode's seeing: a much better detector, parked cars it knows aren't arriving, the family's faces (trained on Frigate's own page) and number plates. If Frigate stops, Guard watches the cameras by itself again.</div>
@@ -793,8 +795,22 @@ function awayDraw(r) {
     : "Not set up yet.";
 }
 function alarmDraw(r) {
+  alarmPhonesDraw(r.off_phones);
   if (document.activeElement !== $("#alarmPanel")) $("#alarmPanel").value = r.panel || "";
   $("#alarmState").textContent = r.state ? `${r.name || "Alarm"}: ${String(r.state).replace(/_/g, " ")} · ${r.home ?? "?"} of ${(r.people || []).length} home` : "";
+}
+function alarmPhonesDraw(list) {
+  const box = $("#alarmPhones"); if (!list) return;
+  box.textContent = list.length ? "" : "No Ghost phones are paired yet.";
+  for (const p of list) {
+    const row = document.createElement("label"), tick = document.createElement("input");
+    tick.type = "checkbox"; tick.style.width = "auto"; tick.checked = p.allowed; tick.onchange = () => alarmPhone(p.id, tick);
+    row.append(tick, " " + p.name); box.append(row);
+  }
+}
+async function alarmPhone(id, tick) {
+  try { alarmPhonesDraw((await api("/admin/api/alarm", {method: "POST", body: JSON.stringify({off_phone: id, allowed: tick.checked})})).off_phones); }
+  catch (e) { tick.checked = !tick.checked; $("#alarmState").textContent = e.message; }
 }
 async function alarmLoad() { try { alarmDraw(await api("/admin/api/alarm", {passive: true})); } catch (e) {} }
 async function alarmSave() {
