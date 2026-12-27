@@ -65,6 +65,7 @@ def test_asked_who_he_is_talking_to_he_scans_first(home, monkeypatch):
     from types import SimpleNamespace
     from ghost_server import store, tools
     from ghost_server.hub import hub
+    tools.load()
     faces, look = home
     monkeypatch.setattr(faces, "_voices", {})
     monkeypatch.setattr(store, "get", lambda k, *a: True if k == "faces_enabled" else None)
