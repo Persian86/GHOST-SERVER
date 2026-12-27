@@ -42,7 +42,7 @@ def setup(monkeypatch):
     monkeypatch.setattr(voice.access,"role",lambda did:"adult")
     monkeypatch.setattr(voice.access,"check_route",lambda *args:None)
     monkeypatch.setattr(voice.tools,"declarations",lambda *args:[])
-    monkeypatch.setattr(voice.prompt,"build",lambda row:"Ghost in the kitchen")
+    monkeypatch.setattr(voice.prompt,"build",lambda row,earlier=False:"Ghost in the kitchen")
     return row, settings
 
 

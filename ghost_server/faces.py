@@ -113,7 +113,7 @@ engine = Engine()
 # ─────────────────────────────────────────────────────────────────────────────
 #  People and their prints
 # ─────────────────────────────────────────────────────────────────────────────
-_ready = False
+_ready: bool | str = False         # the database the tables were made in: a restore switches it
 _cache: dict | None = None          # {"ids": [person ids], "names": {...}, "mat": ndarray}
 _presence: dict[str, dict] = {}      # device id → {"names", "guests", "at"}
 _greeted: dict[tuple[str, str], float] = {}
@@ -123,9 +123,9 @@ VOICE_FOR = 120         # a matched voice says who is talking for two minutes
 
 def _schema() -> None:
     global _ready
-    if not _ready:
+    if _ready != str(store._db_path):
         store._con().executescript(SCHEMA)
-        _ready = True
+        _ready = str(store._db_path)
 
 
 def _invalidate() -> None:

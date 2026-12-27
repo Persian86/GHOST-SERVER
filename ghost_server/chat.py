@@ -26,7 +26,7 @@ def room_device(device: dict, room: str = "", satellite: str = "") -> dict:
 
 def reply(device: dict, text: str, voice: bool = False) -> dict:
     store.add_turn(device["id"], "user", text)
-    from . import access, childsafe
+    from . import access, childsafe, recall
     source = device.get("hub_id") or device["id"]
     from .quick_commands import timer_request
     direct = timer_request(text)
@@ -60,7 +60,7 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
                    f"'{r}' as the area/room when you use the smart home.")
     system += "\n\n" + (VOICE_NOTE if voice else "This is a TEXT chat; markdown is fine.")
     history = [{"role": "system", "content": system}]
-    for t in ([] if access.limited(source) or childsafe.status(source)["why"] == "child" else store.recent_turns(12, device["id"])[:-1]):
+    for t in recall.turns(device, 13)[:-1]:
         history.append({"role": "assistant" if t["role"] == "assistant" else "user", "content": t["text"]})
     history.append({"role": "user", "content": text})
     llm = claude(fast=route(history) == "fast")

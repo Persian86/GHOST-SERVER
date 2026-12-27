@@ -191,7 +191,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         declarations = [t for t in tools.declarations("live") if access.tool_allowed(did, t["name"]) and not childsafe.hidden(did, t["name"])]
         cfg = types.LiveConnectConfig(
             response_modalities=["AUDIO"],
-            system_instruction=prompt.build(dict(row)) + (SCREEN_NOTE if continuous else ""),
+            system_instruction=prompt.build(dict(row), earlier=True) + (SCREEN_NOTE if continuous else ""),
             tools=[{"function_declarations": declarations}] if declarations else [],
             speech_config={"voice_config": {"prebuilt_voice_config": {
                 "voice_name": store.get("gemini_voice") or "Fenrir"}}},
