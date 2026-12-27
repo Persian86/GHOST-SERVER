@@ -7,8 +7,13 @@ home clears it (`alarm_prompt_clear`). Every change of the alarm or of who's hom
 as `alarm_status`, which the phone also hands to the Nebula launcher's security card.
 
 The button calls POST /api/v1/alarm/arm. Ghost arms the panel, waits for it to report "armed", and
-tells the phone how it went (`alarm_result`). Phones can only turn the alarm ON from here — turning it
-off stays with the panel, its own app and Home Assistant.
+tells the phone how it went (`alarm_result`).
+
+Turning it OFF (POST /api/v1/alarm/disarm) works only from a phone ticked on the admin page ("Phones that
+may turn the alarm off"; none to begin with), never from a tablet, a child's or guest's device, the
+assistant or an automation. The phone asks for a fingerprint, face or PIN first. Every time is logged and
+told to all the phones, and too many failures lock it for a while. If the panel wants its own code the
+phone asks for it each time; Ghost passes it on and never keeps it.
 
 The Ghost tablets (kitchen, bedroom hub) get `alarm_status` and `alarm_result` too, and have a
 Security page with the same "turn on" buttons (GET /api/v1/security → summary()). Nobody's home to see
@@ -26,10 +31,14 @@ import time
 from . import store
 
 PANEL = "alarm_panel"
+OFF_PHONES = "alarm_off_phones"     # ids of the phones that may turn it off
+MAX_FAILS, FAILS_IN = 5, 600
+_fails: dict[str, list[float]] = {}
 PHONE_APP = "com.adam.ghostagent"
 TABLET_APP = "com.adam.ghosttablet"        # kitchen tablet and bedroom hub
 EVERYONE_GONE_FOR = 120         # s away before asking (a GPS blip isn't "everyone left")
 CHECK_EVERY = 10                # s between looks at Home Assistant
+OFF_WAITS = (0.5, 1, 1.5, 2, 3, 4)     # s between looks after turning it off
 ARM_WAIT = 90                   # s for the panel to say it's armed (exit delay included)
 ON = {"armed_away", "arming", "pending", "triggered"}   # already on (or on its way): don't ask
 MODES = {"away": "alarm_arm_away", "home": "alarm_arm_home"}
@@ -72,6 +81,7 @@ def status(states: list[dict] | None = None) -> dict:
             "state": state, "on": state.startswith("armed") or state in ON,
             "people": people, "home": sum(1 for p in people if p["home"]),
             "everyone_away": bool(people) and not any(p["home"] for p in people),
+            "needs_code": bool(((st or {}).get("attributes") or {}).get("code_format")),
             "asking": _state["asked"]}
 
 
@@ -163,6 +173,84 @@ def arm(mode: str = "away", by: str = "") -> dict:
     store.add_security_event(f"Alarm turned on ({mode}) from {by or 'a phone'}", level="ok")
     threading.Thread(target=_confirm, args=(ent, mode), daemon=True, name="alarm-confirm").start()
     return {"ok": True, "panel": ent, "mode": mode}
+
+
+# ── turning it off: allowed phones only ─────────────────────────────────────
+def _package(did: str) -> str:
+    from . import app_updates
+    return str(((store.get(app_updates.SEEN) or {}).get(did) or {}).get("package") or "")
+
+
+def off_phones() -> list[dict]:
+    """For the admin page: every Ghost phone, and whether it may turn the alarm off."""
+    from . import access
+    chosen = set(store.get(OFF_PHONES) or [])
+    out = []
+    for d in store.devices():
+        if d.get("revoked") or _package(d["id"]) != PHONE_APP:
+            continue
+        if not access.limited(d["id"]):
+            out.append({"id": d["id"], "name": d["name"], "allowed": d["id"] in chosen})
+    return out
+
+
+def set_off_phone(did: str, allowed: bool) -> None:
+    if did not in {p["id"] for p in off_phones()}:
+        raise ValueError("That isn't a phone that can be allowed.")
+    chosen = set(store.get(OFF_PHONES) or [])
+    (chosen.add if allowed else chosen.discard)(did)
+    store.put(OFF_PHONES, sorted(chosen))
+    name = store.device(did)["name"]
+    store.add_security_event(f"{name} {'may now' if allowed else 'may no longer'} turn the alarm off", device_id=did,
+                             level="warn" if allowed else "ok")
+
+
+def may_turn_off(did: str) -> bool:
+    from . import access, childsafe
+    row = store.device(did)
+    return (row is not None and not row["revoked"] and did in (store.get(OFF_PHONES) or [])
+            and _package(did) == PHONE_APP and not access.limited(did) and not childsafe._childs_own(did))
+
+
+def disarm(did: str, by: str, code: str = "") -> dict:
+    """Turn the panel off for an allowed phone, and tell every phone who did it."""
+    if not may_turn_off(did):
+        raise PermissionError("This phone isn't allowed to turn the alarm off. Tick it on the Ghost admin page, under Security Guard mode.")
+    now = time.time()
+    with _lock:
+        recent = _fails[did] = [t for t in _fails.get(did, []) if now - t < FAILS_IN]
+        if len(recent) >= MAX_FAILS:
+            raise PermissionError("Too many tries. Use the alarm panel, or try again in ten minutes.")
+    states = _ha_states()
+    s = status(states)
+    ent = s["panel"]
+    if not ent:
+        raise ValueError("There's no alarm panel in Home Assistant.")
+    if s["state"] == "disarmed":
+        return {"ok": True, "status": s}
+    if s["state"] in _GONE:
+        raise ValueError("The alarm panel isn't answering, so Ghost can't turn it off. Use the panel itself.")
+    code = str(code or "").strip()
+    if s["needs_code"] and not re.fullmatch(r"[0-9A-Za-z]{1,16}", code):
+        raise ValueError("The alarm panel wants its code.")
+    from .tools.home import _req
+    r = _req("POST", "/api/services/alarm_control_panel/alarm_disarm",
+             json={"entity_id": ent, **({"code": code} if s["needs_code"] else {})})
+    if r.status_code < 400:
+        for wait in OFF_WAITS:
+            time.sleep(wait)
+            s = status()
+            if s["state"] == "disarmed":
+                with _lock:
+                    _fails.pop(did, None)
+                store.add_security_event(f"Alarm turned off from {by}", device_id=did, level="ok")
+                _send({"type": "alarm_result", "ok": True, "title": "Alarm is off",
+                       "text": f"Turned off from {by} at {time.strftime('%-I:%M %p')}.", "status": s}, tablets_too=True)
+                return {"ok": True, "status": s}
+    with _lock:
+        _fails.setdefault(did, []).append(now)
+    store.add_security_event(f"Alarm NOT turned off: a try from {by} didn't work", device_id=did, level="warn")
+    raise ValueError("The alarm is still on." + (" Check the code and try again." if s["needs_code"] else " Use the alarm panel."))
 
 
 def _confirm(ent: str, mode: str, wait: float = ARM_WAIT, every: float = 3.0) -> None:
