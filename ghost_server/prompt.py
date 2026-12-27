@@ -68,8 +68,10 @@ def _build(device: dict) -> str:
                         "household (or a guest) may be talking. Don't assume it's the owner unless they say so; "
                         "ask a name if it matters. Don't read out anyone's private messages, money or health "
                         "details here. Be friendly and brief; children may use it too.")
-    from .faces import presence_text
-    who = presence_text(device.get("id", ""))
+    from . import faces
+    who = faces.presence_text(device.get("id", ""))
+    if not who and device.get("kind") == "tablet" and faces.ready():
+        who = "[WHO IS HERE]\nThis tablet's camera hasn't matched a face yet. " + faces.ASKED
     if who:
         if device.get("kind") == "tablet" and "recognises" in who:
             who += (" On this shared tablet, being recognised counts as them telling you who they are, but still "

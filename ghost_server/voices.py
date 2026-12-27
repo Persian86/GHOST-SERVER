@@ -278,8 +278,10 @@ def identify(encoded: str, device: str):
             _last_query.clear()
         _last_query[device] = now
     samples, _ = decode_audio(encoded)
-    if not childsafe.on():
-        return match(engine.extract(samples), rows)
-    result = match(engine.extract(samples), rows, childsafe.children())
-    childsafe.heard(device, result)
+    result = match(engine.extract(samples), rows, childsafe.children() if childsafe.on() else frozenset())
+    if result.get("person"):
+        from . import faces
+        faces.heard_voice(device, result["person"])
+    if childsafe.on():
+        childsafe.heard(device, result)
     return result

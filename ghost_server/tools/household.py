@@ -269,11 +269,14 @@ def notes(args: dict, ctx: Ctx) -> str:
                      + (f" (for {n['to_name']})" if n['to_name'] and not who else "") for n in rows[:8])
 
 
-@tool("who_is_here", """Who Ghost's cameras recognise: 'who am I?', 'do you know who I am?', 'can you tell it's me?',
-'is Alex home?', 'who's in the kitchen?'. The answer starts with who is in front of this device now. Looking at
+@tool("who_is_here", """Who Ghost's cameras recognise: 'who am I?', 'who are you talking to?', 'do you know who I am?', 'can you tell it's
+me?', 'is Alex home?', 'who's in the kitchen?'. On a tablet it scans the face in front of it now. The answer starts with who is in front of this device now. Looking at
 a camera picture yourself can't tell you who somebody is; this can. Only people set up in Visual ID are recognised.""")
 def who_is_here(args: dict, ctx: Ctx) -> str:
-    now = faces.who_now(ctx.device_id.split("~", 1)[0])
+    did = ctx.device_id.split("~", 1)[0]
+    if faces.ready():
+        faces.scan(did)
+    now = faces.who_now(did)
     seen = faces.last_seen()
     if not seen:
         return now + " I haven't recognised anyone recently."
