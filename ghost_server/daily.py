@@ -80,6 +80,8 @@ async def loop() -> None:
             if time.monotonic() - pruned > 6 * 3600 or not pruned:
                 pruned = time.monotonic()
                 gone = await asyncio.to_thread(store.prune_turns)
+                from . import childwatch
+                await asyncio.to_thread(childwatch.prune)
                 if gone:
                     log.info("Deleted %d conversation lines older than %d days", gone, store.conversation_days())
         except Exception as e:  # noqa: BLE001

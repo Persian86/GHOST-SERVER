@@ -12,7 +12,7 @@ from . import (chat, door, faces, household, live, local_commands, meals, pc_spe
                voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
-from . import access, childsafe
+from . import access, childsafe, childwatch
 from . import alarm as _alarm
 from . import away as _away
 
@@ -594,6 +594,38 @@ def childsafe_decide(rid: str, body: dict, dev: dict = Depends(device_auth)):
         return childsafe.decide(rid, body["approve"], dev["name"])
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+@router.get("/api/v1/childsafe/concerns")
+def child_concerns(dev: dict = Depends(device_auth)):
+    """What a child said that a parent would want to know. Only for the phone that gets the alerts."""
+    if not childsafe.may_answer(dev["id"]):
+        raise HTTPException(403, "Only the owner's phone can see this")
+    return {"on": childwatch.on(), "items": childwatch.concerns()}
+
+
+@router.post("/api/v1/childsafe/concerns/{rid}/seen")
+def child_concern_seen(rid: int, dev: dict = Depends(device_auth)):
+    if not childsafe.may_answer(dev["id"]):
+        raise HTTPException(403, "Only the owner's phone can see this")
+    childwatch.seen(rid)
+    return {"ok": True}
+
+
+@router.get("/admin/api/childwatch")
+def childwatch_admin(_: bool = Depends(admin_auth)):
+    return childwatch.overview()
+
+
+@router.post("/admin/api/childwatch")
+def childwatch_admin_set(body: dict, _: bool = Depends(admin_auth)):
+    """{delete: id} | {test: true}"""
+    out = {}
+    if type(body.get("delete")) is int:
+        childwatch.delete(body["delete"])
+    if body.get("test") is True:
+        out["sent"] = childwatch.test()
+    return {**childwatch.overview(), **out}
 
 
 @router.get("/admin/api/childsafe")

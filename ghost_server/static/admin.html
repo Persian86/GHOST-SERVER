@@ -541,6 +541,12 @@
         <label>Phone that gets Approve / Reject when a check fails</label>
         <select id="csPhone" onchange="childSave({alert_phone:this.value})"></select>
         <div id="csStatus" class="status" role="status"></div>
+        <h3 style="margin-top:14px">Alerts about what a child says</h3>
+        <label><input type="checkbox" style="width:auto" id="cw_on" onchange="watchSet(this.checked)"> Tell that phone when a child seems unhappy or asks about something that isn't for children</label>
+        <div class="muted">Hurting themselves, someone hurting them, bullying, drugs, alcohol, sex, weapons, how to hurt someone, violence and swearing. A word list checks at once on this server; Claude then reads the line to find what words alone can't, such as being sad. It needs child safety on and the child marked above. It hears what is said to Ghost, not the whole room. It can miss things or get one wrong.</div>
+        <div id="cwNote" class="status" role="status"></div>
+        <button class="b" onclick="watchTest()">Send a test alert</button>
+        <div id="cwItems" style="margin-top:10px"></div>
       </div>
 
       <h2>Personal replies &amp; vocabulary</h2>
@@ -1410,6 +1416,7 @@ async function brushAdd(input) {
 const CS_WHY = {child: "a child is here", unsure: "not sure who's there", adult: "a known adult is here", personal: "someone's own device", lifted: "allowed by a grown-up", off: "off"};
 async function drawChild() {
   csData = await api("/admin/api/childsafe");
+  api("/admin/api/childwatch").then(drawWatch).catch(() => {});
   $("#cs_on").checked = csData.on;
   const kids = csData.people.filter(p => p.level === "child"), able = csData.people.filter(p => p.approver && p.face && p.voice);
   $("#csWarn").textContent = !csData.on ? "" : [kids.length ? "" : "Nobody is marked as a child yet.", able.length ? "" : "Nobody can allow PG by face and voice yet, so every request goes to your phone."].filter(Boolean).join(" ");
@@ -1422,6 +1429,27 @@ async function drawChild() {
     <td>${d.why === "lifted" ? `<button class="b" onclick="childSave({end:'${d.id}'})">Back to G</button>` : ""}</td></tr>`).join("");
   const phones = csData.devices.filter(d => d.kind === "phone");
   $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+}
+function drawWatch(w) {
+  $("#cw_on").checked = w.on;
+  $("#cwNote").textContent = w.on && !w.active ? "Waiting for child safety to be switched on." : w.active && w.smart === false ? "Claude didn't answer last time, so only the word list is working. Check the Claude key and credit." : "";
+  $("#cwNote").className = "status bad";
+  $("#cwItems").innerHTML = w.items.map(c => `<div class="row" style="margin:8px 0;align-items:flex-start"><div style="flex:1"><b>${esc(c.title)}</b>${c.sure ? "" : ' <span class="muted">(not sure who it was)</span>'}
+    <div>${c.words ? `“${esc(c.words)}”` : "<span class='muted'>These words can't be opened on this machine.</span>"}</div><div class="muted">About ${esc(c.about)} · ${esc(c.device)} · ${new Date(c.at * 1000).toLocaleString()}</div></div>
+    <button class="b" onclick="watchDelete(${c.id})">Delete</button></div>`).join("") || "<div class='muted'>Nothing so far.</div>";
+}
+async function watchSet(on) {
+  if (!on && !confirm("Stop these alerts? Nothing a child says will be passed on.")) { drawChild(); return; }
+  await secSet("child_watch", on); await drawChild();
+}
+async function watchTest() {
+  try { const r = await api("/admin/api/childwatch", {method: "POST", body: JSON.stringify({test: true})}); drawWatch(r);
+        $("#cwNote").textContent = r.sent ? "Sent. Check the phone." : "The phone isn't connected right now. The alert will arrive when it is."; $("#cwNote").className = "status " + (r.sent ? "ok" : "bad"); }
+  catch (e) { $("#cwNote").textContent = e.message; }
+}
+async function watchDelete(id) {
+  if (!confirm("Delete this for good?")) return;
+  drawWatch(await api("/admin/api/childwatch", {method: "POST", body: JSON.stringify({delete: id})}));
 }
 async function childSave(body) {
   const st = $("#csStatus");
