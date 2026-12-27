@@ -55,7 +55,40 @@ def test_a_close_call_between_two_people_names_nobody(home):
 
 def test_in_words(home):
     faces, look = home
-    assert "hasn't had a clear look" in faces.who_now("t1")
+    assert "didn't find a face" in faces.who_now("t1")
     look(at(.9)); assert faces.who_now("t1").startswith("In front of this device now: Alex")
     look(at(.05)); assert "can't match" in faces.who_now("t1")
     assert faces.match(at(.38)) is None                   # what child safety goes by hasn't moved
+
+
+def test_asked_who_he_is_talking_to_he_scans_first(home, monkeypatch):
+    from types import SimpleNamespace
+    from ghost_server import store, tools
+    from ghost_server.hub import hub
+    faces, look = home
+    monkeypatch.setattr(faces, "_voices", {})
+    monkeypatch.setattr(store, "get", lambda k, *a: True if k == "faces_enabled" else None)
+    monkeypatch.setattr(faces, "last_seen", lambda: [])
+    asked, face = [], {"see": .9}
+
+    def call(did, name, args, timeout=0):
+        asked.append(name)
+        if face["see"] is None:
+            return {"ok": True, "result": "no face seen"}
+        look(at(face["see"]))
+        return {"ok": True, "result": "scanned a face"}
+    monkeypatch.setattr(hub, "call_sync", call)
+    monkeypatch.setattr(hub, "conns", {"t1": SimpleNamespace(capabilities=[{"name": "scan_face"}])})
+    who = lambda: tools.TOOLS["who_is_here"].handler({}, tools.Ctx(device_id="t1"))
+    assert who().startswith("In front of this device now: Alex") and asked == ["scan_face"]
+    assert "Alex" in who() and len(asked) == 1                    # just recognised: no need to look again
+    faces._presence["t1"]["at"] -= 60; face["see"] = None         # somebody walked off
+    assert "Alex" not in who() and "blurry" in who()
+    faces.heard_voice("t1", "Alex"); assert who().startswith("The voice sounds like Alex")
+    monkeypatch.setattr(hub, "conns", {"t1": SimpleNamespace(capabilities=[])}); n = len(asked); who(); assert len(asked) == n
+
+
+def test_he_is_told_what_to_do_before_a_face_is_matched(home):
+    faces, look = home
+    look(at(.05)); assert "who_is_here" in faces.presence_text("t1") and "never say the picture is blurry" in faces.presence_text("t1")
+    look(at(.9)); assert "recognises Alex" in faces.presence_text("t1") and "who_is_here" in faces.presence_text("t1")

@@ -497,6 +497,12 @@ async def meals_shop(body: dict, dev: dict = Depends(device_auth)):
 _enrol_tickets: dict[str, tuple[str, float, str, list]] = {}      # device, until, name, prints this sitting
 
 
+@router.get("/api/v1/faces/now")
+def faces_now(dev: dict = Depends(device_auth)):
+    """In words: who is in front of this device, from its latest scan."""
+    return {"text": faces.who_now(dev["id"]) if faces.ready() else ""}
+
+
 @router.post("/api/v1/faces/enroll")
 async def faces_enroll(body: dict, request: Request, dev: dict = Depends(device_auth)):
     """Adding a person needs the admin password, so a visitor can't teach Ghost to call them you."""
