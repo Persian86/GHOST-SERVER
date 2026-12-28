@@ -318,6 +318,9 @@
           <select data-k="door_announce"><option value="near">In the room you're in (motion sensors / where you last spoke)</option><option value="everywhere">In every room</option></select>
           <label><input type="checkbox" data-k="door_watch" style="width:auto"> Also tell me about visitors and deliveries when nobody presses the bell</label>
           <div class="status">Your phone and PC get it with the picture, the hub tablet pops up the live camera. Ask “who was at the door?” any time, or “test the doorbell”. A bell press always gets through Do Not Disturb.</div>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="doorCheck(this,false)">Check it</button><button class="b" onclick="doorCheck(this,true)">Test the doorbell (it's announced)</button></div>
+          <div id="doorSays" class="status" role="status"></div>
+          <div id="doorSteps"></div>
           <label>Call buttons: a press opens the camera on the tablets and Ghost says it (one per line: entity = camera = what to say)</label>
           <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.mia_caller = Mia Camera = Mia's calling from her room"></textarea>
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
@@ -351,7 +354,7 @@
           <label>Always let through — favourite people (comma separated)</label><input data-k="quiet_favourites" placeholder="Jane, Mia, Mum">
           <div class="status">The phone adds its starred contacts automatically — star someone in Contacts and their calls ring through too.</div>
           <label>Emergency words that break through (empty = the built-in list)</label><input data-k="quiet_words" placeholder="emergency, urgent, hospital, ambulance, accident, police, fire, help me, call me now, 000">
-          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" placeholder="Alex's phone, Office PC">
+          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" autocomplete="off" placeholder="Alex's phone, Office PC">
           <label><input type="checkbox" data-k="safety_alerts" style="width:auto"> Safety alerts: smoke, CO, gas, water-leak and alarm sensors in Home Assistant are announced on every device, even in Do Not Disturb</label>
           <label><input type="checkbox" data-k="quiet_android_sync" style="width:auto"> Sync with the phone's own Do Not Disturb (starred contacts can still call)</label>
         </div>
@@ -1503,6 +1506,16 @@ function camLoginsDraw(links) {
     };
     line.append(user, pass, save); box.append(title, line);
   }
+}
+async function doorCheck(btn, test) {
+  btn.disabled = true; $("#doorSays").textContent = test ? "Ringing…" : "Checking…";
+  try {
+    const r = await api("/admin/api/door", test ? {method: "POST", body: JSON.stringify({test: true})} : {}), bad = r.steps.filter(s => !s.ok).length;
+    $("#doorSays").textContent = r.said ? "Ghost said: " + r.said : bad ? bad + " to look at." : "Ready.";
+    $("#doorSteps").innerHTML = r.steps.map(s => `<div class="status ${s.ok ? "ok" : "bad"}"><b>${esc(s.name)}:</b> ${esc(s.detail)}</div>`).join("")
+      + r.recent.map(h => `<div class="muted">${new Date(h.at * 1000).toLocaleString()}: ${esc(h.summary)}</div>`).join("");
+  } catch (e) { $("#doorSays").textContent = e.message; }
+  btn.disabled = false;
 }
 async function camLinksTest(btn) {
   btn.disabled = true; $("#camLinkNote").textContent = "Testing. This can take half a minute…";

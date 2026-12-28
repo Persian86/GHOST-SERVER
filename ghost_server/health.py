@@ -181,6 +181,15 @@ def _ago(seconds: float) -> str:
     return f"{s // 86400} days"
 
 
+def check_quiet() -> list[dict]:
+    """House quiet mode switched on with no end is easy to forget, and it holds back everything but the doorbell and alarms."""
+    from . import quiet
+    if quiet.state("house")["until"] != -1:
+        return []
+    return [_check("Do Not Disturb", False, "House quiet mode is on until you turn it off, so visitors and messages aren't announced.",
+                   "Say \"turn off house quiet mode\".")]
+
+
 def run() -> list[dict]:
     """Every check, worst first."""
     from .hub import hub
@@ -193,7 +202,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
+           + check_quiet() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 

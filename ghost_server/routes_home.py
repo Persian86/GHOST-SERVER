@@ -636,6 +636,20 @@ def child_concern_seen(rid: int, dev: dict = Depends(device_auth)):
     return {"ok": True}
 
 
+@router.get("/admin/api/door")
+def door_check(_: bool = Depends(admin_auth)):
+    return door.check()
+
+
+@router.post("/admin/api/door")
+def door_test(body: dict, _: bool = Depends(admin_auth)):
+    """{test: true} does what a press of the bell does: a picture, who it is, and saying it."""
+    cams = door.door_cameras()
+    if body.get("test") is not True or not cams:
+        raise HTTPException(400, "Set the camera that sees the front door first.")
+    return {"said": door.ring(cams[0], source="test"), **door.check()}
+
+
 @router.get("/admin/api/camera-links")
 def camera_links_get(_: bool = Depends(admin_auth)):
     from . import camera_links
