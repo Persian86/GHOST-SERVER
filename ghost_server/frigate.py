@@ -82,8 +82,22 @@ def save_excluded(text: str) -> None:
     store.put(EXCLUDE, ", ".join(n.strip()[:60] for n in str(text or "").split(",") if n.strip())[:500])
 
 
+_now: dict = {"at": 0.0, "cams": []}
+
+
 def camera_names() -> dict[str, str]:
-    return dict(store.get(MAP) or {})
+    """{frigate camera: what Ghost calls it today}. The saved names are from the day the setup was sent; a camera renamed
+    since must come through under its new name, or Guard doesn't know it and drops everything Frigate sees there."""
+    saved = dict(store.get(MAP) or {})
+    if saved and time.time() - _now["at"] > 60:
+        _now["at"] = time.time()                       # first, so many events at once don't all ask Home Assistant
+        try:
+            _now["cams"] = cameras.all_cameras() or _now["cams"]
+        except Exception:  # noqa: BLE001 — Home Assistant is away: the names it had last still hold
+            pass
+    cams = _now["cams"]
+    return {f: next((c.name for c in cams if c.name == n), None) or next((c.name for c in cams if cameras.same(c, n)), n)
+            for f, n in saved.items()}
 
 
 # ── the camera setup Frigate runs from ──────────────────────────────────────
