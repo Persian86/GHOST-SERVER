@@ -284,6 +284,55 @@ def history(limit: int = 8) -> list[dict]:
             for e in store.recent_events(60, "camera_alert") if e["data"].get("door")][:limit]
 
 
+def check() -> dict:
+    """Would somebody at the door be announced? {steps: [{name, ok, detail}], recent}."""
+    from . import quiet, watcher
+    from .hub import hub
+    steps = []
+
+    def add(name: str, ok: bool, detail: str) -> None:
+        steps.append({"name": name, "ok": ok, "detail": detail})
+    cams = door_cameras()
+    if not cams:
+        add("Camera", False, "No front-door camera is set, or it's offline.")
+    else:
+        try:
+            add("Camera", len(cameras.snapshot(cams[0], timeout=12)) > 500, f"{cams[0].name} sends a picture.")
+        except Exception:  # noqa: BLE001
+            add("Camera", False, f"{cams[0].name} sent no picture.")
+    bells = bell_entities()
+    for e in bells:
+        st = _bell_state.get(e)
+        add("Doorbell button", st not in (None, "", "unknown", "unavailable"),
+            "Ready." if st not in (None, "", "unknown", "unavailable") else f"Home Assistant isn't reporting {e}.")
+    if not bells:
+        add("Doorbell button", False, "No button is set.")
+    w = next((w for w in list(watcher.WATCHES.values()) if w.door), None)
+    if not store.get("door_watch"):
+        add("Watching for visitors", False, "Off: only a press of the bell is announced.")
+    elif not w:
+        add("Watching for visitors", False, "Not running. It starts again within half a minute once the camera answers.")
+    else:
+        add("Watching for visitors", not w.error, "The camera isn't answering." if w.error else
+            f"Watching. Looked closer {w.looks} times and announced {w.alerts} since Ghost last started.")
+    online = hub.online()
+    told = [c.name for c in online if c.kind == "tablet" or quiet.is_mine(c.kind, c.name)]
+    add("Who is told", bool(told), ", ".join(told) or "No tablet or phone is connected.")
+    add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
+        "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
+    house, me = quiet.state("house"), quiet.state("me")
+    add("Do Not Disturb", not house["active"], f"House quiet mode is on {house['until_text']}, so only a press of the bell is heard."
+        if house["active"] else f"Yours is on {me['until_text']}: your own devices stay quiet." if me["active"] else "Off.")
+    if store.get("faces_enabled"):
+        who = [r["name"] for r in store.q("SELECT name FROM people ORDER BY name")] if _has_people() else []
+        add("Who Ghost knows by face", bool(who), ", ".join(who) or "Nobody yet, so visitors are only described.")
+    return {"steps": steps, "recent": [{k: h[k] for k in ("at", "camera", "summary", "kind")} for h in history(5)]}
+
+
+def _has_people() -> bool:
+    return bool(store.q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'"))
+
+
 def status() -> dict:
     from . import watcher
     return {"cameras": [c.name for c in door_cameras()], "bells": bell_entities(),
