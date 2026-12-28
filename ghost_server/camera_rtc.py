@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import time
 import weakref
 from urllib.parse import urlsplit
 
@@ -69,22 +70,42 @@ def relay_url():
     raise CameraRTCError('Check the direct camera relay address in Ghost Server settings.')
 
 
+def _line(setting, cam):
+    """This camera's own line: by its entity or name, else by a name it had before."""
+    from . import cameras
+    rows = _mapping(setting)
+    return (rows.get(_key(cam.id)) or rows.get(_key(cam.name))
+            or next((c.url for c in cameras.rtsp_cameras(setting) if cameras.key(c.name) in cam.aka and _rtsp(c.url)), None))
+
+
+DEAD_FOR = 300
+_dead = {}                      # stream → when it last failed: go straight to the backup picture for a while
+
+
+def _failed(url):
+    _dead[stream_name(url)] = time.monotonic()
+
+
+def alive(url):
+    at = _dead.get(stream_name(url))
+    return at is None or time.monotonic() - at > DEAD_FOR
+
+
 def source(cam, quality='preview'):
     if quality not in ('preview', 'main'):
         raise CameraRTCError('Unknown camera quality.')
-    direct = _mapping('camera_direct_streams')
-    low = direct.get(_key(cam.id)) or direct.get(_key(cam.name))
+    low = _line('camera_direct_streams', cam)
     if not low and cam.source == 'rtsp' and _rtsp(cam.url):
         low = cam.url
     if quality == 'main':
-        main = _mapping('camera_main_streams')
-        return main.get(_key(cam.id)) or main.get(_key(cam.name)) or low
+        return _line('camera_main_streams', cam) or low
     return low
 
 
 def options(cams):
     enabled = store.get('camera_webrtc_enabled') is True
-    return [{'enabled': enabled and bool(source(cam)),
+    # A camera Home Assistant has too can use its picture while the direct one is down; others have only the direct one.
+    return [{'enabled': enabled and bool(source(cam)) and (cam.source != 'ha' or alive(source(cam))),
              'main': enabled and bool(source(cam)) and source(cam, 'main') != source(cam)} for cam in cams]
 
 
@@ -129,13 +150,16 @@ async def answer(cam, offer, quality='preview', client_factory=None):
             response = await client.post(base + '/api/webrtc', params={'src': name}, content=offer,
                                          headers={'Content-Type': 'application/sdp'})
             if response.status_code >= 300:
+                _failed(url)
                 raise CameraRTCError('The direct feed could not connect. Check camera access and H.264 settings.')
             if len(response.content) > MAX_SDP or not response.text.startswith('v=0'):
                 raise CameraRTCError('The direct camera relay returned an invalid answer.')
+            _dead.pop(name, None)
             return response.text
     except CameraRTCError:
         raise
     except Exception:
+        _failed(url)
         # HTTPX exceptions and upstream errors may contain credential-bearing URLs.
         raise CameraRTCError('The direct camera relay is unavailable. Check that go2rtc is running.') from None
 

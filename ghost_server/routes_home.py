@@ -636,6 +636,25 @@ def child_concern_seen(rid: int, dev: dict = Depends(device_auth)):
     return {"ok": True}
 
 
+@router.get("/admin/api/camera-links")
+def camera_links_get(_: bool = Depends(admin_auth)):
+    from . import camera_links
+    return {"links": camera_links.links()}
+
+
+@router.post("/admin/api/camera-links")
+async def camera_links_set(body: dict, _: bool = Depends(admin_auth)):
+    """{name, new_name?, new_host?} changes one; {check: true} tests them all."""
+    from . import camera_links
+    try:
+        if body.get("check") is True:
+            return {"links": await asyncio.to_thread(camera_links.links), "working": await asyncio.to_thread(camera_links.check)}
+        await asyncio.to_thread(camera_links.change, str(body.get("name") or ""), str(body.get("new_name") or ""), str(body.get("new_host") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"links": await asyncio.to_thread(camera_links.links)}
+
+
 @router.get("/admin/api/mistakes")
 def mistakes_admin(_: bool = Depends(admin_auth)):
     from . import learn

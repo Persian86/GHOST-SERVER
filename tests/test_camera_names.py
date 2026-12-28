@@ -1,0 +1,86 @@
+"""Cameras keep working when they're renamed or move to another address."""
+import asyncio
+
+import httpx
+import pytest
+
+from ghost_server import camera_links, camera_rtc, cameras, frigate, guard, store
+
+HA = [("camera.porch_light_fluent", "Porchlight"), ("camera.west_shed_fluent", "Workshop"), ("camera.orchard_fluent", "Top Gate"),
+      ("camera.cam9_fluent", "Orchard Camera"), ("camera.loft_cam_fluent", "Attic")]
+
+
+@pytest.fixture
+def cams(tmp_path, monkeypatch):
+    store.init(tmp_path / "c.db"); camera_rtc._dead.clear()
+    monkeypatch.setattr(cameras, "ha_cameras", lambda: [cameras.Cam(i, n, "ha", area="Garden" if n in ("Top Gate", "Orchard Camera") else "") for i, n in HA])
+    store.put("camera_webrtc_enabled", True)
+    store.put("camera_direct_streams", "PORCH LIGHT = rtsp://u:p%40:w@10.0.0.1:554/sub\nWEST SHED = rtsp://u:p@10.0.0.2:554/sub\nORCHARD END = rtsp://u:p@10.0.0.3:554/sub")
+    store.put("camera_main_streams", "PORCH LIGHT = rtsp://u:p%40:w@10.0.0.1:554/main")
+    return lambda: {c.name: c for c in cameras.all_cameras()}
+
+
+def test_a_renamed_camera_keeps_its_direct_link_and_isnt_shown_twice(cams):
+    got = cams(); assert set(got) == {"Porchlight", "Workshop", "Top Gate", "Orchard Camera", "Attic", "ORCHARD END"}
+    assert camera_rtc.source(got["Porchlight"]).endswith("0.1:554/sub") and camera_rtc.source(got["Porchlight"], "main").endswith("/main")
+    assert camera_rtc.source(got["Workshop"]).endswith("0.2:554/sub") and not camera_rtc.source(got["Orchard Camera"])
+
+
+def test_a_name_means_only_that_camera(cams):
+    for said in ("orchard", "Orchard", "the orchard camera", "Orchard Camera"):
+        assert [c.name for c in cameras.find(said)] == ["Orchard Camera"], said
+    assert [c.name for c in cameras.find("porchlight")] == ["Porchlight"] and len(cameras.find("all")) == 6
+    assert {c.name for c in cameras.find("garden")} >= {"Top Gate", "Orchard Camera"}
+
+
+def test_renaming_a_link_joins_it_to_its_camera_and_saved_choices_follow(cams):
+    camera_links.change("ORCHARD END", new_name="Top Gate")
+    got = cams(); assert "ORCHARD END" not in got and camera_rtc.source(got["Top Gate"]).endswith("0.3:554/sub")
+    assert [c.name for c in guard._pick(list(got.values()), ["ORCHARD END", "WEST SHED", "PORCH LIGHT"])] == ["Porchlight", "Workshop", "Top Gate"]
+    assert not cameras.same(got["Orchard Camera"], "ORCHARD END")
+
+
+def test_a_private_camera_stays_out_of_frigate_after_it_is_renamed(cams):
+    store.put("camera_direct_streams", store.get("camera_direct_streams") + "\nAttic = rtsp://u:p@10.0.0.9/sub")
+    store.put("frigate_exclude", "Loft Camera"); assert "attic" not in frigate.managed()["names"]
+    store.put("frigate_exclude", ""); assert "attic" in frigate.managed()["names"]
+
+
+def test_a_new_address_keeps_the_password_port_and_path(cams):
+    camera_links.change("porch light", new_host="10.0.0.77")
+    assert store.get("camera_direct_streams").splitlines()[0] == "PORCH LIGHT = rtsp://u:p%40:w@10.0.0.77:554/sub"
+    assert store.get("camera_main_streams") == "PORCH LIGHT = rtsp://u:p%40:w@10.0.0.77:554/main" and "10.0.0.2:554" in store.get("camera_direct_streams")
+
+
+@pytest.mark.parametrize("name,change", [("nope", {"new_host": "10.0.0.4"}), ("PORCH LIGHT", {"new_host": "u:p@10.0.0.4"}), ("PORCH LIGHT", {"new_host": "10.0.0.4/x"}),
+                                         ("PORCH LIGHT", {"new_name": "a = b"}), ("PORCH LIGHT", {"new_name": "West Shed"})])
+def test_a_bad_change_changes_nothing(cams, name, change):
+    before = store.get("camera_direct_streams")
+    with pytest.raises(ValueError): camera_links.change(name, **change)
+    assert store.get("camera_direct_streams") == before
+
+
+def test_the_page_never_gets_a_password(cams, monkeypatch):
+    def snap(cam, timeout=15):
+        if "0.2" in cam.url: raise RuntimeError(cam.url)
+        return b"x" * 900
+    monkeypatch.setattr(cameras, "snapshot", snap)
+    links = camera_links.links(); assert "p%40" not in str(links) and "u:" not in str(links)
+    assert links[0] == {"name": "PORCH LIGHT", "hosts": ["10.0.0.1"], "uses": ["Live picture", "Enlarged picture"], "camera": "Porchlight"}
+    assert camera_links.check() == {"PORCH LIGHT": True, "WEST SHED": False, "ORCHARD END": True}
+    from fastapi.testclient import TestClient
+    from ghost_server.app import app
+    assert TestClient(app).get("/admin/api/camera-links").status_code == 401
+
+
+def test_a_dead_direct_link_goes_straight_to_the_backup_picture(cams):
+    offer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n"
+    store.put("camera_go2rtc_url", "http://127.0.0.1:1984"); door = cams()["Porchlight"]
+
+    def client(code): return lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200 if r.method == "GET" else code, text="v=0")), **{k: v for k, v in kw.items() if k == "timeout"})
+    assert camera_rtc.options([door])[0]["enabled"]
+    with pytest.raises(camera_rtc.CameraRTCError): asyncio.run(camera_rtc.answer(door, offer, client_factory=client(500)))
+    assert not camera_rtc.options([door])[0]["enabled"] and camera_rtc.options([cams()["ORCHARD END"]])[0]["enabled"]
+    camera_links.change("PORCH LIGHT", new_host="10.0.0.50"); assert camera_rtc.options([cams()["Porchlight"]])[0]["enabled"]
+    assert asyncio.run(camera_rtc.answer(cams()["Porchlight"], offer, client_factory=client(200))) == "v=0"

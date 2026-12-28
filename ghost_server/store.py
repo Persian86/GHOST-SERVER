@@ -127,6 +127,7 @@ DEFAULTS: dict[str, Any] = {
     "camera_webrtc_enabled": False,
     "camera_go2rtc_url": "http://127.0.0.1:1984",
     "camera_direct_streams": "",
+    "camera_aliases": {},               # names cameras had before (camera_links.py), so saved choices still find them
     "camera_main_streams": "",
     "rtsp_cameras": "",                 # extra cameras / NVR channels: one "Name = rtsp://user:pass@ip:554/…" per line
     "tablet_entities": "",              # Ghost Hub tiles: Home Assistant entity ids (empty = pick automatically)
