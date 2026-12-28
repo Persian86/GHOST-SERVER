@@ -178,6 +178,7 @@ DEFAULTS: dict[str, Any] = {
     "theme_effects": True,                                  # falling bats / snow / hearts on the screens
     "theme_hemisphere": "south",                            # south (Australia) | north — for the seasons
     "theme_birthdays": "",                                  # "Alex 14/03, Jane 2/7"
+    "battery_ignore": "",                                   # batteries never to warn about: names or entity ids, comma-separated
     # front door (door.py)
     "door_cameras": "",                                     # camera name(s) that see the front door
     "door_bell_entities": "",                               # HA entities that change when the bell is pressed

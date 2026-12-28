@@ -119,3 +119,16 @@ def test_the_page_checks_once_for_everyone(tmp_path, monkeypatch):
     runs = []
     monkeypatch.setattr(health, "run", lambda: runs.append(1) or [{"name": "Disk space", "ok": False, "detail": "2%", "fix": ""}])
     assert health.report()["problems"] == 1 and health.report()["problems"] == 1 and len(runs) == 1
+
+
+def test_a_device_nobody_uses_is_left_out_of_every_battery_warning(tmp_path):
+    from ghost_server import battery
+    from ghost_server.tools import home
+    store.init(tmp_path / "h.db"); store.put("ha_token", "t")
+    states = [ent("sensor.old_tab_battery_level", "2", device_class="battery", friendly_name="Old Tablet Battery level"),
+              ent("sensor.gate_battery", "9", device_class="battery", friendly_name="Gate Battery")]
+    said = lambda: [{c["name"]: c for c in health.check_home_assistant(states, "")}["Batteries"]["detail"], home.summary(states),
+                    battery.words([b for b in battery.scan(states) if b["low"]])]
+    assert all("Old Tablet" in t and "Gate" in t for t in said())
+    for ignore in ("old tablet", "Something, Old Tablet level", "sensor.old_tab_battery_level"):
+        store.put("battery_ignore", ignore); assert all("Old Tablet" not in t and "Gate" in t for t in said()), ignore

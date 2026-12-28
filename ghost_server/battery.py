@@ -37,7 +37,7 @@ def threshold() -> int:
 
 
 def _ignored() -> set[str]:
-    return {x.strip().lower() for x in str(store.get(IGNORE) or "").split(",") if x.strip()}
+    return {re.sub(r"\s+(battery( level| state)?|level)$", "", x.strip().lower()) for x in str(store.get(IGNORE) or "").split(",") if x.strip()}
 
 
 def _name(s: dict) -> str:
@@ -45,9 +45,15 @@ def _name(s: dict) -> str:
     return re.sub(r"\s*(battery( level| state)?|batt)\s*$", "", n, flags=re.I).strip() or n
 
 
+def ignored(s: dict) -> bool:
+    """True for a device nobody wants battery warnings about (one that's put away, or not used any more)."""
+    skip = _ignored()
+    return bool(skip) and (str(s.get("entity_id") or "").lower() in skip or _name(s).lower() in skip)
+
+
 def scan(states: list[dict]) -> list[dict]:
     """[{entity, name, percent|None, low: bool, words}] for every battery Home Assistant shows."""
-    out, skip = [], _ignored()
+    out = []
     for s in states:
         eid = str(s.get("entity_id") or "")
         a = s.get("attributes") or {}
@@ -61,7 +67,7 @@ def scan(states: list[dict]) -> list[dict]:
             continue
         group = "phone" if _PHONEISH.search(eid) or _PHONEISH.search(str(a.get("friendly_name") or "")) else "house"
         name = _name(s)
-        if eid.lower() in skip or name.lower() in skip:
+        if ignored(s):
             continue
         if eid.startswith("binary_sensor."):
             out.append({"entity": eid, "name": name, "group": group, "percent": None, "low": st == "on",

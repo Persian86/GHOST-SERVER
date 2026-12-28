@@ -271,6 +271,7 @@ def _describe(s: dict) -> str:
 
 
 def summary(states: list[dict]) -> str:
+    from .. import battery
     on = [s for s in states if s["entity_id"].split(".")[0] in ("light", "fan", "switch")
           and s["state"] == "on" and not s["entity_id"].endswith(("_led", "_indicator", "_lock"))]
     open_ = [s for s in states if (s["entity_id"].startswith("binary_sensor.") and s["state"] == "on"
@@ -279,7 +280,7 @@ def summary(states: list[dict]) -> str:
              or (s["entity_id"].startswith("cover.") and s["state"] == "open")]
     clim = [s for s in states if s["entity_id"].startswith("climate.") and s["state"] not in ("off", "unavailable")]
     low = [s for s in states if s.get("attributes", {}).get("device_class") == "battery"
-           and str(s["state"]).replace(".", "", 1).isdigit() and float(s["state"]) < 15]
+           and str(s["state"]).replace(".", "", 1).isdigit() and float(s["state"]) < 15 and not battery.ignored(s)]
     parts = []
     parts.append(f"{len(on)} on: " + ", ".join(s["attributes"].get("friendly_name", s["entity_id"]) for s in on[:8])
                  if on else "everything is off")
