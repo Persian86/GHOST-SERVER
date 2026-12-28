@@ -454,8 +454,7 @@ def state() -> dict:
 
 
 def _pick(cams: list[cameras.Cam], names: list[str]) -> list[cameras.Cam]:
-    want = [c.lower() for c in names]
-    return [c for c in cams if c.name.lower() in want or c.id.lower() in want] if want else cams
+    return [c for c in cams if any(cameras.same(c, n) for n in names)] if names else cams
 
 
 def _cams(reason: str = "") -> list[cameras.Cam]:
@@ -917,7 +916,8 @@ _cams_cache: dict = {"at": 0.0, "list": []}
 def _cam(name: str) -> cameras.Cam | None:
     if time.time() - _cams_cache["at"] > 60:
         _cams_cache.update(at=time.time(), list=cameras.all_cameras())
-    return next((c for c in _cams_cache["list"] if c.name == name), None)
+    cams = _cams_cache["list"]
+    return next((c for c in cams if c.name == name), None) or next((c for c in cams if cameras.same(c, name)), None)
 
 
 def _frigate_report(kind: str, e: dict, now: float) -> None:

@@ -290,6 +290,12 @@
           <textarea data-k="rtsp_cameras" rows="4" placeholder="Front gate = paste the camera stream URL here&#10;Backyard = paste another camera stream URL"></textarea>
           <div class="status">Use each camera's <b>sub-stream</b> if it has one — it's lighter and plenty for a tablet. Passwords stay on the server; devices only ever get a short-lived viewing link.</div>
           <hr>
+          <label>Direct video links: change a name or address without typing the password again</label>
+          <div class="muted">If a camera stopped after it or the router restarted, it may have a new address. Test, then put the new one in. When you've finished, press “Send camera setup to Frigate” above.</div>
+          <div id="camLinks" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:10px"><button class="b" id="camTest" onclick="camLinksTest(this)">Test all links</button></div>
+          <div id="camLinkNote" class="status" role="status"></div>
+          <hr>
           <label><input type="checkbox" data-k="camera_webrtc_enabled" style="width:auto"> Direct Reolink / WebRTC playback</label>
           <div class="status">Install the private go2rtc camera relay first. Direct video uses the camera feed; the existing preview remains available if it cannot connect.</div>
           <label>Private camera relay address</label><input data-k="camera_go2rtc_url" placeholder="http://127.0.0.1:1984">
@@ -1445,6 +1451,7 @@ async function drawChild() {
   csData = await api("/admin/api/childsafe");
   api("/admin/api/childwatch").then(drawWatch).catch(() => {});
   api("/admin/api/mistakes").then(drawLearn).catch(() => {});
+  api("/admin/api/camera-links").then(r => camLinksDraw(r)).catch(() => {});
   $("#cs_on").checked = csData.on;
   const kids = csData.people.filter(p => p.level === "child"), able = csData.people.filter(p => p.approver && p.face && p.voice);
   $("#csWarn").textContent = !csData.on ? "" : [kids.length ? "" : "Nobody is marked as a child yet.", able.length ? "" : "Nobody can allow PG by face and voice yet, so every request goes to your phone."].filter(Boolean).join(" ");
@@ -1457,6 +1464,29 @@ async function drawChild() {
     <td>${d.why === "lifted" ? `<button class="b" onclick="childSave({end:'${d.id}'})">Back to G</button>` : ""}</td></tr>`).join("");
   const phones = csData.devices.filter(d => d.kind === "phone");
   $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+}
+function camLinksDraw(r) {
+  const box = $("#camLinks"); box.textContent = r.links.length ? "" : "No direct links are saved.";
+  for (const l of r.links) {
+    const row = document.createElement("div"), name = document.createElement("input"), host = document.createElement("input"), save = document.createElement("button"), says = document.createElement("div");
+    row.style.margin = "0 0 12px"; const line = document.createElement("div"); line.className = "row";
+    name.value = l.name; name.setAttribute("aria-label", "Name of " + l.name); host.value = l.hosts.join(", "); host.setAttribute("aria-label", "Address of " + l.name);
+    name.style.flex = host.style.flex = "1"; name.style.minWidth = host.style.minWidth = "130px"; save.className = "b"; save.textContent = "Save";
+    save.onclick = async () => {
+      const body = {name: l.name}; if (name.value.trim() !== l.name) body.new_name = name.value; if (host.value.trim() !== l.hosts.join(", ")) body.new_host = host.value;
+      if (!body.new_name && !body.new_host) return;
+      try { camLinksDraw(await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify(body)})); $("#camLinkNote").textContent = "Saved."; } catch (e) { $("#camLinkNote").textContent = e.message; }
+    };
+    const ok = r.working && r.working[l.name]; says.className = "status " + (r.working ? ok ? "ok" : "bad" : "");
+    says.textContent = (r.working ? ok ? "Working. " : "No picture. " : "") + (l.camera ? "Belongs to " + l.camera : "Not matched to a Home Assistant camera, so it shows as its own camera");
+    line.append(name, host, save); row.append(line, says); box.append(row);
+  }
+}
+async function camLinksTest(btn) {
+  btn.disabled = true; $("#camLinkNote").textContent = "Testing. This can take half a minute…";
+  try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({check: true})}); camLinksDraw(r); const bad = Object.values(r.working).filter(x => !x).length; $("#camLinkNote").textContent = bad ? bad + " sent no picture." : "All working."; }
+  catch (e) { $("#camLinkNote").textContent = e.message; }
+  btn.disabled = false;
 }
 let lmReport = "";
 function drawLearn(m) {

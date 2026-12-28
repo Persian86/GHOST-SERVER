@@ -105,11 +105,11 @@ def managed(cams: list | None = None) -> dict:
     cams = cams if cams is not None else cameras.all_cameras()
     cfg_cams, names = {}, {}
     from . import homewatch
-    skip = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in excluded()}
+    skip = excluded()
     # cameras without a microphone (or ones you'd rather didn't listen): "Camera A, Camera B"
-    no_audio = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in str(store.get(NO_AUDIO) or "").split(",") if n.strip()}
+    no_audio = [n.strip() for n in str(store.get(NO_AUDIO) or "").split(",") if n.strip()]
     for cam in cams:
-        if re.sub(r"[^a-z0-9]", "", cam.name.lower()) in skip:
+        if any(cameras.same(cam, n) for n in skip):
             continue                                   # left out on purpose (an indoor or private camera)
         detect = camera_rtc.source(cam, "main") or camera_rtc.source(cam)
         if not detect or not detect.lower().startswith(("rtsp://", "rtsps://")):
@@ -118,7 +118,7 @@ def managed(cams: list | None = None) -> dict:
         while name in names and names[name] != cam.name:
             name += "_2"
         names[name] = cam.name
-        listen = re.sub(r"[^a-z0-9]", "", cam.name.lower()) not in no_audio
+        listen = not any(cameras.same(cam, n) for n in no_audio)
         cfg_cams[name] = {
             "ffmpeg": {"inputs": [{"path": for_frigate(detect), "roles": ["detect", "audio"] if listen else ["detect"]}]},
             "detect": {"enabled": True, "width": 1280, "height": 720, "fps": 5},
@@ -238,7 +238,7 @@ def healthy(now: float | None = None) -> bool:
 
 def covers(cam) -> bool:
     """Is Frigate watching this camera for Guard right now?"""
-    return healthy() and cam.name in camera_names().values()
+    return healthy() and any(cameras.same(cam, n) for n in camera_names().values())
 
 
 def on_event(handler) -> None:
