@@ -54,7 +54,7 @@ def image(index: int, width: int = 1600) -> bytes | None:
         return None
     src = fs[index]
     width = max(320, min(int(width or 1600), 2560))
-    key = hashlib.sha1(f"{src}|{src.stat().st_mtime}|{width}".encode()).hexdigest()
+    key = hashlib.sha1(f"{src}|{src.stat().st_mtime}|{width}".encode(), usedforsecurity=False).hexdigest()
     cache = config.DATA_DIR / "cache" / "photos"
     cache.mkdir(parents=True, exist_ok=True)
     out = cache / f"{key}.jpg"
