@@ -290,9 +290,10 @@
           <textarea data-k="rtsp_cameras" rows="4" placeholder="Front gate = paste the camera stream URL here&#10;Backyard = paste another camera stream URL"></textarea>
           <div class="status">Use each camera's <b>sub-stream</b> if it has one — it's lighter and plenty for a tablet. Passwords stay on the server; devices only ever get a short-lived viewing link.</div>
           <hr>
-          <label>Direct video links: change a name or address without typing the password again</label>
-          <div class="muted">If a camera stopped after it or the router restarted, it may have a new address. Test, then put the new one in. When you've finished, press “Send camera setup to Frigate” above.</div>
+          <label>Direct video links: change a name, address or password</label>
+          <div class="muted">If a camera stopped after it or the router restarted, it may have a new address. Test, then put the new one in. If it refuses the password, type the new one once below: it goes in every link at that address. When you've finished, press “Send camera setup to Frigate” above.</div>
           <div id="camLinks" style="margin-top:8px"></div>
+          <div id="camLogins"></div>
           <div class="row" style="margin-top:10px"><button class="b" id="camTest" onclick="camLinksTest(this)">Test all links</button></div>
           <div id="camLinkNote" class="status" role="status"></div>
           <hr>
@@ -1466,7 +1467,7 @@ async function drawChild() {
   $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
 }
 function camLinksDraw(r) {
-  const box = $("#camLinks"); box.textContent = r.links.length ? "" : "No direct links are saved.";
+  const box = $("#camLinks"); box.textContent = r.links.length ? "" : "No direct links are saved."; camLoginsDraw(r.links);
   for (const l of r.links) {
     const row = document.createElement("div"), name = document.createElement("input"), host = document.createElement("input"), save = document.createElement("button"), says = document.createElement("div");
     row.style.margin = "0 0 12px"; const line = document.createElement("div"); line.className = "row";
@@ -1480,6 +1481,25 @@ function camLinksDraw(r) {
     const why = r.trouble && r.trouble[l.name]; says.className = "status " + (r.trouble ? why ? "bad" : "ok" : "");
     says.textContent = (r.trouble ? why ? "No picture. " + why + " " : "Working. " : "") + (l.camera ? "Belongs to " + l.camera : "Not matched to a Home Assistant camera, so it shows as its own camera");
     line.append(name, host, save); row.append(line, says); box.append(row);
+  }
+}
+function camLoginsDraw(links) {
+  const box = $("#camLogins"), count = {}; box.textContent = "";
+  for (const l of links) for (const h of l.hosts) count[h] = (count[h] || 0) + 1;
+  for (const [host, n] of Object.entries(count)) {
+    const title = document.createElement("div"), line = document.createElement("div"), user = document.createElement("input"), pass = document.createElement("input"), save = document.createElement("button");
+    title.className = "muted"; title.style.marginTop = "10px"; title.textContent = `New password for ${host} (${n} camera${n > 1 ? "s" : ""})`; line.className = "row";
+    user.placeholder = "User name (empty keeps it)"; user.autocomplete = "off"; user.setAttribute("aria-label", "User name for " + host);
+    pass.type = "password"; pass.placeholder = "New password"; pass.autocomplete = "new-password"; pass.setAttribute("aria-label", "New password for " + host);
+    user.style.flex = pass.style.flex = "1"; user.style.minWidth = pass.style.minWidth = "130px"; save.className = "b"; save.textContent = "Try and save";
+    save.onclick = async () => {
+      if (!pass.value) { $("#camLinkNote").textContent = "Type the password."; return; }
+      save.disabled = true; $("#camLinkNote").textContent = "Trying it on one camera…";
+      try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({login: host, password: pass.value, user: user.value})}); pass.value = ""; camLinksDraw(r); await camLinksTest($("#camTest")); }
+      catch (e) { $("#camLinkNote").textContent = e.message; }
+      save.disabled = false;
+    };
+    line.append(user, pass, save); box.append(title, line);
   }
 }
 async function camLinksTest(btn) {
