@@ -391,6 +391,8 @@
           <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <label><input type="checkbox" id="healthWatch"> Message me when something drops out</label> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
           <div id="healthList" style="margin-top:8px"></div>
           <div class="status" id="healthStatus"></div>
+          <label>Never warn about these batteries (names, comma-separated)</label><input data-k="battery_ignore" placeholder="e.g. Old tablet">
+          <div class="muted">For devices you no longer use. Type the name as it shows in the warning, without the percentage.</div>
         <div class="card" id="wateringCard"><h3>Garden watering</h3>
           <div class="muted">Water the garden on a schedule with the irrigation timer. Each run turns itself off after its minutes. You can also say "water the garden every morning at 6 for 20 minutes".</div>
           <div id="wateringList" style="margin-top:8px"></div>
