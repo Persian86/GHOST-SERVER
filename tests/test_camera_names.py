@@ -61,13 +61,13 @@ def test_a_bad_change_changes_nothing(cams, name, change):
 
 
 def test_the_page_never_gets_a_password(cams, monkeypatch):
-    def snap(cam, timeout=15):
-        if "0.2" in cam.url: raise RuntimeError(cam.url)
-        return b"x" * 900
-    monkeypatch.setattr(cameras, "snapshot", snap)
+    def run(args, **kw):
+        bad = "0.2" in str(args)
+        return type("R", (), {"stdout": b"" if bad else b"x" * 900, "stderr": b"rtsp://u:p@10.0.0.2:554/sub: Server returned 401 Unauthorized"})()
+    monkeypatch.setattr(camera_links.subprocess, "run", run)
     links = camera_links.links(); assert "p%40" not in str(links) and "u:" not in str(links)
     assert links[0] == {"name": "PORCH LIGHT", "hosts": ["10.0.0.1"], "uses": ["Live picture", "Enlarged picture"], "camera": "Porchlight"}
-    assert camera_links.check() == {"PORCH LIGHT": True, "WEST SHED": False, "ORCHARD END": True}
+    assert camera_links.check() == {"PORCH LIGHT": "", "WEST SHED": "It refused the user name or password.", "ORCHARD END": ""}
     from fastapi.testclient import TestClient
     from ghost_server.app import app
     assert TestClient(app).get("/admin/api/camera-links").status_code == 401
@@ -84,3 +84,22 @@ def test_a_dead_direct_link_goes_straight_to_the_backup_picture(cams):
     assert not camera_rtc.options([door])[0]["enabled"] and camera_rtc.options([cams()["ORCHARD END"]])[0]["enabled"]
     camera_links.change("PORCH LIGHT", new_host="10.0.0.50"); assert camera_rtc.options([cams()["Porchlight"]])[0]["enabled"]
     assert asyncio.run(camera_rtc.answer(cams()["Porchlight"], offer, client_factory=client(200))) == "v=0"
+
+
+def test_a_link_saved_by_entity_belongs_to_that_camera_alone(cams):
+    store.put("camera_direct_streams", "camera.orchard_fluent = rtsp://u:p@10.0.0.5/ch1"); store.put("camera_main_streams", "")
+    got = cams(); assert camera_rtc.source(got["Top Gate"]).endswith("/ch1") and not camera_rtc.source(got["Orchard Camera"])
+    assert set(got) == {n for _, n in HA} and camera_links.links()[0]["camera"] == "Top Gate"
+    assert cameras.same(got["Top Gate"], "camera.orchard_fluent") and not cameras.same(got["Orchard Camera"], "camera.orchard_fluent")
+    camera_links.change("camera.orchard_fluent", new_host="10.0.0.6"); assert camera_rtc.source(cams()["Top Gate"]) == "rtsp://u:p@10.0.0.6/ch1"
+
+
+def test_a_name_it_had_before_still_finds_it(cams, monkeypatch):
+    cams(); monkeypatch.setattr(cameras, "ha_cameras", lambda: [cameras.Cam("camera.orchard_fluent", "Fruit Trees", "ha")])
+    now = cams()["Fruit Trees"]; assert cameras.same(now, "Top Gate") and guard._pick([now], ["TOP GATE"]) == [now]
+
+
+@pytest.mark.parametrize("said,words", [("Connection refused", "RTSP"), ("Server returned 404 Not Found", "channel"), ("No route to host", "Nothing answers"), ("Error -5", "sent no picture")])
+def test_it_says_why_without_saying_the_link(cams, monkeypatch, said, words):
+    monkeypatch.setattr(camera_links.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"", "stderr": f"rtsp://u:pw@10.0.0.401/x: {said}".encode()})())
+    why = camera_links.probe("rtsp://u:pw@10.0.0.401/x"); assert words in why and "pw" not in why and "10.0" not in why

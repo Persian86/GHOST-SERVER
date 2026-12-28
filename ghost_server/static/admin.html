@@ -1477,14 +1477,15 @@ function camLinksDraw(r) {
       if (!body.new_name && !body.new_host) return;
       try { camLinksDraw(await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify(body)})); $("#camLinkNote").textContent = "Saved."; } catch (e) { $("#camLinkNote").textContent = e.message; }
     };
-    const ok = r.working && r.working[l.name]; says.className = "status " + (r.working ? ok ? "ok" : "bad" : "");
-    says.textContent = (r.working ? ok ? "Working. " : "No picture. " : "") + (l.camera ? "Belongs to " + l.camera : "Not matched to a Home Assistant camera, so it shows as its own camera");
+    const why = r.trouble && r.trouble[l.name]; says.className = "status " + (r.trouble ? why ? "bad" : "ok" : "");
+    says.textContent = (r.trouble ? why ? "No picture. " + why + " " : "Working. " : "") + (l.camera ? "Belongs to " + l.camera : "Not matched to a Home Assistant camera, so it shows as its own camera");
     line.append(name, host, save); row.append(line, says); box.append(row);
   }
 }
 async function camLinksTest(btn) {
   btn.disabled = true; $("#camLinkNote").textContent = "Testing. This can take half a minute…";
-  try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({check: true})}); camLinksDraw(r); const bad = Object.values(r.working).filter(x => !x).length; $("#camLinkNote").textContent = bad ? bad + " sent no picture." : "All working."; }
+  try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({check: true})}); camLinksDraw(r); const bad = Object.values(r.trouble).filter(x => x).length, still = Object.keys(r.frigate).filter(n => !r.frigate[n]);
+    $("#camLinkNote").textContent = (bad ? bad + " sent no picture." : "All working.") + (still.length ? " Frigate is getting nothing from " + still.join(", ") + "." : ""); }
   catch (e) { $("#camLinkNote").textContent = e.message; }
   btn.disabled = false;
 }
