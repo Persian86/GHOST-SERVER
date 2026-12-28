@@ -75,7 +75,7 @@ def _line(setting, cam):
     from . import cameras
     rows = _mapping(setting)
     return (rows.get(_key(cam.id)) or rows.get(_key(cam.name))
-            or next((c.url for c in cameras.rtsp_cameras(setting) if cameras.key(c.name) in cam.aka and _rtsp(c.url)), None))
+            or next((c.url for c in cameras.rtsp_cameras(setting) if not cameras.is_entity(c.name) and cameras.key(c.name) in cam.aka and _rtsp(c.url)), None))
 
 
 DEAD_FOR = 300

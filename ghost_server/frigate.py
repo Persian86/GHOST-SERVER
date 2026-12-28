@@ -304,6 +304,16 @@ def status() -> dict:
             "excluded": ", ".join(excluded()), "no_audio": str(store.get(NO_AUDIO) or "")}
 
 
+def frames() -> dict[str, float]:
+    """{camera: pictures a second Frigate is getting from it}. 0 = it's set up but nothing arrives."""
+    try:
+        with _http() as c:
+            got = c.get("/api/stats").json().get("cameras") or {}
+        return {shown: round(float((got.get(name) or {}).get("camera_fps") or 0), 1) for name, shown in camera_names().items()}
+    except Exception:  # noqa: BLE001 — Frigate isn't answering: status() says so
+        return {}
+
+
 def save_no_audio(text: str) -> None:
     store.put(NO_AUDIO, ", ".join(n.strip()[:60] for n in str(text or "").split(",") if n.strip())[:500])
 

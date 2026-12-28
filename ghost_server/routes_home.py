@@ -645,10 +645,11 @@ def camera_links_get(_: bool = Depends(admin_auth)):
 @router.post("/admin/api/camera-links")
 async def camera_links_set(body: dict, _: bool = Depends(admin_auth)):
     """{name, new_name?, new_host?} changes one; {check: true} tests them all."""
-    from . import camera_links
+    from . import camera_links, frigate
     try:
         if body.get("check") is True:
-            return {"links": await asyncio.to_thread(camera_links.links), "working": await asyncio.to_thread(camera_links.check)}
+            return {"links": await asyncio.to_thread(camera_links.links), "trouble": await asyncio.to_thread(camera_links.check),
+                    "frigate": await asyncio.to_thread(frigate.frames)}
         await asyncio.to_thread(camera_links.change, str(body.get("name") or ""), str(body.get("new_name") or ""), str(body.get("new_host") or ""))
     except ValueError as e:
         raise HTTPException(400, str(e))

@@ -119,6 +119,7 @@ def _areas() -> dict[str, str]:
     return {e.strip(): a.strip() for e, _, a in (l.partition("|") for l in text.splitlines()) if e.strip()}
 
 
+SEEN = "camera_names_seen"             # {entity: [key(name) it has had]}, so what was saved under an old name still finds it
 ALIASES = "camera_aliases"             # {key(old name): new name}, from renaming one on the admin page
 
 
@@ -129,6 +130,24 @@ def key(text: str) -> str:
     return "".join(w for w in words if w not in ("camera", "cam")) or "".join(words)
 
 
+def is_entity(name: str) -> bool:
+    """A Home Assistant id ("camera.front_gate") means that one camera and no other, whatever anything is called."""
+    return str(name or "").strip().lower().startswith("camera.")
+
+
+def _remember_names(cams: list[Cam]) -> dict:
+    had = store.get(SEEN)
+    had = {k: list(v) for k, v in had.items()} if isinstance(had, dict) else {}
+    changed = False
+    for c in cams:
+        if c.source == "ha" and key(c.name) not in had.get(c.id, []):
+            had[c.id] = (had.get(c.id, []) + [key(c.name)])[-6:]
+            changed = True
+    if changed:
+        store.put(SEEN, had)
+    return had
+
+
 def link_names(cams: list[Cam]) -> list[Cam]:
     """Works out what each camera answers to. A camera's own name always wins over another one's entity or old name:
     Home Assistant keeps the first entity id for good, however often Reolink renames the camera."""
@@ -137,6 +156,10 @@ def link_names(cams: list[Cam]) -> list[Cam]:
         owner.setdefault(key(c.name), c)
     for c in cams:
         owner.setdefault(key(c.id), c)
+    had = _remember_names(cams)
+    for c in cams:
+        for old in had.get(c.id, []):
+            owner.setdefault(old, c)
     aliases = store.get(ALIASES)
     for old, new in (aliases if isinstance(aliases, dict) else {}).items():
         if key(new) in owner:
@@ -149,14 +172,17 @@ def link_names(cams: list[Cam]) -> list[Cam]:
 def same(cam: Cam, name: str) -> bool:
     """Is this what somebody (or a saved setting) means by that name?"""
     text = str(name or "").strip().lower()
+    if is_entity(text):
+        return text == cam.id.lower()
     return bool(text) and (text in (cam.name.lower(), cam.id.lower()) or key(text) in (getattr(cam, "aka", None) or {key(cam.name), key(cam.id)}))
 
 
 def all_cameras() -> list[Cam]:
     cams = link_names(ha_cameras() + rtsp_cameras())
     known = {k for c in cams for k in c.aka} | {key(c.name) for c in cams}
+    ids = {c.id.lower() for c in cams}
     for cam in rtsp_cameras("camera_direct_streams"):
-        if key(cam.name) not in known:
+        if cam.name.lower() not in ids if is_entity(cam.name) else key(cam.name) not in known:
             cams.append(cam)
             known.add(key(cam.name))
     return link_names(cams)
