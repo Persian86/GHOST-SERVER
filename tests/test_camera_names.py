@@ -99,7 +99,7 @@ def test_a_name_it_had_before_still_finds_it(cams, monkeypatch):
     now = cams()["Fruit Trees"]; assert cameras.same(now, "Top Gate") and guard._pick([now], ["TOP GATE"]) == [now]
 
 
-@pytest.mark.parametrize("said,words", [("Connection refused", "RTSP"), ("Server returned 404 Not Found", "channel"), ("No route to host", "Nothing answers"), ("Error -5", "sent no picture")])
+@pytest.mark.parametrize("said,words", [("Connection refused", "RTSP"), ("Server returned 404 Not Found", "channel"), ("No route to host", "Nothing answers"), ("Error -5", "sent no picture"), ("[rtsp @ 0x5574013a] 127.0.0.1:40123 method failed: 404 Not Found", "channel")])
 def test_it_says_why_without_saying_the_link(cams, monkeypatch, said, words):
     monkeypatch.setattr(camera_links.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"", "stderr": f"rtsp://u:pw@10.0.0.401/x: {said}".encode()})())
     why = camera_links.probe("rtsp://u:pw@10.0.0.401/x"); assert words in why and "pw" not in why and "10.0" not in why
@@ -121,7 +121,7 @@ def test_a_refused_password_is_tried_once_and_not_saved(cams, monkeypatch):
     tried = []; monkeypatch.setattr(camera_links, "probe", lambda url, timeout=15: tried.append(url) or camera_links.REFUSED)
     before = store.get("camera_direct_streams")
     with pytest.raises(ValueError, match="nothing was changed") as bad: camera_links.new_login("10.0.0.1", "wrongone")
-    assert len(tried) == 1 and "wrongone" not in str(bad.value) and store.get("camera_direct_streams") == before
+    assert "“u”" in str(bad.value) and len(tried) == 1 and "wrongone" not in str(bad.value) and store.get("camera_direct_streams") == before
     for host, pw in (("10.0.0.1", ""), ("10.0.0.1", "a\nb"), ("10.9.9.9", "x"), ("", "x")):
         with pytest.raises(ValueError): camera_links.new_login(host, pw)
     assert len(tried) == 1

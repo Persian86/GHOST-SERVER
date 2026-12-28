@@ -9,7 +9,7 @@ import re
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from . import cameras, store
 
@@ -123,8 +123,13 @@ def new_login(host: str, password: str, user: str = "") -> int:
     here = [url for _, _, _, url in _rows() if host and _host(url).lower() == host]
     if not here:
         raise ValueError("No camera link uses that address. Reload the page.")
-    if probe(_new_login(here[0], password, user)) == REFUSED:
-        raise ValueError("The camera or hub refused that user name or password, so nothing was changed. Check it before trying again: too many wrong tries can lock it for a while.")
+    link = _new_login(here[0], password, user)
+    if probe(link) == REFUSED:
+        try:
+            who = unquote(urlsplit(link).username or "")
+        except ValueError:
+            who = ""
+        raise ValueError(f"The camera or hub refused that password{f' for the user “{who}”' if who else ''}, so nothing was changed. Capital letters matter in both. Check it before trying again: too many wrong tries can lock it for a while.")
     changed = 0
     with _lock:
         for box in BOXES:
@@ -140,10 +145,10 @@ def new_login(host: str, password: str, user: str = "") -> int:
 
 REFUSED = "It refused the user name or password."
 # what ffmpeg says → what's wrong, in words. Its own words can hold the link, so they never leave here.
-WHY = ((r"401|unauthori[sz]ed|403|forbidden", REFUSED),
+WHY = ((r"\b40[13]\b|unauthori[sz]ed|forbidden", REFUSED),
        (r"refused", "It's there, but its video service (RTSP) is switched off."),
-       (r"404|not found|454|session not found", "It's there, but has no video at that link: the camera may have moved to another channel."),
-       (r"453|503|bandwidth|service unavailable", "It's busy: too many things are watching at once."),
+       (r"\b4[05]4\b|not found", "It's there, but has no video at that link: the camera may have moved to another channel."),
+       (r"\b(453|503)\b|bandwidth|service unavailable", "It's busy: too many things are watching at once."),
        (r"no route|unreachable|host is down", "Nothing answers at that address."),
        (r"timed out|timeout", "It didn't answer in time."))
 
@@ -159,7 +164,8 @@ def probe(url: str, timeout: float = 15) -> str:
         return "Ghost Server couldn't run the test."
     if len(r.stdout) > 500:
         return ""
-    said = cameras.redact(r.stderr.decode("utf-8", "replace")).lower().replace(_host(url).lower() or "\0", "")
+    # links, ports and memory addresses can hold "401" by chance, so they go first
+    said = re.sub(r"\S+://\S+|0x[0-9a-f]+|:\d{4,5}\b", " ", cameras.redact(r.stderr.decode("utf-8", "replace")).lower()).replace(_host(url).lower() or "\0", "")
     return next((words for pattern, words in WHY if re.search(pattern, said)), "It answered, but sent no picture.")
 
 
