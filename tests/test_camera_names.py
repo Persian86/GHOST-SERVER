@@ -103,3 +103,25 @@ def test_a_name_it_had_before_still_finds_it(cams, monkeypatch):
 def test_it_says_why_without_saying_the_link(cams, monkeypatch, said, words):
     monkeypatch.setattr(camera_links.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"", "stderr": f"rtsp://u:pw@10.0.0.401/x: {said}".encode()})())
     why = camera_links.probe("rtsp://u:pw@10.0.0.401/x"); assert words in why and "pw" not in why and "10.0" not in why
+
+
+def test_a_new_hub_password_goes_in_every_link_there_and_nowhere_else(cams, monkeypatch):
+    tried = []; monkeypatch.setattr(camera_links, "probe", lambda url, timeout=15: tried.append(url) or "")
+    store.put("camera_direct_streams", "A = rtsp://admin:old@10.0.0.1:554/ch1\n# note\nB = rtsp://admin:old@10.0.0.1/ch2\nC = rtsp://admin:old@10.0.0.2/ch1\nD = http://10.0.0.1/flv?user=admin&password=old&x=1")
+    store.put("camera_main_streams", "A = rtsp://admin:old@10.0.0.1:554/main")
+    assert camera_links.new_login("10.0.0.1", "n@w/p:%?#") == 4 and len(tried) == 1
+    safe = "n%40w%2Fp%3A%25%3F%23"
+    assert store.get("camera_direct_streams").splitlines() == [f"A = rtsp://admin:{safe}@10.0.0.1:554/ch1", "# note", f"B = rtsp://admin:{safe}@10.0.0.1/ch2",
+                                                               "C = rtsp://admin:old@10.0.0.2/ch1", f"D = http://10.0.0.1/flv?user=admin&password={safe}&x=1"]
+    assert store.get("camera_main_streams") == f"A = rtsp://admin:{safe}@10.0.0.1:554/main"
+    camera_links.new_login("10.0.0.2", "x", "viewer"); assert "C = rtsp://viewer:x@10.0.0.2/ch1" in store.get("camera_direct_streams")
+
+
+def test_a_refused_password_is_tried_once_and_not_saved(cams, monkeypatch):
+    tried = []; monkeypatch.setattr(camera_links, "probe", lambda url, timeout=15: tried.append(url) or camera_links.REFUSED)
+    before = store.get("camera_direct_streams")
+    with pytest.raises(ValueError, match="nothing was changed") as bad: camera_links.new_login("10.0.0.1", "wrongone")
+    assert len(tried) == 1 and "wrongone" not in str(bad.value) and store.get("camera_direct_streams") == before
+    for host, pw in (("10.0.0.1", ""), ("10.0.0.1", "a\nb"), ("10.9.9.9", "x"), ("", "x")):
+        with pytest.raises(ValueError): camera_links.new_login(host, pw)
+    assert len(tried) == 1
