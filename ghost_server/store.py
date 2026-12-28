@@ -178,6 +178,7 @@ DEFAULTS: dict[str, Any] = {
     "theme_effects": True,                                  # falling bats / snow / hearts on the screens
     "theme_hemisphere": "south",                            # south (Australia) | north — for the seasons
     "theme_birthdays": "",                                  # "Alex 14/03, Jane 2/7"
+    "battery_ignore": "",                                   # batteries never to warn about: names or entity ids, comma-separated
     # front door (door.py)
     "door_cameras": "",                                     # camera name(s) that see the front door
     "door_bell_entities": "",                               # HA entities that change when the bell is pressed
@@ -417,7 +418,11 @@ def prune_turns(now: float | None = None) -> int:
 # ── turns & events ───────────────────────────────────────────────────────────
 def add_turn(device_id: str, role: str, text: str) -> None:
     if text and text.strip():
-        from . import childwatch, recall
+        from . import childwatch, crosstalk, recall
+        if crosstalk.is_echo(device_id, role[:12], text):      # it heard another Ghost, not a person
+            childwatch.heard(device_id, role, text)            # still looked at: safety never depends on this guess
+            crosstalk.hush(device_id)
+            return
         x("INSERT INTO turns (device_id, role, text, at, level) VALUES (?,?,?,?,?)",
           (device_id, role[:12], text[:4000], time.time(), recall.level_now(device_id)))
         childwatch.heard(device_id, role, text)

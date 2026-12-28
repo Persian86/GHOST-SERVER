@@ -1,7 +1,7 @@
 """The cameras' direct video links, one at a time: see where each points, test it, give it a new name or a new address.
 
 The links hold the cameras' passwords, so the admin page only shows them masked, and changing one used to mean typing them
-all again. Here only the name and the address (never the user name, password or path) are shown and changed.
+all again. Here only the name and the address are ever shown. A new password goes in once for each address, as a hub gives out many cameras.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from . import cameras, store
 
@@ -96,11 +96,59 @@ def change(name: str, new_name: str = "", new_host: str = "") -> None:
             store.put(cameras.ALIASES, aliases)
 
 
+def _new_login(url: str, password: str, user: str = "") -> str:
+    """The same link with a new password (and user name, when given). Everything else is kept to the letter."""
+    scheme, rest = url.split("://", 1)
+    end = re.search(r"[/?#]", rest)
+    at = end.start() if end else len(rest)
+    where, path = rest[:at], rest[at:]
+    login, _, spot = where.rpartition("@")
+    secret, name = quote(password, safe=""), quote(user, safe="")
+    asked = re.search(r"[?&]password=", path, re.I)   # some links carry the login after the path instead
+    if asked:
+        path = re.sub(r"([?&]password=)[^&#]*", lambda m: m[1] + secret, path, flags=re.I)
+        if name:
+            path = re.sub(r"([?&]user(?:name)?=)[^&#]*", lambda m: m[1] + name, path, flags=re.I)
+    if login or not asked:
+        spot = f"{name or login.split(':', 1)[0] or 'admin'}:{secret}@{spot}"
+    return f"{scheme}://{spot}{path}"
+
+
+def new_login(host: str, password: str, user: str = "") -> int:
+    """Put a new password in every link at one address. It's tried on one camera first: a refused one is never saved,
+    and never sent for every camera, as a hub can lock itself after a few wrong tries."""
+    host, password, user = str(host or "").strip().lower(), str(password or ""), str(user or "").strip()
+    if not password or len(password) > 128 or re.search(r"[\x00-\x1f]", password + user) or len(user) > 64:
+        raise ValueError("Type the password.")
+    here = [url for _, _, _, url in _rows() if host and _host(url).lower() == host]
+    if not here:
+        raise ValueError("No camera link uses that address. Reload the page.")
+    link = _new_login(here[0], password, user)
+    if probe(link) == REFUSED:
+        try:
+            who = unquote(urlsplit(link).username or "")
+        except ValueError:
+            who = ""
+        raise ValueError(f"The camera or hub refused that password{f' for the user “{who}”' if who else ''}, so nothing was changed. Capital letters matter in both. Check it before trying again: too many wrong tries can lock it for a while.")
+    changed = 0
+    with _lock:
+        for box in BOXES:
+            lines, touched = str(store.get(box) or "").splitlines(), False
+            for n, line in enumerate(lines):
+                p = _parts(line)
+                if p and _host(p[1]).lower() == host:
+                    lines[n], touched, changed = f"{p[0]} = {_new_login(p[1], password, user)}", True, changed + 1
+            if touched:
+                store.put(box, "\n".join(lines))
+    return changed
+
+
+REFUSED = "It refused the user name or password."
 # what ffmpeg says → what's wrong, in words. Its own words can hold the link, so they never leave here.
-WHY = ((r"401|unauthori[sz]ed|403|forbidden", "It refused the user name or password."),
+WHY = ((r"\b40[13]\b|unauthori[sz]ed|forbidden", REFUSED),
        (r"refused", "It's there, but its video service (RTSP) is switched off."),
-       (r"404|not found|454|session not found", "It's there, but has no video at that link: the camera may have moved to another channel."),
-       (r"453|503|bandwidth|service unavailable", "It's busy: too many things are watching at once."),
+       (r"\b4[05]4\b|not found", "It's there, but has no video at that link: the camera may have moved to another channel."),
+       (r"\b(453|503)\b|bandwidth|service unavailable", "It's busy: too many things are watching at once."),
        (r"no route|unreachable|host is down", "Nothing answers at that address."),
        (r"timed out|timeout", "It didn't answer in time."))
 
@@ -116,7 +164,8 @@ def probe(url: str, timeout: float = 15) -> str:
         return "Ghost Server couldn't run the test."
     if len(r.stdout) > 500:
         return ""
-    said = cameras.redact(r.stderr.decode("utf-8", "replace")).lower().replace(_host(url).lower() or "\0", "")
+    # links, ports and memory addresses can hold "401" by chance, so they go first
+    said = re.sub(r"\S+://\S+|0x[0-9a-f]+|:\d{4,5}\b", " ", cameras.redact(r.stderr.decode("utf-8", "replace")).lower()).replace(_host(url).lower() or "\0", "")
     return next((words for pattern, words in WHY if re.search(pattern, said)), "It answered, but sent no picture.")
 
 

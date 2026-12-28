@@ -66,10 +66,11 @@ def check_home_assistant(states: list | None, error: str) -> list[dict]:
                       "Check their power and Wi-Fi, or restart the Reolink hub." if cams else "",
                       [{"name": name(s), "ok": s.get("state") != "unavailable",
                         "detail": "not responding" if s.get("state") == "unavailable" else "working"} for s in every]))
+    from . import battery
     low = []
     for s in states:
         a = s.get("attributes") or {}
-        if a.get("device_class") != "battery" or not s["entity_id"].startswith("sensor."):
+        if a.get("device_class") != "battery" or not s["entity_id"].startswith("sensor.") or battery.ignored(s):
             continue
         try:
             level = float(s.get("state"))
