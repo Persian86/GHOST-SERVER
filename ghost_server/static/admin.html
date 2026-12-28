@@ -475,7 +475,8 @@
     <section data-tab="Memory">
       <div class="grid">
         <div class="card"><h3>Conversations</h3>
-          <label>Delete conversations after (days)</label><input data-k="conversation_days" type="number" min="0" max="3650">
+          <label>Ghost remembers a conversation for (hours, 0 = not at all)</label><input data-k="recall_hours" type="number" min="0" max="168">
+          <label>Delete saved conversations after (days)</label><input data-k="conversation_days" type="number" min="0" max="3650">
           <div class="muted" style="margin-top:6px">0 keeps them all; otherwise at least 7. Deleting can't be undone. Things Ghost was asked to remember, rules and reminders are kept.</div>
         </div>
         <div class="card"><h3>Add a fact</h3>
@@ -549,6 +550,16 @@
         <div id="cwNote" class="status" role="status"></div>
         <button class="b" onclick="watchTest()">Send a test alert</button>
         <div id="cwItems" style="margin-top:10px"></div>
+      </div>
+
+      <h2>Learning from mistakes</h2>
+      <div class="card">
+        <label><input type="checkbox" style="width:auto" id="lm_on" onchange="learnSet(this.checked)"> Ghost writes down what he gets wrong</label>
+        <div class="muted">When you correct him, have to ask again, or something breaks. It stays locked on this server for 60 days. What a child says is never written down, nor anything said while Ghost isn't sure a grown-up is there. Nothing is sent until you press Ask Claude, and nothing changes until you accept it. Phone numbers, emails, links and codes are taken out first; names and what was said are not.</div>
+        <div class="row" style="margin-top:10px"><button class="b p" id="lmAsk" onclick="learnAsk(this)">Ask Claude</button><button class="b" onclick="learnCopy()">Copy report</button><button class="b" onclick="learnForget()">Delete the list</button></div>
+        <div id="lmNote" class="status" role="status"></div>
+        <h3 style="margin-top:14px">Claude suggests</h3><div id="lmLessons"></div>
+        <h3 style="margin-top:14px">Written down</h3><div id="lmItems"></div>
       </div>
 
       <h2>Personal replies &amp; vocabulary</h2>
@@ -1433,6 +1444,7 @@ const CS_WHY = {child: "a child is here", unsure: "not sure who's there", adult:
 async function drawChild() {
   csData = await api("/admin/api/childsafe");
   api("/admin/api/childwatch").then(drawWatch).catch(() => {});
+  api("/admin/api/mistakes").then(drawLearn).catch(() => {});
   $("#cs_on").checked = csData.on;
   const kids = csData.people.filter(p => p.level === "child"), able = csData.people.filter(p => p.approver && p.face && p.voice);
   $("#csWarn").textContent = !csData.on ? "" : [kids.length ? "" : "Nobody is marked as a child yet.", able.length ? "" : "Nobody can allow PG by face and voice yet, so every request goes to your phone."].filter(Boolean).join(" ");
@@ -1445,6 +1457,36 @@ async function drawChild() {
     <td>${d.why === "lifted" ? `<button class="b" onclick="childSave({end:'${d.id}'})">Back to G</button>` : ""}</td></tr>`).join("");
   const phones = csData.devices.filter(d => d.kind === "phone");
   $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+}
+let lmReport = "";
+function drawLearn(m) {
+  lmReport = m.report; $("#lm_on").checked = m.on;
+  const fresh = m.mistakes.filter(i => !i.sent).length;
+  $("#lmAsk").disabled = !fresh; $("#lmAsk").textContent = fresh ? `Ask Claude about ${fresh} new` : "Ask Claude";
+  const open = m.lessons.filter(l => l.state === "new");
+  $("#lmLessons").innerHTML = open.map(l => `<div class="row" style="margin:10px 0;align-items:flex-start"><div style="flex:1"><b>${esc(l.title)}</b> <span class="muted">${l.kind === "lesson" ? "Ghost can learn this now" : "needs the app changed"}</span>
+    <div>${esc(l.kind === "lesson" ? l.text : l.what)}</div><div class="muted">${esc(l.kind === "lesson" ? l.why : l.fix)}</div></div>
+    <button class="b p" onclick="learnAnswer(${l.id},true)">${l.kind === "lesson" ? "Teach him" : "Passed on"}</button><button class="b" onclick="learnAnswer(${l.id},false)">Dismiss</button></div>`).join("") || "<div class='muted'>Nothing waiting.</div>";
+  $("#lmItems").innerHTML = m.mistakes.slice(0, 20).map(i => `<div style="margin:8px 0"><b>${esc(i.label)}</b> <span class="muted">${esc(i.device)} · ${new Date(i.at * 1000).toLocaleString()}${i.times > 1 ? ` · ${i.times} times` : ""}${i.sent ? " · sent to Claude" : ""}</span>
+    ${[["Wanted", i.wanted], ["Ghost did", i.did], ["Said", i.said], ["Tool", i.tool]].filter(x => x[1]).map(x => `<div>${x[0]}: ${esc(x[1])}</div>`).join("")}</div>`).join("") || "<div class='muted'>Nothing so far.</div>";
+}
+function learnSay(text, ok) { $("#lmNote").textContent = text; $("#lmNote").className = "status " + (ok ? "ok" : "bad"); }
+async function learnSet(on) { await secSet("learn_mistakes", on); drawLearn(await api("/admin/api/mistakes")); }
+async function learnSend(body) { const r = await api("/admin/api/mistakes", {method: "POST", body: JSON.stringify(body)}); drawLearn(r); return r; }
+async function learnAsk(btn) {
+  btn.disabled = true; learnSay("Claude is reading them…", true);
+  try { const r = (await learnSend({review: true})).reviewed; learnSay(`Claude read ${r.sent}: ${r.lessons} for Ghost to learn, ${r.problems} for the app.`, true); }
+  catch (e) { btn.disabled = false; learnSay(e.message, false); }
+}
+async function learnAnswer(id, accept) { try { await learnSend({lesson: id, accept}); } catch (e) { learnSay(e.message, false); } }
+async function learnForget() {
+  if (!confirm("Delete everything written down? Suggestions stay.")) return;
+  try { await learnSend({forget: true}); } catch (e) { learnSay(e.message, false); }
+}
+async function learnCopy() {
+  if (!lmReport) { learnSay("There's nothing to report.", true); return; }
+  try { await navigator.clipboard.writeText(lmReport); learnSay("Copied. Read it before you share it: it can have names and things people said.", true); }
+  catch (e) { prompt("Copy this:", lmReport); }
 }
 function drawWatch(w) {
   $("#cw_on").checked = w.on;

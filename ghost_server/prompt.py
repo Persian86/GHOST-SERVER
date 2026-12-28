@@ -16,14 +16,14 @@ def _now() -> dt.datetime:
         return dt.datetime.now()
 
 
-def build(device: dict) -> str:
+def build(device: dict, earlier: bool = False) -> str:
     """The instruction for one session, with this device's child safety rules last so nothing comes after them."""
     from . import childsafe
     rules = childsafe.prompt_text(device.get("hub_id") or device.get("id", ""))
-    return _build(device) + ("\n\n" + rules if rules else "")
+    return _build(device, earlier) + ("\n\n" + rules if rules else "")
 
 
-def _build(device: dict) -> str:
+def _build(device: dict, earlier: bool = False) -> str:
     from . import access
     name = store.get("assistant_name") or "Ghost"
     if access.limited(device.get("hub_id") or device.get("id", "")):
@@ -56,6 +56,8 @@ def _build(device: dict) -> str:
         "- When the user tells you something lasting about themselves or the house, call remember.\n"
         "- Don't say you don't know when you could find out: for anything current or that you're unsure of "
         "(prices, scores, opening hours, recent events, facts about a place), call web_search and answer from it.\n"
+        "- When you get something wrong, or they say you did, put it right first, then call own_mistakes (action=note) with what they "
+        "wanted and what you did. Say sorry in a few words at most.\n"
         "- Never claim you did something a tool did not confirm. Keep spoken replies short and natural.",
         "[OTHER DEVICES]\n" + describe_devices(exclude=device.get("id", "")),
     ]
@@ -99,6 +101,11 @@ def _build(device: dict) -> str:
         pass
     if personal_line:
         parts.append(personal_line)
+    if earlier:
+        from . import recall
+        said = recall.prompt_text(device)
+        if said:
+            parts.append(said)
     return "\n\n".join(parts)
 
 

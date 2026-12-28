@@ -20,3 +20,8 @@ facts, source-device log retention and photo-root filtering. The complete server
 suite passes locally: 120 passed, one skipped. The new GitHub checks run the
 suite on pull requests as well as pushes. No real household database was used
 for these tests, and no running server has been modified or deployed.
+
+A new voice conversation does include what was said on the *same* device in the last
+24 hours (`recall_hours`, 0 = off), so Ghost can carry on; each line drops out 24 hours
+after it was said. With child safety on, a device held at G or PG only gets lines that
+were said at that level. Saved history is separate (`conversation_days`). See `recall.py`.

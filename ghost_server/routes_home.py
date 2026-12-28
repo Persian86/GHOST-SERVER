@@ -191,7 +191,7 @@ async def session(dev: dict = Depends(device_auth)):
         "device": {"id": d["id"], "name": d["name"], "kind": d["kind"]},
         "assistant_name": store.get("assistant_name"),
         "owner_name": store.get("owner_name"),
-        "system_instruction": prompt.build(d),
+        "system_instruction": prompt.build(d, earlier=True),
         "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])],
         "child_safety": childsafe.public(d["id"]),
         "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
@@ -634,6 +634,32 @@ def child_concern_seen(rid: int, dev: dict = Depends(device_auth)):
         raise HTTPException(403, "Only the owner's phone can see this")
     childwatch.seen(rid)
     return {"ok": True}
+
+
+@router.get("/admin/api/mistakes")
+def mistakes_admin(_: bool = Depends(admin_auth)):
+    from . import learn
+    return learn.overview()
+
+
+@router.post("/admin/api/mistakes")
+async def mistakes_admin_set(body: dict, _: bool = Depends(admin_auth)):
+    """{review: true} | {lesson: id, accept: bool} | {forget: true}"""
+    from . import learn
+    out = {}
+    try:
+        if type(body.get("lesson")) is int:
+            await asyncio.to_thread(learn.answer, body["lesson"], body.get("accept") is True)
+        if body.get("forget") is True:
+            await asyncio.to_thread(learn.forget)
+        if body.get("review") is True:
+            out["reviewed"] = await asyncio.to_thread(learn.review)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001 — no key, no credit, no internet
+        print(f"[Ghost Server] mistakes: {type(e).__name__}")
+        raise HTTPException(502, "Claude couldn't be reached. Check the Claude key and credit. The mistakes are kept for next time.") from None
+    return {**await asyncio.to_thread(learn.overview), **out}
 
 
 @router.get("/admin/api/childwatch")
