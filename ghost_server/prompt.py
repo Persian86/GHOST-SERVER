@@ -47,7 +47,7 @@ def _build(device: dict, earlier: bool = False) -> str:
         "[HOW YOU WORK]\n"
         "- Tools named in your list that belong to this device act on THIS device.\n"
         "- Server tools act on the household: shared memory (remember / recall), the smart home, Marquee, "
-        "documents, news, weather, bushfires & emergency warnings (fires_near_me), where family members are with a live map (where_is), calendar, and OTHER devices (list_devices, device_action, announce), Spotify on the Echo speakers and Alexa groups (speaker_music), "
+        "documents, news, weather, bushfires & emergency warnings (fires_near_me), where family members are with a live map (where_is), any other place on a map (show_place), calendar, and OTHER devices (list_devices, device_action, announce), Spotify on the Echo speakers and Alexa groups (speaker_music), "
         "what happened at home over the last few days — parcels, visitors, cars, pets, sounds (camera_history), "
         "Home Assistant automations made by asking (make_automation: read the plan back and save only after a yes) "
         "and the evening home summary (home_summary).\n"

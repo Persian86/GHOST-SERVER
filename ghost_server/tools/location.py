@@ -50,7 +50,7 @@ def where_is(args: dict, ctx: Ctx) -> str:
     p = tracking.find_person(want, states)
     if not p:
         names = ", ".join(str(x["attributes"].get("friendly_name") or x["entity_id"]) for x in tracking.people(states))
-        return f"I don't know anyone called {want}." + (f" People I can find: {names}." if names else "")
+        return f"I don't know anyone called {want}. If it's a place and not a person, call show_place." + (f" People I can find: {names}." if names else "")
     snap = tracking.snapshot(p, states)
     store.add_event(ctx.device_id, "location_viewed", {"person": snap["name"], "by": ctx.device_name})
     text = tracking.describe(snap)
@@ -59,6 +59,34 @@ def where_is(args: dict, ctx: Ctx) -> str:
         path = "/track/" + tracking.issue(p["entity_id"], ctx.device_name)
         text += _show(path, f"{snap['name']} · live", str(args.get("device") or "").strip(), ctx)
     return text
+
+
+@tool("show_place", """Show any place on a map on the screen: a shop, business, address, landmark, suburb, city or country, or the
+nearest one of something — "show me Luna Park on a map", "where's Bunnings?", "find the nearest petrol station", "how far is
+Bendigo?". Says where it is and how far from home, and opens a map with a pin, the drive and a Directions button. Always use
+this for a place: never a page or another app. For where a PERSON is, or "the map" with no place named, use where_is. If they
+want a location shown and haven't said which, ask. place = what they asked for with any suburb or town they said.""",
+      {"type": "OBJECT", "properties": {
+          "place": {"type": "STRING", "description": "The place, e.g. 'Bunnings Broadmeadows', 'petrol station' or 'Eiffel Tower'"},
+          "device": {"type": "STRING", "description": "Optional: which screen shows the map"}},
+       "required": ["place"]})
+def show_place(args: dict, ctx: Ctx) -> str:
+    from .. import places
+    want = str(args.get("place") or "").strip()
+    if len(places.tidy(want)) < 2:
+        return "Which place? Ask them."
+    try:
+        found = places.find(want)
+    except Exception as e:  # noqa: BLE001 — the map service or Home Assistant didn't answer
+        return f"The place search didn't answer just now ({type(e).__name__}), so no map was opened. Say so."
+    if not found:
+        return f"I couldn't find {want} on the map, so nothing was opened. Ask for the suburb or street."
+    best = found[0]
+    text = f"{best['name']}, {best['where']}" + (f", {best['km']:g} km from home in a straight line" if best.get("km") else "") + "."
+    if len(found) > 1:
+        text += " Others found: " + "; ".join(f"{p['name']}, {p['where']}" + (f" ({p['km']:g} km)" if "km" in p else "") for p in found[1:4]) + "."
+    shown = _show("/family/" + places.issue(found, ctx.device_name), best["name"], str(args.get("device") or "").strip(), ctx)
+    return text + shown.replace("live map", "map")
 
 
 @tool("seen_today", """What happened at home today, as a timeline: who left and got home, who the cameras saw (faces

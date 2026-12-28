@@ -1096,7 +1096,10 @@ async def family_asset(name: str):
 
 @app.get("/family/{tok}", response_class=HTMLResponse)
 async def family_page(tok: str):
-    from . import family
+    from . import family, places
+    if places.allowed(tok):                # "show me somewhere on a map": the same kind of link, but only for that place
+        return HTMLResponse(places.page(tok), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                                       "Content-Security-Policy": family.CSP})
     if not family.allowed(tok):
         return HTMLResponse("<body style='background:#0f1216;color:#9aa4b2;font-family:sans-serif;padding:40px'>"
                             "This map has closed. Open Family again.</body>", 410)
@@ -1113,6 +1116,18 @@ async def _family(work, *args):
     if data is None:
         raise HTTPException(410, "expired")
     return data
+
+
+@app.get("/family/{tok}/places")
+async def places_data(tok: str):
+    from . import places
+    return JSONResponse(await _family(places.data, tok), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family/{tok}/drive")
+async def places_drive(tok: str, n: int = 0):
+    from . import places
+    return JSONResponse(await _family(places.drive, tok, n), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/family/{tok}/live")
