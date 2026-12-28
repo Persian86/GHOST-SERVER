@@ -44,11 +44,12 @@ def _on(key: str) -> bool:
 
 
 def parcel_cameras() -> list[str]:
-    from . import frigate
+    from . import cameras, frigate
     names = list(frigate.camera_names().values())
-    picked = [n.strip().lower() for n in str(store.get("parcel_cameras") or "").split(",") if n.strip()]
-    if picked:
-        return [n for n in names if n.lower() in picked]
+    picked = [n.strip() for n in str(store.get("parcel_cameras") or "").split(",") if n.strip()]
+    if picked:                                         # a name it had before counts too
+        cams = {c.name: c for c in frigate._now["cams"]}
+        return [n for n in names if any(p.lower() == n.lower() or (n in cams and cameras.same(cams[n], p)) for p in picked)]
     return [n for n in names if "door" in n.lower()]
 
 

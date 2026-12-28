@@ -247,6 +247,8 @@ def sync_watch() -> list[str]:
     for cid, cam in want.items():
         if cid not in running:
             watcher.start(cam, 0, LOOK_FOR, [], "door", door=True)
+        elif running[cid].cam.name != cam.name:
+            running[cid].cam = cam                       # renamed while being watched: say the new name
     return [c.name for c in want.values()]
 
 

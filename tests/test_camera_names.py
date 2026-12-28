@@ -12,7 +12,7 @@ HA = [("camera.porch_light_fluent", "Porchlight"), ("camera.west_shed_fluent", "
 
 @pytest.fixture
 def cams(tmp_path, monkeypatch):
-    store.init(tmp_path / "c.db"); camera_rtc._dead.clear()
+    store.init(tmp_path / "c.db"); camera_rtc._dead.clear(); monkeypatch.setattr(frigate, "_now", {"at": 0.0, "cams": []})
     monkeypatch.setattr(cameras, "ha_cameras", lambda: [cameras.Cam(i, n, "ha", area="Garden" if n in ("Top Gate", "Orchard Camera") else "") for i, n in HA])
     store.put("camera_webrtc_enabled", True)
     store.put("camera_direct_streams", "PORCH LIGHT = rtsp://u:p%40:w@10.0.0.1:554/sub\nWEST SHED = rtsp://u:p@10.0.0.2:554/sub\nORCHARD END = rtsp://u:p@10.0.0.3:554/sub")
@@ -103,6 +103,42 @@ def test_a_name_it_had_before_still_finds_it(cams, monkeypatch):
 def test_it_says_why_without_saying_the_link(cams, monkeypatch, said, words):
     monkeypatch.setattr(camera_links.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"", "stderr": f"rtsp://u:pw@10.0.0.401/x: {said}".encode()})())
     why = camera_links.probe("rtsp://u:pw@10.0.0.401/x"); assert words in why and "pw" not in why and "10.0" not in why
+
+
+def _event(camera, now):
+    return {"type": "update", "after": {"id": "1.0-abc", "camera": camera, "label": "person", "box": [0, 0, 50, 90], "start_time": now}}
+
+
+def test_what_frigate_sees_on_a_renamed_camera_reaches_guard(cams, monkeypatch):
+    store.put(frigate.MAP, {"west_shed": "WEST SHED", "gone": "Old one"})       # sent to Frigate before the rename
+    assert frigate.camera_names() == {"west_shed": "Workshop", "gone": "Old one"}
+    heard = []; monkeypatch.setattr(frigate, "_handlers", [lambda ev, cam: heard.append(cam)])
+    frigate.handle({"topic": "events", "payload": _event("west_shed", 1.0)})
+    assert heard == ["Workshop"]
+    monkeypatch.setattr(guard, "_status", {**guard._status, "on": True, "cameras": ["Workshop"]}); monkeypatch.setattr(guard, "_fg", {})
+    guard.on_frigate(_event("west_shed", 1.0), heard[0], now=1.0, background=False)
+    assert "1.0-abc" in guard._fg
+
+
+def test_names_hold_when_home_assistant_is_away(cams, monkeypatch):
+    store.put(frigate.MAP, {"west_shed": "WEST SHED"}); assert frigate.camera_names() == {"west_shed": "Workshop"}
+    frigate._now["at"] = 0; monkeypatch.setattr(cameras, "all_cameras", lambda: [])
+    assert frigate.camera_names() == {"west_shed": "Workshop"}
+
+
+def test_parcel_cameras_picked_by_an_old_name_still_count(cams):
+    from ghost_server import homewatch
+    store.put(frigate.MAP, {"west_shed": "WEST SHED", "porch": "PORCH LIGHT"}); store.put("parcel_cameras", "west shed")
+    assert homewatch.parcel_cameras() == ["Workshop"]
+
+
+def test_the_door_watch_says_the_new_name(cams, monkeypatch):
+    from types import SimpleNamespace
+    from ghost_server import door, watcher
+    old = cameras.Cam("camera.porch_light_fluent", "PORCH LIGHT", "ha")
+    w = SimpleNamespace(id="door:x", cam=old, door=True); monkeypatch.setattr(watcher, "WATCHES", {"door:x": w})
+    store.put("door_cameras", "PORCH LIGHT"); store.put("door_watch", True)
+    assert door.sync_watch() == ["Porchlight"] and w.cam.name == "Porchlight"
 
 
 def test_a_new_hub_password_goes_in_every_link_there_and_nowhere_else(cams, monkeypatch):
