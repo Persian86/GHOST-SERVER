@@ -189,6 +189,22 @@ def ring(cam: cameras.Cam, source: str = "doorbell") -> str:
     return text
 
 
+NEAR = .4            # someone this tall in the picture is at the door, not passing on the street
+
+
+def without_claude(cam: cameras.Cam, jpeg: bytes) -> dict:
+    """Claude can't look (no credit, no internet), so Guard's own detector does: is somebody close to the door?
+    It can't describe them, but Visual ID can still name them."""
+    import io
+
+    from PIL import Image
+
+    from . import guard
+    tall = Image.open(io.BytesIO(jpeg)).height
+    near = any(p["box"][3] >= NEAR * tall for p in guard.engine.people(jpeg))
+    return {"alert": near, "urgent": False, "summary": f"Someone's at the {place(cam)}." if near else ""}
+
+
 def on_motion(w, summary: str, jpeg: bytes, urgent: bool) -> None:
     """The always-on door watch saw something worth saying (called from watcher.alert)."""
     names = known_faces(jpeg, w.cam)
@@ -320,6 +336,9 @@ def check() -> dict:
     add("Who is told", bool(told), ", ".join(told) or "No tablet or phone is connected.")
     add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
         "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
+    from . import claude
+    if store.get("door_watch") and claude.status().get("out_of_credit"):
+        add("Describing visitors", False, "Claude's credit has run out. People are still announced, but not described.")
     house, me = quiet.state("house"), quiet.state("me")
     add("Do Not Disturb", not house["active"], f"House quiet mode is on {house['until_text']}, so only a press of the bell is heard."
         if house["active"] else f"Yours is on {me['until_text']}: your own devices stay quiet." if me["active"] else "Off.")

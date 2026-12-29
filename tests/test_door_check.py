@@ -43,3 +43,34 @@ def test_what_is_missing_is_said(house, monkeypatch):
     monkeypatch.setattr(door, "_bell_state", {}); monkeypatch.setattr(watcher, "WATCHES", {})
     monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=12: (_ for _ in ()).throw(OSError("rtsp://u:p@x")))
     got = house(); assert not any(got[n]["ok"] for n in ("Camera", "Doorbell button", "Watching for visitors")) and "rtsp" not in str(got)
+
+
+def picture():
+    import io
+
+    from PIL import Image
+    out = io.BytesIO(); Image.new("RGB", (640, 480), (90, 90, 90)).save(out, "JPEG"); return out.getvalue()
+
+
+def test_somebody_close_is_announced_when_claude_cannot_look(house, monkeypatch):
+    from ghost_server import guard
+    cam = cameras.Cam("camera.porch", "Porch", "ha"); seen = []
+    monkeypatch.setattr(guard.engine, "people", lambda jpeg: seen)
+    assert not door.without_claude(cam, picture())["alert"]
+    seen.append({"box": [10, 10, 40, 90]}); assert not door.without_claude(cam, picture())["alert"]      # passing on the street
+    seen.append({"box": [200, 100, 150, 300]}); got = door.without_claude(cam, picture())
+    assert got["alert"] and not got["urgent"] and got["summary"] == "Someone's at the Porch."
+
+
+def test_the_door_watch_carries_on_without_claude(house, monkeypatch):
+    import threading
+    from ghost_server import guard
+    said = []
+    w = watcher.Watch("door:x", cameras.Cam("camera.porch", "Porch", "ha"), 9e12, "", [], "door", door=True, background=[0.0, 200.0, 0.0] * 2304)
+    monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=12: picture())
+    monkeypatch.setattr(watcher, "changed_fraction", lambda a, b: 1.0)
+    monkeypatch.setattr(watcher, "judge", lambda w, j: (_ for _ in ()).throw(RuntimeError("credit balance is too low")))
+    monkeypatch.setattr(guard.engine, "people", lambda j: [{"box": [0, 0, 100, 400]}])
+    monkeypatch.setattr(watcher, "alert", lambda w, text, jpeg, urgent=False: (said.append(text), w.stop.set()))
+    t = threading.Thread(target=watcher._run, args=(w, .01), daemon=True); t.start(); t.join(5)
+    w.stop.set(); assert said == ["Someone's at the Porch."]
