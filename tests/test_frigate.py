@@ -237,9 +237,10 @@ def test_passing_traffic_and_a_tracker_hopping_on_to_a_parked_car_are_not_arriva
 def test_a_visitor_is_still_announced_beside_a_parked_car_and_in_a_place_that_was_left(env):
     _, said = env; guard.save_settings({"vehicles": True}); settle("1000.0-m1", MINE, 1000)
     feed(*drive("1000.0-v1", [[1000, 300, 1300, 460], [700, 300, 1000, 460], OURS], 1100, stationary=True)); assert len(said) == 1
-    feed(*drive("1000.0-m1", [[100, 380, 420, 560], [150, 520, 500, 720], [500, 600, 900, 800]], 1200)); assert len(said) == 1     # mine drives off
-    feed((ev("1000.0-m1", "car", [900, 600, 1200, 800], 1204, "end"), 1204))
-    feed(*drive("1000.0-v2", [[900, 600, 1200, 800], [400, 500, 720, 700], MINE], 1300, stationary=True)); assert len(said) == 2
+    feed(*drive("1000.0-m1", [[100, 380, 420, 560], [150, 520, 500, 720], [500, 600, 900, 800]], 1200))                          # mine drives off
+    feed((ev("1000.0-m1", "car", [900, 600, 1200, 800], 1204, "end"), 1204)); guard.frigate_tick(1206, background=False)
+    assert len(said) == 2 and "was parked is leaving the Driveway" in said[1][0] and said[1][1]["urgent"]
+    feed(*drive("1000.0-v2", [[900, 600, 1200, 800], [400, 500, 720, 700], MINE], 1300, stationary=True)); assert len(said) == 3
 
 
 def test_cars_that_came_while_guard_was_off_or_before_a_restart_are_known(env):
@@ -252,4 +253,22 @@ def test_cars_that_came_while_guard_was_off_or_before_a_restart_are_known(env):
     guard.frigate_tick(1060, background=False); assert said == []
     guard._fg.clear(); parking._spots = None                                     # Ghost Server restarts
     feed(*drive("2000.0-m1", [MINE, [250, 300, 560, 460], [600, 300, 900, 460]], 2000)); guard.frigate_tick(2050, background=False)
-    assert said == [] and parking.at("Driveway", MINE) is None                   # it left; it didn't arrive
+    assert parking.at("Driveway", MINE) is None and len(said) == 1 and "leaving" in said[0][0]      # it left; it didn't arrive
+
+
+def test_a_car_leaving_is_said_once_with_whose_it_is_and_only_on_guard(env):
+    _, said = env; guard.save_settings({"vehicles": True}); off = [MINE, [250, 330, 560, 500], [700, 400, 1000, 600]]
+    settle("1000.0-m1", MINE, 1000); feed(*drive("1000.0-m1", off, 1100, sub_label=["Jane's car", .9]))
+    assert said == []                                                            # not believed for a few seconds
+    for t in (1107, 1108, 1200): guard.frigate_tick(t, background=False)
+    assert [x[0].split(" Number")[0] for x in said] == ["Jane's car is leaving the Driveway camera. If that isn't one of you, check now."]
+    settle("1000.0-m2", MINE, 2000); guard._status["on"] = False
+    feed(*drive("1000.0-m2", off, 2100)); guard.frigate_tick(2110, background=False); assert len(said) == 1
+
+
+def test_a_flicker_away_and_back_is_not_leaving(env):
+    _, said = env; guard.save_settings({"vehicles": True}); settle("1000.0-m1", MINE, 1000)
+    feed(*drive("1000.0-m1", [[430, 100, 600, 200], [700, 100, 900, 200], MINE], 1100)); guard.frigate_tick(1110, background=False)
+    assert said == []
+    feed(*drive("1000.0-m1", [[430, 100, 600, 200], [700, 100, 900, 200]], 1200)); feed((ev("1000.0-m9", "car", MINE, 1203, "new"), 1203))
+    guard.frigate_tick(1210, background=False); assert said == []                # the tracker went off with a passing car; mine is still there

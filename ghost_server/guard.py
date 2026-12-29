@@ -66,6 +66,7 @@ VEHICLE_KINDS = {2: "car", 3: "motorbike", 5: "bus", 7: "truck"}     # COCO clas
 VEHICLE_SAME = 0.30         # box overlap (IoU) for "the same vehicle" between looks
 VEHICLE_STILL = 0.85        # overlap above this means it hasn't moved
 VEHICLE_SETTLE = 8          # s a new vehicle must stand still before it's reported (traffic drives past)
+VEHICLE_LEAVE = 4           # s after a parked vehicle moves off before it's believed: a flickering outline is back by then
 VEHICLE_FORGET = 20 * 60    # a vehicle not seen for this long has gone
 VEHICLE_PARKED = 30         # s a vehicle must stand still before its place is remembered (parking.py)
 
@@ -372,6 +373,11 @@ class Vehicles:
                     news.append((best, d))
                 if best.trip.standing(now, VEHICLE_PARKED):
                     best.trip.park(now)
+            for v in mine:
+                place = v.trip.going and v.trip.going[0]
+                if place and v.trip.drove_off(now, VEHICLE_LEAVE, any(o is not v and o.last_seen == now and
+                                              parking.overlap(o.box, place) >= parking.SAME for o in mine)):
+                    news.append((v, {"left": True}))
             return news
 
 
@@ -628,14 +634,21 @@ def report_vehicle(v: Vehicle, cam: cameras.Cam, frame: bytes, crop: bytes, plat
     _alert(cam, frame, text, "guard_vehicle", {"vehicle": v.id, "kind": v.kind})
 
 
-def _alert(cam: cameras.Cam, frame: bytes, text: str, event: str, data: dict) -> None:
+def report_leaving(cam: cameras.Cam, frame: bytes, kind: str, whose: str = "", plate: str = "") -> None:
+    """A parked car is driving off while Guard is on. Said at once (no waiting for a description), and through Do Not Disturb."""
+    what = whose or f"A {'vehicle' if kind not in ('car', 'truck', 'bus', 'motorcycle', 'motorbike') else kind} that was parked"
+    text = f"{what} is leaving the {cam.name} camera." + (f" Number plate {plate}." if plate else "") + " If that isn't one of you, check now."
+    _alert(cam, frame, text, "guard_vehicle", {"kind": kind, "left": True}, urgent=True)
+
+
+def _alert(cam: cameras.Cam, frame: bytes, text: str, event: str, data: dict, urgent: bool = False) -> None:
     """Tell the household about one guard sighting: picture, event log, phones, tablets' live view."""
     picture = watcher.save_picture(cam.name, frame, "", prefix="guard")
     with _state_lock:
         _status["sightings"] = _status.get("sightings", 0) + 1
     store.add_event("", event, {"camera": cam.name, "text": text, "picture": picture, **data})
     live_path = "/cam/" + cameras.issue([cam])
-    _announce(text, extra={"camera": cam.name, "picture": picture, "urgent": False, "guard": True,
+    _announce(text, extra={"camera": cam.name, "picture": picture, "urgent": urgent, "guard": True,
                            "live": live_path, **data})
     _ha_notify("Ghost guard", text)
     from .hub import hub
@@ -663,7 +676,10 @@ def consider(cam: cameras.Cam, frame: bytes, now: float | None = None) -> list[T
     found = engine.detect(frame)
     if _watch_vehicles(cam):
         for v, d in vehicles.see(cam.name, found.get("vehicles", []), now):
-            report_vehicle(v, cam, frame, d.get("crop", b""))
+            if d.get("left"):
+                report_leaving(cam, frame, v.kind)
+            else:
+                report_vehicle(v, cam, frame, d.get("crop", b""))
     for p in found.get("people", []):
         t, new, moved = tracks.see(cam.name, p["emb"], now)
         touched.append(t)
@@ -894,10 +910,19 @@ def frigate_tick(now: float | None = None, background: bool = True) -> None:
     with _fg_lock:
         for eid, e in list(_fg.items()):
             # Frigate says nothing about a parked car for hours
-            if now - e.get("seen", now) > (12 * 3600 if e.get("trip") else 3600) or (e["ended"] and (e["alerted"] or now - e["seen"] > 60)):
+            if now - e.get("seen", now) > (12 * 3600 if e.get("trip") else 3600) or (
+                    e["ended"] and not (e.get("trip") and e["trip"].going) and (e["alerted"] or now - e["seen"] > 60)):
                 _fg.pop(eid, None)
                 continue
             trip = e.get("trip")
+            if trip and trip.going:
+                place = trip.going[0]
+                held = any(o is not e and o.get("trip") and not o["ended"] and o["cam"] == e["cam"]
+                           and parking.overlap(o["trip"].box, place) >= parking.SAME for o in _fg.values())
+                if trip.drove_off(now, VEHICLE_LEAVE, held) and _status["on"] and e["cam"] in (_status.get("cameras") or []):
+                    cam = _cam(e["cam"])
+                    if cam and _watch_vehicles(cam):
+                        due.append(("left", e))
             here = trip and not e["ended"] and trip.arrived(now, 0 if e["stationary"] else VEHICLE_SETTLE)
             if trip and not e["ended"] and (here or trip.standing(now, VEHICLE_PARKED)):
                 trip.park(now)
@@ -941,6 +966,9 @@ def _frigate_report(kind: str, e: dict, now: float) -> None:
     from . import frigate
     cam = _cam(e["cam"])
     if not cam:
+        return
+    if kind == "left":
+        report_leaving(cam, frigate.snapshot(e["id"]), e["label"], e["family"], e.get("plate", ""))
         return
     frame, crop = frigate.snapshot(e["id"]), frigate.snapshot(e["id"], crop=True)
     if kind == "vehicle":
