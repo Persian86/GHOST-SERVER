@@ -300,10 +300,11 @@ def test_cars_already_parked_and_passing_traffic_are_not_reported(env):
 
 def test_vehicle_alerts_can_be_off_or_limited_to_some_cameras(env):
     fake, said, _ = env
-    fake.cars = {b"e": [], b"m": [(250, 300, 300, 160)], b"c": [PARKED]}
+    fake.cars = {b"e": [], b"i": [(400, 300, 300, 160)], b"m": [(250, 300, 300, 160)], b"c": [PARKED]}
     guard.save_settings({"vehicle_cameras": ["Driveway"]})
     for cam in (BACK, DRIVE):
         guard.consider(cam, b"e", now=0)
+        guard.consider(cam, b"i", now=6)
         guard.consider(cam, b"m", now=8)
         guard.consider(cam, b"c", now=10)
         guard.consider(cam, b"c", now=30)
@@ -311,6 +312,7 @@ def test_vehicle_alerts_can_be_off_or_limited_to_some_cameras(env):
     guard.vehicles.clear()
     guard.save_settings({"vehicles": False, "vehicle_cameras": []})
     guard.consider(DRIVE, b"e", now=0)
+    guard.consider(DRIVE, b"i", now=6)
     guard.consider(DRIVE, b"m", now=8)
     guard.consider(DRIVE, b"c", now=10)
     guard.consider(DRIVE, b"c", now=30)

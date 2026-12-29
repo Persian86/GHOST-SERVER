@@ -201,3 +201,55 @@ def test_a_camera_left_out_never_reaches_frigate_and_guard_keeps_watching_it(env
     frigate._state.update(connected=True, last=__import__("time").time())
     assert frigate.covers(DRIVE) and not frigate.covers(mia)
     frigate._state.update(connected=False, last=0)
+
+
+# ── cars that were already there ────────────────────────────────────────────
+MINE, OURS = [100, 300, 400, 460], [420, 300, 720, 460]
+
+
+def drive(eid, boxes, start, **last):
+    return [(ev(eid, "car", b, start + i, "new" if not i else "update", **(last if i == len(boxes) - 1 else {})), start + i) for i, b in enumerate(boxes)]
+
+
+def settle(eid, box, start):
+    feed((ev(eid, "car", box, start, "new"), start)); guard.frigate_tick(start + 40, background=False)
+
+
+def test_parked_cars_are_never_arriving_however_their_outline_wobbles(env):
+    from ghost_server import parking
+    _, said = env; guard.save_settings({"vehicles": True})
+    settle("1000.0-m1", MINE, 1000); settle("1000.0-o1", OURS, 1000)
+    # headlights: half a car, both as one, then itself again; and the tracker swapping the two
+    feed(*drive("1000.0-m1", [[100, 300, 180, 460], [100, 300, 720, 460], [330, 300, 400, 460], MINE], 1100, stationary=True))
+    guard.frigate_tick(1200, background=False)
+    feed(*drive("1000.0-m2", [MINE, [250, 300, 560, 460], OURS], 1300, stationary=True)); guard.frigate_tick(1400, background=False)
+    assert said == [] and parking.at("Driveway", [400, 0, 1, 1]) is None
+
+
+def test_passing_traffic_and_a_tracker_hopping_on_to_a_parked_car_are_not_arrivals(env):
+    _, said = env; guard.save_settings({"vehicles": True}); settle("1000.0-m1", MINE, 1000)
+    feed(*drive("1000.0-t1", [[900, 50, 1100, 150], [700, 50, 900, 150], [450, 50, 650, 150], [200, 50, 400, 150]], 1100))
+    feed((ev("1000.0-t1", "car", [10, 50, 200, 150], 1105, "end"), 1105)); guard.frigate_tick(1150, background=False)
+    feed(*drive("1000.0-t2", [[900, 50, 1100, 150], [600, 100, 800, 220], MINE], 1160, stationary=True)); guard.frigate_tick(1200, background=False)
+    assert said == []
+
+
+def test_a_visitor_is_still_announced_beside_a_parked_car_and_in_a_place_that_was_left(env):
+    _, said = env; guard.save_settings({"vehicles": True}); settle("1000.0-m1", MINE, 1000)
+    feed(*drive("1000.0-v1", [[1000, 300, 1300, 460], [700, 300, 1000, 460], OURS], 1100, stationary=True)); assert len(said) == 1
+    feed(*drive("1000.0-m1", [[100, 380, 420, 560], [150, 520, 500, 720], [500, 600, 900, 800]], 1200)); assert len(said) == 1     # mine drives off
+    feed((ev("1000.0-m1", "car", [900, 600, 1200, 800], 1204, "end"), 1204))
+    feed(*drive("1000.0-v2", [[900, 600, 1200, 800], [400, 500, 720, 700], MINE], 1300, stationary=True)); assert len(said) == 2
+
+
+def test_cars_that_came_while_guard_was_off_or_before_a_restart_are_known(env):
+    from ghost_server import parking
+    _, said = env; guard.save_settings({"vehicles": True})
+    guard._status["on"] = False
+    feed(*drive("1000.0-m1", [[900, 300, 1200, 460], [500, 300, 800, 460], MINE], 1000, stationary=True)); guard.frigate_tick(1050, background=False)
+    feed((ev("1000.0-p9", "person", [1, 1, 50, 100], 1051, "new"), 1051)); assert "1000.0-p9" not in guard._fg
+    guard._status["on"] = True
+    guard.frigate_tick(1060, background=False); assert said == []
+    guard._fg.clear(); parking._spots = None                                     # Ghost Server restarts
+    feed(*drive("2000.0-m1", [MINE, [250, 300, 560, 460], [600, 300, 900, 460]], 2000)); guard.frigate_tick(2050, background=False)
+    assert said == [] and parking.at("Driveway", MINE) is None                   # it left; it didn't arrive
