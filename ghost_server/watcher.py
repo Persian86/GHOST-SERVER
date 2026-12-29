@@ -168,7 +168,13 @@ def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
                 if busy and now - w.last_look >= LOOK_COOLDOWN and now - w.last_alert >= ALERT_COOLDOWN:
                     w.last_look = now
                     w.looks += 1
-                    verdict = judge(w, jpeg)
+                    try:
+                        verdict = judge(w, jpeg)
+                    except Exception:  # noqa: BLE001 — no credit, no key, no internet
+                        if not w.door:
+                            raise
+                        from . import door
+                        verdict = door.without_claude(w.cam, jpeg)
                     if verdict["alert"] and verdict["summary"]:
                         alert(w, verdict["summary"], jpeg, urgent=verdict.get("urgent", False))
                 # the empty scene adapts slowly (fast when nothing's happening)
