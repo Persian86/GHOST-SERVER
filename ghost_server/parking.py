@@ -71,6 +71,12 @@ def occupied(cam: str, box: list, now: float) -> bool:
         return any(now - s["seen"] < VACANT and _alike(s["box"], box) for s in _load().get(cam, []))
 
 
+def another(cam: str, box: list, place: list) -> bool:
+    """Is this box a car standing somewhere else than [place]? Then the tracker swapped two parked cars; neither drove."""
+    with _lock:
+        return any(not _alike(s["box"], place) and _alike(s["box"], box) for s in _load().get(cam, []))
+
+
 def stands(cam: str, box: list, now: float | None = None) -> None:
     """A car is standing here."""
     now = now or time.time()
@@ -106,7 +112,8 @@ class Trip:
         self.cam, self.first, self.box, self.still = cam, list(box), list(box), now
         self.steps = 0
         self.known = bool(at(cam, box)) and not taken      # it was standing here before
-        self.place = list(box) if self.known else []       # where it stands, or stood
+        self.place = list(box) if self.known else []       # where it stands
+        self.going: tuple[list, float] | None = None       # (where it stood, when it was first seen away from there)
 
     def see(self, box: list, now: float) -> None:
         if not box or not self.box:
@@ -119,14 +126,27 @@ class Trip:
             self.still = now
             self.box = list(box)
         if self.place and self.steps >= self.STEPS and overlap(self.place, self.box) < SAME:
-            left(self.cam, self.place, now)
-            self.place = []
+            self.going, self.place = (self.place, now), []
 
     def park(self, now: float) -> None:
         """It has stood long enough to belong here: remember the place. Moving about from now on isn't arriving."""
         if not self.known or not self.place:
             self.known, self.place, self.steps = True, list(self.box), 0
+        self.going = None
         stands(self.cam, self.box, now)
+
+    def drove_off(self, now: float, wait: float, still_there: bool) -> bool:
+        """True once, when it has really gone from where it stood. [still_there]: a car is being watched in that place."""
+        if not self.going or now - self.going[1] < wait:
+            return False
+        place, self.going = self.going[0], None
+        if overlap(place, self.box) >= SAME:               # back where it was: it only looked different for a moment
+            self.place, self.steps = place, 0
+            return False
+        if still_there or another(self.cam, self.box, place):
+            return False
+        left(self.cam, place, now)
+        return True
 
     def standing(self, now: float, settle: float) -> bool:
         return now - self.still >= settle

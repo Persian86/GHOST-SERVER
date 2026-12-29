@@ -396,3 +396,11 @@ def test_real_models_find_people_and_tell_them_apart(monkeypatch):
     assert len(people) >= 3
     a, b = people[0]["emb"], people[1]["emb"]
     assert guard._cos(a, a) > 0.99 and guard._cos(a, b) < guard.SAME_PERSON
+
+
+def test_a_parked_car_that_drives_off_is_urgent_news(env):
+    fake, said, _ = env
+    fake.cars = {b"p": [PARKED], b"1": [(220, 320, 300, 160)], b"2": [(360, 340, 300, 160)], b"3": [(500, 360, 300, 160)], b"e": []}
+    for t, f in ((100, b"p"), (110, b"p"), (145, b"p"), (150, b"1"), (152, b"2"), (154, b"3"), (156, b"e"), (158, b"e"), (160, b"e")):
+        guard.consider(DRIVE, f, now=t)
+    assert len(said) == 1 and "leaving the Driveway" in said[0][0] and said[0][1]["urgent"]
