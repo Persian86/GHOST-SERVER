@@ -121,6 +121,7 @@ DEFAULTS: dict[str, Any] = {
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
     "gemini_voice": "Fenrir",
+    "gemini_backup": True,                 # Gemini answers when Claude can't (spare.py), camera pictures included
     "share_gemini_key": False,          # fallback when ephemeral tokens fail
     "away_mode": False,
     # phone presence automations: plain-English instructions Ghost carries out (Claude + server tools)

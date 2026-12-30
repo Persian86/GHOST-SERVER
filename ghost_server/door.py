@@ -336,9 +336,10 @@ def check() -> dict:
     add("Who is told", bool(told), ", ".join(told) or "No tablet or phone is connected.")
     add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
         "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
-    from . import claude
+    from . import claude, spare
     if store.get("door_watch") and claude.status().get("out_of_credit"):
-        add("Describing visitors", False, "Claude's credit has run out. People are still announced, but not described.")
+        add("Describing visitors", spare.ready(), "Claude's credit has run out, so Gemini describes them for now." if spare.ready()
+            else "Claude's credit has run out. People are still announced, but not described.")
     house, me = quiet.state("house"), quiet.state("me")
     add("Do Not Disturb", not house["active"], f"House quiet mode is on {house['until_text']}, so only a press of the bell is heard."
         if house["active"] else f"Yours is on {me['until_text']}: your own devices stay quiet." if me["active"] else "Off.")
