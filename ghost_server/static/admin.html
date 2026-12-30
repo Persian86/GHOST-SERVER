@@ -235,6 +235,8 @@
           <label>Night guard cameras (comma-separated; empty = the same cameras as Guard mode). Outdoor cameras only is best: family walking around inside at night can't always be recognised.</label>
           <input id="guardNightCams" placeholder="e.g. Driveway, Backyard, Front door">
           <label><input type="checkbox" id="guardVehicles" style="width:auto" onchange="guard({settings:{vehicles:this.checked}})"> Report vehicles that pull up and stop (not ones already parked, not passing traffic)</label>
+          <label><input type="checkbox" id="guardLeaving" style="width:auto" onchange="guard({settings:{leaving:this.checked}})"> All day, also with Guard off: warn when a family car drives off and nobody's phone left with it</label>
+          <div class="muted">Takes up to 5 minutes, so phones can say they've left. Everyone who drives needs to be a person in Home Assistant with location on. Uses Frigate.</div>
           <label>Vehicle cameras (comma-separated; empty = every guard camera). Leave out cameras facing a busy street.</label>
           <input id="guardVehicleCams" placeholder="e.g. Driveway">
           <div class="row" style="margin-top:10px"><button class="b" onclick="saveGuardSchedule(this)">Save night guard &amp; vehicles</button></div>
@@ -1415,6 +1417,7 @@ async function guard(change) {
   $("#guardAuto").checked = !!gs.auto_away;
   $("#guardNight").checked = !!gs.night;
   $("#guardVehicles").checked = !!gs.vehicles;
+  $("#guardLeaving").checked = !!gs.leaving;
   if (gs.night_start) $("#guardNightStart").value = gs.night_start;
   if (gs.night_end) $("#guardNightEnd").value = gs.night_end;
   $("#guardNightCams").value = (gs.night_cameras || []).join(", ");
