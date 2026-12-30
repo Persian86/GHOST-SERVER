@@ -11,12 +11,26 @@ _SYSTEM = ("You are the deep-reasoning core of Ghost, a household voice assistan
 
 def claude(model: str | None = None, fast: bool = False):
     """Ghost's brain: Claude, on Anthropic's servers."""
+    from .. import spare
     from ..claude import AnthropicLLM
+
+    class Brain(AnthropicLLM):
+        def complete(self, messages, tools=None, **kw):
+            try:
+                return super().complete(messages, tools, **kw)
+            except Exception:
+                if tools or not spare.ready():
+                    raise
+                try:
+                    return spare.ask(messages, fast, kw.get("max_tokens")), []
+                except Exception:  # noqa: BLE001 — then Claude's own error says it best
+                    pass
+                raise
     key = store.get("anthropic_api_key")
-    if not key:
+    if not key and not spare.ready():
         raise RuntimeError("Claude isn't set up — add the Anthropic key on the Ghost Server admin page")
-    return AnthropicLLM({"api_key": key, "routing": "",
-                         "model": model or (store.get("claude_fast_model") if fast else store.get("claude_model"))})
+    return Brain({"api_key": key, "routing": "",
+                  "model": model or (store.get("claude_fast_model") if fast else store.get("claude_model"))})
 
 
 @tool("think_deeply", """Send a hard question to Ghost's deep-reasoning brain (Claude) on the home server.
