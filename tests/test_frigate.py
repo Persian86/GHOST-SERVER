@@ -263,7 +263,19 @@ def test_a_car_leaving_is_said_once_with_whose_it_is_and_only_on_guard(env):
     for t in (1107, 1108, 1200): guard.frigate_tick(t, background=False)
     assert [x[0].split(" Number")[0] for x in said] == ["Jane's car is leaving the Driveway camera. If that isn't one of you, check now."]
     settle("1000.0-m2", MINE, 2000); guard._status["on"] = False
+    guard.save_settings({"leaving": False})
     feed(*drive("1000.0-m2", off, 2100)); guard.frigate_tick(2110, background=False); assert len(said) == 1
+
+
+def test_a_family_car_leaving_off_guard_is_followed_up(env, monkeypatch):
+    from ghost_server import carwatch
+    _, said = env; guard.save_settings({"vehicles": True}); guard._status["on"] = False; got = []
+    monkeypatch.setattr(carwatch, "follow", lambda cam, frame, kind, whose, plate, since, left: got.append((cam.name, kind, since, left)))
+    settle("1000.0-m1", MINE, 1000); feed(*drive("1000.0-m1", [MINE, [250, 330, 560, 500], [700, 400, 1000, 600]], 9000))
+    guard.frigate_tick(9010, background=False); guard.frigate_tick(9020, background=False)
+    assert said == [] and got == [("Driveway", "car", 1040, 9002)]
+    guard.save_settings({"cameras": ["Somewhere else"]}); settle("1000.0-m2", MINE, 9500)
+    feed(*drive("1000.0-m2", [MINE, [250, 330, 560, 500], [700, 400, 1000, 600]], 9600)); guard.frigate_tick(9610, background=False); assert len(got) == 1
 
 
 def test_a_flicker_away_and_back_is_not_leaving(env):

@@ -113,6 +113,7 @@ class Trip:
         self.steps = 0
         self.known = bool(at(cam, box)) and not taken      # it was standing here before
         self.place = list(box) if self.known else []       # where it stands
+        self.since = now                                   # when the car that left had come to stand there
         self.going: tuple[list, float] | None = None       # (where it stood, when it was first seen away from there)
 
     def see(self, box: list, now: float) -> None:
@@ -145,6 +146,8 @@ class Trip:
             return False
         if still_there or another(self.cam, self.box, place):
             return False
+        spot = at(self.cam, place)
+        self.since = spot["since"] if spot else now
         left(self.cam, place, now)
         return True
 

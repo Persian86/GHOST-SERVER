@@ -387,7 +387,7 @@ vehicles = Vehicles()
 # ── settings & state ─────────────────────────────────────────────────────────
 DEFAULTS = {"auto_away": True, "cameras": [], "describe": True, "ha_notify": [],
             "night": False, "night_start": "23:00", "night_end": "06:00", "night_cameras": [],
-            "vehicles": True, "vehicle_cameras": []}
+            "vehicles": True, "vehicle_cameras": [], "leaving": True}
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -404,7 +404,7 @@ def _names(values) -> list[str]:
 
 def save_settings(changes: dict) -> dict:
     s = settings()
-    for key in ("auto_away", "describe", "night", "vehicles"):
+    for key in ("auto_away", "describe", "night", "vehicles", "leaving"):
         if key in changes:
             s[key] = bool(changes[key])
     for key in ("cameras", "night_cameras", "vehicle_cameras"):
@@ -919,10 +919,15 @@ def frigate_tick(now: float | None = None, background: bool = True) -> None:
                 place = trip.going[0]
                 held = any(o is not e and o.get("trip") and not o["ended"] and o["cam"] == e["cam"]
                            and parking.overlap(o["trip"].box, place) >= parking.SAME for o in _fg.values())
-                if trip.drove_off(now, VEHICLE_LEAVE, held) and _status["on"] and e["cam"] in (_status.get("cameras") or []):
+                gone_at = trip.going[1]
+                if trip.drove_off(now, VEHICLE_LEAVE, held):
                     cam = _cam(e["cam"])
                     if cam and _watch_vehicles(cam):
-                        due.append(("left", e))
+                        if _status["on"] and e["cam"] in (_status.get("cameras") or []):
+                            due.append(("left", e))
+                        elif settings()["leaving"] and _pick([cam], settings()["cameras"]):
+                            e["gone_at"] = gone_at
+                            due.append(("left_off_guard", e))
             here = trip and not e["ended"] and trip.arrived(now, 0 if e["stationary"] else VEHICLE_SETTLE)
             if trip and not e["ended"] and (here or trip.standing(now, VEHICLE_PARKED)):
                 trip.park(now)
@@ -966,6 +971,10 @@ def _frigate_report(kind: str, e: dict, now: float) -> None:
     from . import frigate
     cam = _cam(e["cam"])
     if not cam:
+        return
+    if kind == "left_off_guard":                       # Guard is off: only news when none of the family left with it
+        from . import carwatch
+        carwatch.follow(cam, frigate.snapshot(e["id"]), e["label"], e["family"], e.get("plate", ""), e["trip"].since, e["gone_at"])
         return
     if kind == "left":
         report_leaving(cam, frigate.snapshot(e["id"]), e["label"], e["family"], e.get("plate", ""))
@@ -1069,6 +1078,8 @@ def _auto_loop() -> None:
     while True:
         try:
             auto_tick()
+            from . import carwatch
+            carwatch.tick()
         except Exception:  # noqa: BLE001
             pass
         time.sleep(AUTO_CHECK_SECONDS)
