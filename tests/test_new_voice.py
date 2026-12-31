@@ -72,3 +72,16 @@ def test_announcements_move_on_from_retired_models(monkeypatch):
         return NS(candidates=[NS(content=NS(parts=[NS(inline_data=NS(data=b"\0\0" * 50, mime_type="audio/pcm;rate=24000"))]))])
     monkeypatch.setattr(genai, "Client", lambda **k: NS(models=NS(generate_content=make)))
     assert speech.try_out() == "gemini-3.8-flash-lite-tts"
+
+
+def test_the_new_announcement_voice_is_given_only_the_words_to_say(monkeypatch):
+    from google import genai
+    sent, gone = {}, []
+    def make(model, contents, config):
+        sent[model] = contents
+        if model in gone: raise RuntimeError("404")
+        return NS(candidates=[NS(content=NS(parts=[NS(inline_data=NS(data=b"RIFFxx", mime_type="audio/wav"))]))])
+    monkeypatch.setattr(genai, "Client", lambda **k: NS(models=NS(generate_content=make)))
+    speech._gemini("Dinner is ready."); assert sent == {"gemini-3.8-flash-tts": "Dinner is ready."}
+    gone += ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]; speech._gemini("Dinner is ready.")
+    assert sent["gemini-3.8-flash-lite-tts"] == "Dinner is ready." and sent["gemini-3.1-flash-tts-preview"] == "Say calmly: Dinner is ready."
