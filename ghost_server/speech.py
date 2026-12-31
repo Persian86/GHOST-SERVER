@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import threading
 import wave
 from collections import OrderedDict
@@ -26,6 +27,12 @@ CACHE = 40
 _cache: "OrderedDict[str, bytes]" = OrderedDict()
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
+
+
+def verbatim(model: str) -> bool:
+    """From 3.8 on, every word sent is read out: an instruction in front of the sentence would be spoken too."""
+    m = re.match(r"(?:models/)?gemini-(\d+)(?:\.(\d+))?", model)
+    return bool(m) and (int(m[1]), int(m[2] or 0)) >= (3, 8)
 
 
 def voice() -> str:
@@ -68,7 +75,7 @@ def _gemini(text: str) -> bytes:
         try:
             r = client.models.generate_content(
                 model=model, config=cfg,
-                contents="Say calmly: " + text)
+                contents=text if verbatim(model) else "Say calmly: " + text)
             part = r.candidates[0].content.parts[0].inline_data
         except Exception as e:  # noqa: BLE001 — a retired or unavailable model: try the next one
             err = e
