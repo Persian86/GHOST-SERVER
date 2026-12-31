@@ -21,15 +21,16 @@ router = APIRouter()
 
 # ── Announcements in Ghost's voice when no conversation is open (ghost_server/speech.py) ──
 @router.get("/api/v1/speech")
-async def speech_get(text: str = "", dev: dict = Depends(device_auth)):
+async def speech_get(text: str = "", voice: str = "", dev: dict = Depends(device_auth)):
     from . import speech
     try:
-        audio = await asyncio.to_thread(speech.make, text)
+        audio = await asyncio.to_thread(speech.make, text, voice)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001 — the device falls back to its own voice
         raise HTTPException(503, f"Ghost's voice isn't available ({type(e).__name__}).")
-    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600",
+                                                                "X-Ghost-Voice": voice or speech.voice()})
 
 
 # ── The house alarm on the phone (ghost_server/alarm.py) ────────────────────
