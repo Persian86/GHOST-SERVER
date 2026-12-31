@@ -593,18 +593,13 @@ VEHICLE_PROMPT = ("Describe the vehicle in this security-camera picture in at mo
                   "Reply with the description only.")
 
 
-# no examples: the small model on this PC tends to repeat them
-VEHICLE_SIMPLE = ("Describe the vehicle in this security-camera picture in at most 8 words: its colour and its type. "
-                  "Reply with the description only.")
-
-
 def describe(jpeg: bytes, prompt: str = PERSON_PROMPT) -> str:
     """One short line about the person ('a man in a dark hoodie carrying a bag') or vehicle, or ''."""
     if not settings()["describe"]:
         return ""
     try:
         from . import eyes
-        text = eyes.look(jpeg, prompt, 60, simple=VEHICLE_SIMPLE if prompt == VEHICLE_PROMPT else "")
+        text = eyes.look(jpeg, prompt, 60, here=False)
         return " ".join((text or "").split())[:120].rstrip(".")
     except Exception:  # noqa: BLE001
         return ""

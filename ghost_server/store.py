@@ -121,6 +121,7 @@ DEFAULTS: dict[str, Any] = {
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
     "local_eyes": False,                   # camera pictures described by a model on this PC (eyes.py)
+    "local_eyes_night": False,             # after dark too; otherwise Gemini has the nights
     "local_eyes_model": "qwen3-vl:4b-instruct",
     "newyear_auto": True,                  # the midnight countdown opens by itself on New Year's Eve (newyear.py)
     "newyear_screens": "",                 # tablets it opens on; empty = all but the bedrooms

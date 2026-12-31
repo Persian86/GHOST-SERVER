@@ -1,7 +1,7 @@
 """Camera pictures described on this PC: a small free model (Qwen3-VL in Ollama) on the graphics card Frigate uses.
 
-Off until it's ticked on the admin page (docs/LOCAL_EYES.md). When on, it's asked first about visitors, the front-door watch
-and Guard. If it's slow, down or unsure, Gemini is asked, then Claude. It never hears conversations and has no part in the
+Off until it's ticked on the admin page (docs/LOCAL_EYES.md). When on, it's asked first about the front door, in daylight only.
+At night, and for what Guard sees, Gemini is asked. If either can't answer, the next one is: this PC, Gemini, Claude. It never hears conversations and has no part in the
 child-safety checks.
 """
 from __future__ import annotations
@@ -28,6 +28,29 @@ _one = threading.Lock()                  # one picture at a time: the card is sh
 
 def on() -> bool:
     return bool(store.get("local_eyes"))
+
+
+_sun = {"at": -1e9, "up": True}
+
+
+def daytime() -> bool:
+    """Is it properly light outside? From Home Assistant's sun; without it, 7 am to 6 pm."""
+    if time.monotonic() - _sun["at"] > 300:
+        try:
+            from .tools.home import _req
+            s = _req("GET", "/api/states/sun.sun").json()
+            high = (s.get("attributes") or {}).get("elevation")
+            _sun["up"] = float(high) > 3 if high is not None else s["state"] == "above_horizon"       # 3°: about 20 minutes from dark
+        except Exception:  # noqa: BLE001
+            from .quiet import _local
+            _sun["up"] = 7 <= _local().hour < 18
+        _sun["at"] = time.monotonic()
+    return _sun["up"]
+
+
+def its_turn() -> bool:
+    """The small model sees poorly in the dark, so Gemini has the nights."""
+    return on() and (bool(store.get("local_eyes_night")) or daytime())
 
 
 def model() -> str:
@@ -87,10 +110,11 @@ def cloud(jpeg: bytes, prompt: str, max_tokens: int, fast: bool, gemini_first: b
     return claude(fast=fast).complete(messages, max_tokens=max_tokens)[0]
 
 
-def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: str = "", good=None) -> str:
-    """What the picture shows. [simple] is the wording for the small model, [good] says whether its answer can be used."""
+def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: str = "", good=None, here: bool = True) -> str:
+    """What the picture shows. [simple] is the wording for the small model, [good] says whether its answer can be used.
+    [here]: False for pictures that always go to Gemini."""
     global _rest_until
-    if on() and time.monotonic() >= _rest_until:
+    if here and its_turn() and time.monotonic() >= _rest_until:
         began = time.monotonic()
         try:
             text = ask_local(jpeg, simple or prompt, max_tokens, as_json=good is not None)
