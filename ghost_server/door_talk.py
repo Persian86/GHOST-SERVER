@@ -1,7 +1,8 @@
 """Talking through the doorbell: hold-to-talk from a screen, Ghost speaking a message, the doorbell's own quick
 replies, and hearing the person outside.
 
-The words go doorbell-wards through the private camera relay (go2rtc), the same one that carries the live video. The
+A Reolink doorbell is spoken to the way Reolink's app does it (reolink_talk.py), which also works behind a Home Hub.
+Any other goes through the private camera relay (go2rtc), the same one that carries the live video. The
 relay fetches the sound from Ghost at a one-use address only this machine can open, paced as it is spoken, and passes
 it to the doorbell's speaker. Nothing said is kept.
 """
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import camera_rtc, store
+from . import camera_rtc, reolink_talk, store
 
 MOST_SECONDS = 20
 MAX_BYTES = 2_000_000                 # 20 s of 48 kHz mono, with room
@@ -42,19 +43,23 @@ def ready(cam) -> bool:
     return bool(cam and store.get("camera_webrtc_enabled") is True and camera_rtc.source(cam))
 
 
-def to_alaw(sound: bytes) -> bytes:
-    """Any short recording as A-law, levelled so it can be heard outside."""
+def _convert(sound: bytes, rate: int, kind: str) -> bytes:
+    """Any short recording as plain sound, levelled so it can be heard outside."""
     if not sound or len(sound) > MAX_BYTES:
         raise DoorError("That recording is empty or too long.")
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-t", str(MOST_SECONDS), "-vn",
-                            "-af", "highpass=f=120,dynaudnorm=f=150:g=5", "-ac", "1", "-ar", str(RATE), "-f", "alaw", "pipe:1"],
+                            "-af", "highpass=f=120,dynaudnorm=f=150:g=5", "-ac", "1", "-ar", str(rate), "-f", kind, "pipe:1"],
                            input=sound, capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         raise DoorError("Ghost Server couldn't prepare that sound.") from None
-    if r.returncode or len(r.stdout) < RATE // 5:
+    if r.returncode or len(r.stdout) < rate // 5 * (2 if kind == "s16le" else 1):
         raise DoorError("That was too short to send. Hold the button while you talk.")
     return r.stdout
+
+
+def to_alaw(sound: bytes) -> bytes:
+    return _convert(sound, RATE, "alaw")
 
 
 def wav_header(size: int) -> bytes:
@@ -125,6 +130,21 @@ def play(cam, sound: bytes, client_factory=None) -> float:
     return round((len(sound) + TAIL) / RATE, 1)
 
 
+def send(cam, sound: bytes) -> float:
+    """A short recording, said at the door. Returns how many seconds it takes."""
+    where = reolink_talk.target(camera_rtc.source(cam) or "") if ready(cam) else None
+    if where:
+        _convert(sound, RATE, "alaw")                           # too short, too long, not sound: say so before anything is opened
+        try:
+            return reolink_talk.play(where, lambda rate: _convert(sound, rate, "s16le"))
+        except reolink_talk.TalkError as e:
+            try:                                                # a doorbell linked directly may still take it the ordinary way
+                return play(cam, to_alaw(sound))
+            except DoorError:
+                raise DoorError(str(e)) from None
+    return play(cam, to_alaw(sound))
+
+
 def say(text: str) -> float:
     """Ghost's own voice at the door."""
     from . import speech
@@ -138,7 +158,7 @@ def say(text: str) -> float:
         sound = speech.make(text)
     except Exception:                                           # noqa: BLE001
         raise DoorError("Ghost's voice isn't available right now.") from None
-    return play(cam, to_alaw(sound))
+    return send(cam, sound)
 
 
 # ── the doorbell's own quick replies (Reolink, through Home Assistant) ───────

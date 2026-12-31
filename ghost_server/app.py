@@ -1034,7 +1034,7 @@ async def door_talk_now(request: Request, dev: dict = Depends(device_auth)):
         body.extend(chunk)
         if len(body) > door_talk.MAX_BYTES:
             raise HTTPException(413, f"Keep it under {door_talk.MOST_SECONDS} seconds.")
-    return await _at_door(dev, lambda: door_talk.play(door_talk.door_camera(), door_talk.to_alaw(bytes(body))))
+    return await _at_door(dev, door_talk.send, door_talk.door_camera(), bytes(body))
 
 
 @app.post("/api/v1/door/say")

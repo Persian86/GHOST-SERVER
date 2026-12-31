@@ -2,6 +2,7 @@ fastapi>=0.160,<1
 twilio>=9,<10
 uvicorn[standard]>=0.50,<1
 httpx>=0.28,<1
+reolink-aio>=0.25,<0.26
 websockets>=12
 google-genai>=1.20,<3
 ddgs>=9,<10

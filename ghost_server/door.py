@@ -23,6 +23,7 @@ import time
 
 from . import cameras, eyes, store
 
+RANG = 45                   # s — after a press, the same visitor isn't announced a second time for walking up
 BELL_COOLDOWN = 20          # s — a held / double press is one ring
 RECENT_ROOM_FOR = 20 * 60   # s — "the room you last talked to Ghost in" counts for this long
 LOOK_FOR = ("people arriving at or standing at the front door, a courier or delivery, a parcel being left "
@@ -205,7 +206,7 @@ def deliver(text: str, cam: cameras.Cam, jpeg: bytes = b"", urgent: bool = False
             caps = {x.get("name") for x in c.capabilities}
             if c.kind == "tablet" and "open_camera_view" in caps and (urgent or not quiet.device_quiet("tablet")):
                 live_path = live_path or "/cam/" + cameras.issue([cam])
-                hub.call_sync(c.device_id, "open_camera_view", {"path": live_path, "title": cam.name}, timeout=8)
+                hub.call_sync(c.device_id, "open_camera_view", {"path": live_path, "title": cam.name, "door": True}, timeout=8)
     return sent
 
 
@@ -263,11 +264,17 @@ def missed(cam: cameras.Cam, jpeg: bytes) -> dict:
     return v
 
 
+def _just_rang() -> bool:
+    return time.time() - max(_last_ring.values(), default=0) < RANG
+
+
 def on_motion(w, summary: str, jpeg: bytes, urgent: bool) -> None:
     """The always-on door watch saw something worth saying (called from watcher.alert)."""
     names, jpeg = recognise(jpeg, w.cam, 0 if urgent else LOOK_AGAIN)
     if names:
         summary = f"{_names(names)} {'is' if len(names) == 1 else 'are'} at the {place(w.cam)}."
+    if _just_rang() and not urgent:              # they pressed the bell meanwhile, and that has said it all
+        return
     kind = "delivery" if re.search(r"parcel|package|deliver|courier|box", summary, re.I) else "visitor"
     deliver(summary, w.cam, jpeg, urgent=urgent, kind=kind)
 
@@ -403,6 +410,11 @@ def check() -> dict:
     elif store.get("door_watch") and claude.status().get("out_of_credit"):
         add("Describing visitors", spare.ready(), "Claude's credit has run out, so Gemini describes them for now." if spare.ready()
             else "Claude's credit has run out. People are still announced, but not described.")
+    from . import door_talk, reolink_talk
+    if cams and door_talk.ready(cams[0]):
+        t = reolink_talk.last
+        add("Talking at the door", not t["error"], f"The last try didn't work ({t['error']})." if t["error"] else
+            f"The last message reached the doorbell ({t['taken']} of {t['sent']} pieces taken)." if t["at"] else "Not used since Ghost last started.")
     house, me = quiet.state("house"), quiet.state("me")
     add("Do Not Disturb", not house["active"], f"House quiet mode is on {house['until_text']}, so only a press of the bell is heard."
         if house["active"] else f"Yours is on {me['until_text']}: your own devices stay quiet." if me["active"] else "Off.")
