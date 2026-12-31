@@ -120,6 +120,7 @@ DEFAULTS: dict[str, Any] = {
     "google_maps_key": "",                 # Maps JavaScript API key for the live family map (optional)
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
+    "gemini_live_try": "",                 # devices already on live.NEW while the rest stay on the model above
     "gemini_voice": "Fenrir",
     "gemini_backup": True,                 # Gemini answers when Claude can't (spare.py), camera pictures included
     "share_gemini_key": False,          # fallback when ephemeral tokens fail

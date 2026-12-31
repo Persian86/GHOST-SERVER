@@ -20,7 +20,7 @@ from collections import OrderedDict
 from . import store
 
 MODEL_KEY = "gemini_tts_model"
-MODELS = ("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
 MAX_CHARS = 600
 CACHE = 40
 _cache: "OrderedDict[str, bytes]" = OrderedDict()
@@ -40,6 +40,15 @@ def wav(pcm: bytes, rate: int) -> bytes:
         w.setframerate(rate)
         w.writeframes(pcm)
     return out.getvalue()
+
+
+_last = {"model": ""}
+
+
+def try_out() -> str:
+    """Make a short sentence now and say which model did it."""
+    _gemini("This is Ghost's announcement voice.")
+    return _last["model"]
 
 
 def _gemini(text: str) -> bytes:
@@ -64,6 +73,7 @@ def _gemini(text: str) -> bytes:
         except Exception as e:  # noqa: BLE001 — a retired or unavailable model: try the next one
             err = e
             continue
+        _last["model"] = model
         data = bytes(part.data)
         if data[:4] == b"RIFF":
             return data
