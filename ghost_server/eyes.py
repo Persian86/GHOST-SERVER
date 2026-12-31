@@ -185,5 +185,10 @@ def compare(n: int = 3) -> list[dict]:
             except Exception as e:  # noqa: BLE001
                 row[who] = _why(e) if who == "here" else "No answer."
             row[who + "_seconds"] = round(time.monotonic() - began, 1)
+        try:
+            from . import faces
+            row["names"] = faces.names_in(jpeg) if store.get("faces_enabled") else []
+        except Exception:  # noqa: BLE001
+            row["names"] = []
         rows.append(row)
     return rows

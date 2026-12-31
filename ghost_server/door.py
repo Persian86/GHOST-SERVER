@@ -74,6 +74,33 @@ def known_faces(jpeg: bytes, cam: cameras.Cam) -> list[str]:
         return []
 
 
+LOOK_AGAIN = 3.5         # seconds to wait for a better look at a face, when somebody is there but isn't recognised
+
+
+def _closer(cam: cameras.Cam, like: bytes) -> bytes:
+    """The door now: Frigate's sharper picture if it has this camera, else the usual one."""
+    from . import frigate
+    return frigate.latest(cam, like) or cameras.snapshot(cam, timeout=3)
+
+
+def recognise(jpeg: bytes, cam: cameras.Cam, wait: float = LOOK_AGAIN) -> tuple[list[str], bytes]:
+    """(names, the picture they were recognised in). One picture often catches somebody looking down or away, so
+    while a person is there Ghost keeps looking for a few seconds."""
+    names = known_faces(jpeg, cam)
+    if names or not jpeg or wait <= 0 or not store.get("faces_enabled") or not _has_people() or not somebody(jpeg):
+        return names, jpeg
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            pic = _closer(cam, jpeg)
+        except Exception:  # noqa: BLE001 — the camera missed a beat
+            pic = b""
+        if pic and (names := known_faces(pic, cam)):
+            return names, pic
+        time.sleep(.4)
+    return [], jpeg
+
+
 # Ghost's own detector has seen somebody, so no AI is offered "there's nobody": given that way out, they take it.
 SOMEBODY = ("There is someone at the front door in this picture, perhaps very close to the camera or at its edge. In one short spoken sentence, "
             "describe them: how many people, adult or child, the clothes you can see and anything they carry. "
@@ -205,7 +232,7 @@ def ring(cam: cameras.Cam, source: str = "doorbell") -> str:
         jpeg = cameras.snapshot(cam, timeout=8)
     except Exception:  # noqa: BLE001
         pass
-    names = known_faces(jpeg, cam)
+    names, jpeg = recognise(jpeg, cam)
     where = place(cam)
     if names:
         text = f"{_names(names)} {'is' if len(names) == 1 else 'are'} at the {where}."
@@ -238,7 +265,7 @@ def missed(cam: cameras.Cam, jpeg: bytes) -> dict:
 
 def on_motion(w, summary: str, jpeg: bytes, urgent: bool) -> None:
     """The always-on door watch saw something worth saying (called from watcher.alert)."""
-    names = known_faces(jpeg, w.cam)
+    names, jpeg = recognise(jpeg, w.cam, 0 if urgent else LOOK_AGAIN)
     if names:
         summary = f"{_names(names)} {'is' if len(names) == 1 else 'are'} at the {place(w.cam)}."
     kind = "delivery" if re.search(r"parcel|package|deliver|courier|box", summary, re.I) else "visitor"
