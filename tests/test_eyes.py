@@ -86,7 +86,7 @@ def test_no_ai_is_offered_nobody_when_the_detector_sees_somebody(pc):
 
 
 def run_once(monkeypatch, verdict, last=0.0):
-    w = watch(); w.last_alert = last; w.background = [0.0] * 6912; said = []
+    w = watch(); w.last_alert = last; w.background = [0.0] * 3456 + [255.0] * 3456; said = []
     monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=12: (w.stop.set(), jpeg())[1])
     monkeypatch.setattr(watcher, "judge", lambda *a: verdict); monkeypatch.setattr(watcher, "alert", lambda w, s, j, urgent=False: said.append(s))
     watcher._run(w); return said
