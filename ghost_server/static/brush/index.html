@@ -95,7 +95,7 @@ h1,h2{font-weight:700;font-size:clamp(34px,4.6vw,62px);line-height:1.02;letter-s
 </style>
 <button id="shut" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
 </main>
-<script src="assets/ghost.js"></script><script src="assets/song.js"></script>
+<script src="assets/ghost.js"></script><script src="assets/song.js"></script><!--party-->
 <script>
 {
 const $=i=>document.getElementById(i),{PI,sin,cos,min,max,abs,floor,exp,random,hypot}=Math,clamp=(v,a=0,b=1)=>min(b,max(a,v)),mix=(a,b,k)=>a+(b-a)*k,ease=v=>{v=clamp(v);return v*v*(3-2*v)};
@@ -116,7 +116,7 @@ async function getReady(){settled=false;try{info=await ask('state');hat=info.hat
 const beatAt=s=>{if(!playing)return s/Song.BEAT;const b=60/playing.bpm*(playing.bpm>145?2:1);return(s-playing.first)/b+16};
 let ac,bus;
 const sound=()=>{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();bus=Song.mix(ac);bus.gain.value=.8}ac.resume();return ac};
-function show(p){phase=p;phaseAt=clock;quietAt=Date.now();for(const k of['hello','ready','play','done'])$(k).hidden=k!==p;}
+function show(p){phase=p;phaseAt=clock;quietAt=Date.now();for(const k of['hello','ready','play','done','count2','cheer'])if($(k))$(k).hidden=k!==p;}
 let quietAt=Date.now(),wait=5;addEventListener('pointerdown',()=>quietAt=Date.now());
 setInterval(()=>{const m=(Date.now()-quietAt)/60000;if((phase==='done'&&m>3)||(phase==='hello'&&m>5)||(phase==='play'&&paused&&m>8))leave()},5000);
 function quietNow(){if(music){try{music.stop()}catch{}music=null}if(!ac)return;bus.disconnect();bus=Song.mix(ac);bus.gain.value=.8}
@@ -152,6 +152,8 @@ $('stick').onclick=async e=>{const b=e.target.closest('button');if(!b||sticker)r
  drawWeek();$('stick').hidden=true;$('again').hidden=false;if(ac){Song.pop(ac,bus,ac.currentTime);Song.tick(ac,bus,ac.currentTime+.12,1)}};
 function drawWeek(){const row=h=>[0,1,2,3,4,5,6].map(d=>{const v=(info.week[d]||{})[h],now=d===info.today&&h===info.half;return`<div class="${now?(sticker?'new':'next'):''}">${STICK[v]||''}</div>`}).join('');
  $('week').innerHTML='<em></em>'+'MTWTFSS'.split('').map(d=>`<span>${d}</span>`).join('')+'<em>Morning</em>'+row('morning')+'<em>Night</em>'+row('night')}
+// ── New Year's Eve borrows Ghost and his sky (newyear.js) ──
+const fest=window.PARTY?window.PARTY({$,ask,show,sound,leave,calm,burst:n=>burst(n),ac:()=>ac,bus:()=>bus,size:()=>({W,H})}):null;
 // ── drawing Ghost: the app's own model and shaders ──
 const back=$('back'),glc=$('gl'),front=$('front'),B=back.getContext('2d'),F=front.getContext('2d'),gl=glc.getContext('webgl',{alpha:true,antialias:true});
 let W=1,H=1,D=1,sharp=1.6,slow=0,frames=0;
@@ -221,13 +223,14 @@ const FOAM=Array.from({length:30},(_,i)=>{const a=PI*(1.08+.84*((i*.618)%1)),r=1
 // springs keep every pose change soft
 const S={};const spring=(k,to,dt,f=5,d=.75)=>{const s=S[k]||(S[k]={v:to,s:0});const w=f*2,n=Math.ceil(dt*120)||1,h=dt/n;for(let i=0;i<n;i++){s.s+=((to-s.v)*w*w-2*d*w*s.s)*h;s.v+=s.s*h}return s.v};
 function drawGhost(dt){
- const beat=beatAt(t),q=clamp(floor(t/30),0,3),inQ=t-q*30,play=phase==='play',go=play&&!paused,party=phase==='done',part=inQ<10?0:inQ<20?1:2,corner=CORNERS[q],k=calm?.35:1;
+ const beat=beatAt(t),q=clamp(floor(t/30),0,3),inQ=t-q*30,play=phase==='play',go=play&&!paused,party=phase==='done'||phase==='cheer',part=inQ<10?0:inQ<20?1:2,corner=CORNERS[q],k=calm?.35:1;
  const hop=abs(sin(beat*PI)),sway=sin(beat*PI/2),half=sin(beat*PI);let x=0,y=0,roll=0,yaw=0,pitch=0,sq=0;const time=clock;
  if(go){if(q===0){x=sway*22;roll=-sway*9;y=hop*7;sq=(1-hop)*.035}
   if(q===1){y=hop*30;x=sin(beat*PI/4)*26;roll=sway*5;sq=(1-hop)*.10}
   if(q===2){const b=beat%8,s=b>6?ease((b-6)/2):0;yaw=s*360*(floor(beat/8)%2?-1:1);y=hop*10+sin(s*PI)*34;x=sway*30;roll=-sway*6+sin(s*PI*2)*8;sq=(1-hop)*.05-sin(s*PI)*.05}
   if(q===3){x=sin(beat*PI/4)*44;y=18+sin(beat*PI/2)*24;roll=-cos(beat*PI/4)*13;yaw=sin(beat*PI/8)*16;pitch=sin(beat*PI/4)*5}}
  else if(party){const b=(time-phaseAt)*2.13,j=abs(sin(b*PI/2));y=j*34;roll=sin(b*PI/2)*8;sq=(1-j)*.07;const s=clamp((time-phaseAt)/1.1);if(s<1)yaw=ease(s)*720}
+ else if(fest&&fest.near()<=10){const j=sin(fest.near()%1*PI);y=j*30;sq=(1-j)*.07;roll=sin(fest.near()*PI)*5}
  else{x=sin(time*.7)*10;y=sin(time*1.35)*9;roll=sin(time*.9)*3;yaw=sin(time*.5)*6}
  const g=time-giggle;if(g<1.2){roll+=sin(g*26)*7*(1.2-g);y+=sin(g/1.2*PI)*16}
  x=spring('x',x*k,dt,9);y=spring('y',y*k,dt,11);roll=spring('roll',roll*k,dt,8);pitch=spring('pitch',pitch*k,dt,7);sq=spring('sq',sq*k,dt,12);if(calm)yaw=0;
@@ -240,7 +243,7 @@ function drawGhost(dt){
  const ht=spring('ht',play?corner.x*7+sin(w)*1.6:sin(time*.8)*6,dt,5),hp=spring('hp',play?-corner.y*7:sin(time*.6)*3,dt,5),tilt=spring('tilt',play?-corner.x*5+half*2:sin(time*.7)*5,dt,5);
  const hd=him.copy().move(0,55,0).turn(hp,ht,tilt).move(0,-55,0);
  const armR=spring('armR',play?.30+sin(w)*.07+(by-20)*.004:party?.75+sin(time*12)*.2:.35+sin(time*1.6)*.08,dt,9),armL=spring('armL',play?-.10-hop*.28:party?-.75-sin(time*12)*.2:-.05-sin(time*1.3)*.1,dt,9);
- const grip=[mix(136,120,use1),mix(42,44-(by-20)*.12,use1),mix(44,60,use1)],ca=cos(armR),sa=sin(armR),tipX=.72+.66*ca-.24*sa,tipY=.12+.66*sa+.24*ca,reach=[grip[0]/100-tipX+.02,grip[1]/100-tipY-.02,grip[2]/100-.16];
+ const grip=[mix(136,120,use1),mix(42,44-(by-20)*.12,use1),mix(44,60,use1)],ca=cos(armR),sa=sin(armR),tipX=.72+.66*ca-.24*sa,tipY=.12+.66*sa+.24*ca,reach=fest?[0,0,0]:[grip[0]/100-tipX+.02,grip[1]/100-tipY-.02,grip[2]/100-.16];
  gl.viewport(0,0,glc.width,glc.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
  {const p=PR.glass;use(p,him.copy().size(100));const vx=S.x.s,vy=S.y.s;set(p,{reach,clothTime:time*1.25%100.53,leftArm:armL,rightArm:armR,clothLagX:clamp(-vx*.0011,-.3,.3),clothLagZ:clamp(sin(yaw*PI/180)*.2,-.3,.3),flutterX:clamp(vx*.0004,-.045,.045),flutterZ:.02*sin(time*3),flutterLift:clamp(vy*.0003,-.025,.025),headTurn:ht,headTilt:tilt,headPitch:hp,restBlend:0,starEnergy:go?.35+.5*exp(-(beat%1)*4):.25});
@@ -251,16 +254,16 @@ function drawGhost(dt){
  for(const s of[-1,1]){const eye=hd.copy().move(s*30.5,88,60).turn(-6,s*8,-s*4);
   use(PR.eye,eye.copy().size(.466,.42,.105));set(PR.eye,{eyeBlink:blink,eyeRest:0,eyeJoy:.35,eyeCurious:0,eyeSkeptic:0,eyeSide:s,pupilX:spring('px',play?corner.x*.10:sin(time*.5)*.15,dt,4),pupilY:spring('py',play?-.13:0,dt,4),moodLaugh:laugh,moodWink:wk});draw(PR.eye,DOME);
   gl.depthMask(false);gl.disable(gl.CULL_FACE);use(PR.brow,eye.copy().move(0,29+up*7+half*(go?2:0),-10).turn(6,-s*8,s*-4).size(.36,.13,1));draw(PR.brow,CARD);gl.depthMask(true);gl.enable(gl.CULL_FACE)}
- const open=spring('open',play?(part===2?1:.92)+half*.03:party?.95:.72,dt,6),clean=party?[1,1,1,1]:play?CORNERS.map((_,i)=>clamp((t-i*30)/29)):[.0,.0,.0,.0];
+ const open=spring('open',play?(part===2?1:.92)+half*.03:party?.95:.72,dt,6),clean=party||fest?[1,1,1,1]:play?CORNERS.map((_,i)=>clamp((t-i*30)/29)):[.0,.0,.0,.0];
  const face=hd.copy().move(...MC);gl.depthMask(false);gl.disable(gl.CULL_FACE);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);if(cos((yaw+ht)*PI/180)>.35)gl.disable(gl.DEPTH_TEST);use(PR.grin,face.copy().size(MX/50,MY/50,1));set(PR.grin,{open,time,clean,at:[0,0]});draw(PR.grin,CARD);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.enable(gl.CULL_FACE);
  // sugar bugs
- for(const b of BUGS){const due=b.q*30+(b.i+1)*9.6;if(party||(play&&t>=due))continue;const near=play&&b.q===q&&2-b.i===n,shake=near?sin(time*34+b.jump)*1.6:0,bob=abs(sin((go?beat*PI:time*3)+b.jump))*3,on=hd.copy().move(b.at[0]+shake,b.at[1]+bob*(b.at[1]>MC[1]?-.6:.6),b.at[2]+7).turn(0,0,sin((go?beat*PI:time*2)+b.jump)*14).size(near?1.12:1);
+ if(!fest)for(const b of BUGS){const due=b.q*30+(b.i+1)*9.6;if(party||(play&&t>=due))continue;const near=play&&b.q===q&&2-b.i===n,shake=near?sin(time*34+b.jump)*1.6:0,bob=abs(sin((go?beat*PI:time*3)+b.jump))*3,on=hd.copy().move(b.at[0]+shake,b.at[1]+bob*(b.at[1]>MC[1]?-.6:.6),b.at[2]+7).turn(0,0,sin((go?beat*PI:time*2)+b.jump)*14).size(near?1.12:1);
   toy(on,BALL,0,0,0,.155,.135,.13,b.hue);for(const s of[-1,1]){toy(on,BALL,s*3.4,2.6,5.4,.062,.07,.04,[1,1,1]);toy(on,BALL,s*3.2,2.4+(near?1:0),7,.028,.034,.02,[.05,.03,.12],{shine:0});toy(on,PILL,s*4,8,0,.018,.06,.02,b.hue,{turn:[0,0,-s*24]});toy(on,BALL,s*5.4,11,0,.034,.034,.034,[1,.9,.4])}toy(on,BALL,0,-2.6,6.2,near?.04:.05,near?.045:.018,.02,[.2,.02,.1],{shine:0})}
  // foam gathers round his mouth, and starts fresh in each corner
- foam+=((play?.18+.82*clamp(inQ/26):party?.12:0)-foam)*min(1,dt*1.6);
+ foam+=((fest?0:play?.18+.82*clamp(inQ/26):party?.12:0)-foam)*min(1,dt*1.6);
  for(const f of FOAM){const s=clamp((foam-f.k)*5)*f.s*(1+.10*sin(time*4+f.k*40));if(s>.01)toy(hd,BALL,MC[0]+f.x,MC[1]+f.y,MC[2]+f.z,s,s,s*.8,[.86,.95,1],{shine:.9,soft:1})}
  // the brush: bristles tip towards the teeth, handle runs back to his arm
- {const b=head3,bristle=norm([mix(-1,0,use1),mix(.1,corner.y*.80,use1),mix(.55,-.62,use1)]),arm=grip,dir=norm([arm[0]-b[0],arm[1]-b[1],arm[2]-b[2]]),side=norm(cross(dir,bristle)),up2=norm(cross(side,dir)).map(v=>v),L=max(118,hypot(arm[0]-b[0],arm[1]-b[1])+26);
+ if(!fest){const b=head3,bristle=norm([mix(-1,0,use1),mix(.1,corner.y*.80,use1),mix(.55,-.62,use1)]),arm=grip,dir=norm([arm[0]-b[0],arm[1]-b[1],arm[2]-b[2]]),side=norm(cross(dir,bristle)),up2=norm(cross(side,dir)).map(v=>v),L=max(118,hypot(arm[0]-b[0],arm[1]-b[1])+26);
   const on=hd.copy().move(b[0]-bristle[0]*10,b[1]-bristle[1]*10,b[2]-bristle[2]*10).axes(dir,up2,side),K=BRUSH[brushKind],rb=brushKind==='rainbow';
   toy(on,BALL,2,0,0,.44,.10,.21,K[1]);toy(on,PILL,34,-1,0,.10,.42,.10,K[1],{turn:[0,0,90]});toy(on,PILL,34+(L-34)/2,-2,0,.24,(L-28)/100,.22,K[1],{turn:[0,0,90]});
   for(let i=0;i<3;i++)toy(on,BALL,40+i*8,-1,0,.05,.155,.115,rb?RAIN[i]:K[2]);
@@ -300,15 +303,15 @@ function popAt(x,y,h){const c=`rgb(${h.map(v=>v*255|0)})`;for(let i=0;i<16;i++){
 function star(c,x,y,r,a){c.save();c.translate(x,y);c.rotate(a);c.beginPath();for(let i=0;i<8;i++){const q=i%2?r*.28:r;c.lineTo(cos(i*PI/4)*q,sin(i*PI/4)*q)}c.closePath();c.fill();c.restore()}
 const SEAFRONT=()=>phase==='play'?.03+.13*t/120:phase==='done'?.10:.02;let sea=.02;
 function world(dt){
- const beat=beatAt(t),on=phase==='play'&&!paused||phase==='done',pulse=on?exp(-((phase==='done'?(clock-phaseAt)*2.13:beat)%1)*3.5):0,q=clamp(floor(t/30),0,3);
+ const beat=beatAt(t),on=phase==='play'&&!paused||phase==='done'||phase==='cheer',pulse=on?exp(-((phase!=='play'?(clock-phaseAt)*2.13:beat)%1)*3.5):0,q=clamp(floor(t/30),0,3);
  B.setTransform(D,0,0,D,0,0);B.drawImage(sky,0,0,W,H);
  if(on){B.save();B.globalCompositeOperation='lighter';const A2=[['#ff7db4','#6aa8ff'],['#6ff0cf','#ffe27a'],['#6aa8ff','#ff7db4'],['#ffe27a','#6ff0cf']][q];for(let i=0;i<6;i++){const a=PI/2+sin((calm?0:clock)*.5+i*1.05)*.75,x=view.x+(i-2.5)*W*.09,L=H*1.5;B.globalAlpha=(.05+.09*pulse)*(calm?.5:1);B.fillStyle=A2[i%2];B.beginPath();B.moveTo(x,-20);B.lineTo(x+cos(a-.09)*L,sin(a-.09)*L);B.lineTo(x+cos(a+.09)*L,sin(a+.09)*L);B.fill()}
   const r=view.zoom*230*(1+pulse*.07),g=B.createRadialGradient(view.x,view.y,r*.2,view.x,view.y,r);g.addColorStop(0,'#3fd0ff');g.addColorStop(1,'#3fd0ff00');B.globalAlpha=.22+.16*pulse;B.fillStyle=g;B.fillRect(view.x-r,view.y-r,r*2,r*2);B.restore()}
- for(const b of bubs){b.y-=b.v*dt*(on?1.8:1);if(b.y<-.15){b.y=1.1;b.x=random()}B.drawImage(soap,b.x*W+sin(clock+b.k)*14-b.s/2,b.y*H-b.s/2,b.s,b.s)}
+ if(fest)fest.fireworks(B,dt);else for(const b of bubs){b.y-=b.v*dt*(on?1.8:1);if(b.y<-.15){b.y=1.1;b.x=random()}B.drawImage(soap,b.x*W+sin(clock+b.k)*14-b.s/2,b.y*H-b.s/2,b.s,b.s)}
  sea+=(SEAFRONT()-sea)*min(1,dt*1.2);
  F.setTransform(D,0,0,D,0,0);F.clearRect(0,0,W,H);
  // the foam rises with the two minutes, up over his hem
- const base=H-14-sea*min(H,800);for(const layer of[1,0,-1])for(const s of SEA){const r=s.s*(layer>0?1.1:1.35),y=base+(layer>0?-4:layer?66:22)+sin(clock*1.4+s.k+s.x*.008)*7-pulse*6*s.d+(layer>0?s.d*12:s.d*14);F.globalAlpha=layer>0?.8:1;F.drawImage(puff,s.x-r,y-r+18,r*2,r*2)}F.globalAlpha=1;F.fillStyle='#cfeaff';F.fillRect(0,base+44,W,H);
+ const base=H-14-sea*min(H,800);if(!fest)for(const layer of[1,0,-1])for(const s of SEA){const r=s.s*(layer>0?1.1:1.35),y=base+(layer>0?-4:layer?66:22)+sin(clock*1.4+s.k+s.x*.008)*7-pulse*6*s.d+(layer>0?s.d*12:s.d*14);F.globalAlpha=layer>0?.8:1;F.drawImage(puff,s.x-r,y-r+18,r*2,r*2)}F.globalAlpha=1;if(!fest){F.fillStyle='#cfeaff';F.fillRect(0,base+44,W,H)}
  if(phase==='play'&&!paused&&facingUs&&random()<dt*16)bits.push({x:lastMouth[0]+(random()-.5)*30,y:lastMouth[1]+(random()-.5)*20,vx:(random()-.5)*70,vy:-30-random()*60,w:6+random()*12,life:1.5,g:-18,kind:3});
  if(phase==='done'&&random()<dt*5)bits.push({x:lastMouth[0]*0+view.x+(random()-.5)*150*view.zoom,y:view.y-30*view.zoom+(random()-.5)*70*view.zoom,vx:0,vy:0,w:14+random()*16,life:.9,g:0,kind:2});
  for(let i=bits.length;i--;){const p=bits[i];p.life-=dt;if(p.life<=0||p.y>H+40){bits.splice(i,1);continue}p.vy+=p.g*dt;if(!p.kind){p.vx*=1-dt*1.3;p.vy=min(p.vy,170)}p.x+=p.vx*dt;p.y+=p.vy*dt;F.globalAlpha=min(1,p.life*2.5);
@@ -323,18 +326,19 @@ glc.parentElement.addEventListener('pointerdown',e=>{if(e.target.closest('button
 const say=(el,v)=>{if(el.textContent!==v)el.textContent=v};
 function words(){const q=clamp(floor(t/30),0,3),inQ=t-q*30,left=max(0,Math.ceil(120-t-.02)),part=inQ<10?0:inQ<20?1:2;say($('time'),floor(left/60)+':'+String(left%60).padStart(2,'0'));say($('where'),(CORNERS[q].n)+' teeth');say($('how'),HOW[part]);say($('move'),playing?'Song: '+playing.title:"Ghost's dance: "+MOVES[q].toLowerCase());
  const cells=$('mouth').children;[0,1,3,2].forEach((c,i)=>{cells[c].style.setProperty('--f',clamp((t-i*30)/30));cells[c].classList.toggle('on',i===q)})}
-function layout(){const wide=W>H;let x,y,z;if(wide){z=min((H-20)/440,W*.52/290);x=W*.69;y=H*.56}else{const top=phase==='play'?.60:phase==='done'?.42:phase==='ready'?.40:.42;z=min(W/325,H*(phase==='play'?.62:phase==='done'?.36:.42)/360);x=W/2;y=H*top}
+function layout(){const wide=W>H;let x,y,z;if(wide){z=min((H-20)/440,W*.52/290);x=W*.69;y=H*.56}else{const top=fest?.64:phase==='play'?.60:phase==='done'?.42:phase==='ready'?.40:.42;z=min(W/325,H*(phase==='play'?.62:phase==='done'?.36:.42)/360);x=W/2;y=H*top}
  if(phase==='ready'&&wide)x=W*.5,y=H*.40,z*=.86;view.x=spring('vx',x,1/60,4,1);view.y=spring('vy',y,1/60,4,1);view.zoom=spring('vz',z,1/60,4,1)}
-function step(dt){clock+=dt;
+function step(dt){clock+=dt;if(fest)fest.step();
  if(phase==='ready'){const n=wait-floor(clock-phaseAt);if(n<=0&&(settled||n<=-12))begin();else if(n<=0)say($('count'),'1');else say($('count'),String(n))}
  if(phase==='play'){if(!paused){t=manual?t+dt:max(0,ac.currentTime-startedAt);if(!manual)while(!playing&&nextBar<64&&startedAt+nextBar*Song.BAR<ac.currentTime+.4){Song.bar(ac,bus,nextBar,startedAt+nextBar*Song.BAR);nextBar++}const c=floor(t/30);if(playing&&c>corner0&&c<4){corner0=c;chime()}if(t>=Song.END){if(!manual)Song.finale(ac,bus,ac.currentTime+.02);end()}}words()}
  layout();world(dt);drawGhost(dt)}
+const wear=h=>hat=h;
 let manual=false;
 function loop(now){const dt=min(.05,(now-last)/1000);last=now;if(!manual){step(dt);frames++;slow+=dt>.021;if(frames===90){if(slow>45&&min(devicePixelRatio||1,sharp)>.7){sharp=min(devicePixelRatio||1,sharp)*.8;resize()}frames=slow=0}}requestAnimationFrame(loop)}
 new ResizeObserver(resize).observe($('stage'));resize();dress();drawWeek();
 // asked for out loud: straight to the toothpaste countdown
-getReady().then(()=>{if(new URLSearchParams(location.search).has('start')&&phase==='hello')ready(10)});
-window.brush={at(p,s,n=60){manual=true;show(p);t=s;popped=99;paused=false;if(p==='play')words();if(p==='done')end();for(let i=0;i<n;i++)step(1/60)},pause:()=>pause(true),wear(h,b){hat=h;brushKind=b},seek,state:()=>({song,playing,tune:tune&&tune.duration,t,phase,paused,sharp,settled})};
+if(fest){show(fest.phase);wear('party')}else getReady().then(()=>{if(new URLSearchParams(location.search).has('start')&&phase==='hello')ready(10)});
+window.brush={fest,at(p,s,n=60){manual=true;show(p);t=s;popped=99;paused=false;if(p==='play')words();if(p==='done')end();for(let i=0;i<n;i++)step(1/60)},pause:()=>pause(true),wear(h,b){hat=h;brushKind=b},seek,state:()=>({song,playing,tune:tune&&tune.duration,t,phase,paused,sharp,settled})};
 requestAnimationFrame(loop);
 }
 </script></body></html>

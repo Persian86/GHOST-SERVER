@@ -94,7 +94,7 @@ async def _lifespan(_app):
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop()),
-          asyncio.create_task(childsafe.loop())]
+          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -104,7 +104,7 @@ async def _lifespan(_app):
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
 from . import background
-from . import childsafe
+from . import childsafe, newyear
 from . import alarm as _alarm
 from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
@@ -1817,6 +1817,10 @@ async def test(what: str, _: bool = Depends(admin_auth)):
                 r = asyncio.run(live.try_out(model))
                 return r["ok"], (f"{model}: " + (f"works. It used a tool, waited for it, and first spoke after {r['first_sound']} s." if r["ok"] else
                                  f"it {'used' if r['used_tool'] else 'did not use'} the tool and said: {r['said'] or 'nothing'}"))
+            if what == "newyear":
+                ready = newyear.screens()
+                done = [d["name"] for d in ready if newyear.start(d["id"], time.time() + newyear.SHORT + 4).get("ok")]
+                return bool(done), f"One minute to go on {', '.join(done)}." if done else "No tablet could show it. Is one switched on and connected?"
             if what == "speech":
                 from . import speech
                 model = speech.try_out()

@@ -69,13 +69,19 @@ def parse(text: str) -> tuple[str, dict] | None:
     t = _clean(text)
     if not t:
         return None
-    return _brushing(t) or _timers(t) or _reminder(t) or _say(t) or _house(t)
+    return _brushing(t) or _new_year(t, text) or _timers(t) or _reminder(t) or _say(t) or _house(t)
 
 
 def _brushing(t: str):
     if re.fullmatch(r"(?:(?:start|open|do|begin|turn on|go (?:in)?to|it's|time for) )?(?:the |my |a )?(?:2 minute )?(?:tooth ?brush(?:ing)?|teeth brush(?:ing)?)(?: (?:mode|time|timer|song|party))?"
                     r"|(?:(?:(?:it's )?time to|let's|help me|start|i need to|i want to|can we) )?brush(?:ing)? (?:my |our |your |the )?teeth(?: with me)?", t):
         return "toothbrush_mode", {}
+    return None
+
+
+def _new_year(t: str, said: str = ""):
+    if m := re.fullmatch(r"(?:(?:start|show|open|do|begin|play|let's do) )?(?:the |a |our )?(early |practice |kids |kids' )?(?:new year(?:'?s)?(?: eve)? count ?down|count ?down (?:to|for) (?:midnight|(?:the )?new year(?:'?s)?(?: eve)?))", t):
+        return "new_year_countdown", {"when": "now" if m[1] or re.search(r"\bnow\b", said, re.I) else "midnight"}
     return None
 
 
