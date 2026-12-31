@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from . import Ctx, tool
-from .. import cameras, store, watcher
+from .. import cameras, door, store, watcher
 from ..hub import find_device, hub
 
 
@@ -45,7 +45,8 @@ def show_camera(args: dict, ctx: Ctx) -> str:
     path = "/cam/" + cameras.issue(cams)
     title = cams[0].name if len(cams) == 1 else "Cameras"
     if "open_camera_view" in caps:
-        res = hub.call_sync(dev["id"], "open_camera_view", {"path": path, "title": title})
+        res = hub.call_sync(dev["id"], "open_camera_view", {"path": path, "title": title,
+                            "door": len(cams) == 1 and cams[0].id in {c.id for c in door.door_cameras()}})
     elif "open_link" in caps:
         res = hub.call_sync(dev["id"], "open_link", {"url": path})
     else:

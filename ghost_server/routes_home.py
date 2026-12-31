@@ -645,7 +645,14 @@ def door_check(_: bool = Depends(admin_auth)):
 
 @router.post("/admin/api/door")
 def door_test(body: dict, _: bool = Depends(admin_auth)):
-    """{test: true} does what a press of the bell does: a picture, who it is, and saying it."""
+    """{test: true} does what a press of the bell does: a picture, who it is, and saying it. {speak: true}: a hello through the doorbell."""
+    if body.get("speak") is True:
+        from . import door_talk
+        try:
+            door_talk.say("Hello. This is Ghost, testing the doorbell.")
+        except door_talk.DoorError as e:
+            raise HTTPException(409, str(e))
+        return {"spoke": True, **door.check()}
     cams = door.door_cameras()
     if body.get("test") is not True or not cams:
         raise HTTPException(400, "Set the camera that sees the front door first.")
