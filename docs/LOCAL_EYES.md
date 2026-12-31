@@ -1,6 +1,7 @@
 # Camera pictures described on the AI PC
 
-A small free model, Qwen3-VL 4B in [Ollama](https://ollama.com), describes visitors and what Guard sees. It shares the graphics
+A small free model, Qwen3-VL 4B in [Ollama](https://ollama.com), describes who's at the front door in daylight. After dark, and for what Guard
+sees, Gemini does it. It shares the graphics
 card with Frigate and needs about 4.5 GB free (`nvidia-smi`). It's only for camera pictures: Ghost's voice, harder questions and
 the child-safety checks don't use it.
 
@@ -12,7 +13,7 @@ sudo docker run -d --name ollama --restart unless-stopped --gpus all -p 127.0.0.
 sudo docker exec ollama ollama pull qwen3-vl:4b-instruct
 ```
 
-Then, on the admin page under "Describe camera pictures on this PC", press **Compare** and tick **Use it** if you're happy.
+Then, on the admin page under "Describe camera pictures on this PC", press **Compare** and tick **Use it for the front door in daylight** if you're happy.
 Only this PC can reach it (127.0.0.1).
 
 ## Order
@@ -23,4 +24,4 @@ Only this PC can reach it (127.0.0.1).
 
 ## Remove
 
-Untick **Use it**, then `sudo docker rm -f ollama && sudo rm -r /opt/ghost/ollama`.
+Untick it on the admin page, then `sudo docker rm -f ollama && sudo rm -r /opt/ghost/ollama`.

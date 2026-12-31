@@ -368,7 +368,9 @@ def check() -> dict:
     add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
         "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
     from . import claude, spare
-    if eyes.on():
+    if eyes.on() and not eyes.its_turn():
+        add("Describing visitors", True, ("Gemini" if spare.ready() else "Claude") + ", because it's dark. This PC does it in daylight.")
+    elif eyes.on():
         add("Describing visitors", not eyes.last["error"], f"{eyes.last['error']} {'Gemini' if spare.ready() else 'Claude'} describes them for now."
             if eyes.last["error"] else "On this PC, by " + eyes.model() + ".")
     elif store.get("door_watch") and claude.status().get("out_of_credit"):

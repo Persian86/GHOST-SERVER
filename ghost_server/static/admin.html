@@ -331,8 +331,9 @@
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
         <div class="card"><h3>Describe camera pictures on this PC</h3>
-          <div class="status">A small free AI on the AI PC's graphics card describes visitors and what Guard sees, so those pictures stay at home. If it's slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
-          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it</label>
+          <div class="status">A small free AI on the AI PC's graphics card describes who's at the front door in daylight, so those pictures stay at home. After dark, and for what Guard sees, Gemini does it. If this PC is slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
+          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it for the front door in daylight</label>
+          <label><input type="checkbox" data-k="local_eyes_night" style="width:auto"> After dark too</label>
           <label>Model</label><input data-k="local_eyes_model" autocomplete="off">
           <div class="row" style="margin-top:10px"><button class="b" onclick="eyesCompare(this)">Compare it with Gemini on the last visitors</button></div>
           <div class="muted">Comparing sends those pictures to Gemini, or to Claude if Gemini can't answer.</div>

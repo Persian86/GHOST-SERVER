@@ -20,7 +20,7 @@ def jpeg(w=640, h=360):
 @pytest.fixture
 def pc(tmp_path, monkeypatch):
     store.init(tmp_path / "e.db"); store.put("local_eyes", True); store.put("gemini_api_key", "g")
-    eyes._rest_until = 0.0; eyes.last.update(by="", error="")
+    eyes._rest_until = 0.0; eyes.last.update(by="", error=""); eyes._sun.update(at=float("inf"), up=True)
     f = NS(sent=[], says="Two adults in dark coats.", fail=None, cloud=[], gemini=True)
 
     def post(url, json, timeout):
@@ -39,10 +39,24 @@ def pc(tmp_path, monkeypatch):
     eyes._rest_until = 0.0; eyes.last.update(by="", error="")
 
 
-def test_visitors_and_guard_are_described_here(pc):
-    assert door.describe_visitor(jpeg(), CAM) == pc.says and guard.describe(jpeg()) == "Two adults in dark coats" and guard.describe(jpeg(), guard.VEHICLE_PROMPT)
-    assert not pc.cloud and all(u.startswith("http://127.0.0.1:") for u, *_ in pc.sent)
-    said = " ".join(b["messages"][0]["content"] for _, b, _ in pc.sent); assert "courier" not in said and "ute" not in said      # it would repeat them
+def test_the_front_door_is_described_here_and_guard_by_gemini(pc):
+    assert door.describe_visitor(jpeg(), CAM) == pc.says and not pc.cloud and pc.sent[0][0].startswith("http://127.0.0.1:")
+    assert "courier" not in pc.sent[0][1]["messages"][0]["content"]            # it would repeat it
+    assert guard.describe(jpeg()) == "From Gemini" and len(pc.sent) == 1
+
+
+def test_gemini_has_the_nights(pc):
+    eyes._sun["up"] = False; assert door.describe_visitor(jpeg(), CAM) == "From Gemini." and not pc.sent
+    watcher.judge(watch(), jpeg()); assert not pc.sent and pc.cloud == ["gemini", "gemini"]
+    store.put("local_eyes_night", True); assert door.describe_visitor(jpeg(), CAM) == pc.says
+
+
+@pytest.mark.parametrize("state,up", [({"state": "above_horizon", "attributes": {"elevation": 40}}, True), ({"state": "above_horizon", "attributes": {"elevation": 1.5}}, False),
+                                      ({"state": "below_horizon", "attributes": {}}, False)])
+def test_day_and_night_come_from_the_sun(monkeypatch, state, up):
+    from ghost_server.tools import home
+    monkeypatch.setattr(home, "_req", lambda *a: NS(json=lambda: state)); eyes._sun["at"] = -1e9
+    assert eyes.daytime() is up
 
 
 def test_off_means_claude_as_before(pc):
