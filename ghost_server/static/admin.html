@@ -538,6 +538,14 @@
         <table id="people"></table>
       </div>
 
+      <h2>New Year countdown</h2>
+      <div class="card"><h3>Counting down with Ghost</h3>
+        <div class="muted">Opens on the tablets at 11:55 pm on New Year's Eve, with fireworks at midnight. It stays silent in quiet mode. For an early one, say "Hey Ghost, do the New Year countdown now".</div>
+        <label><input type="checkbox" data-k="newyear_auto" style="width:auto"> Open by itself on New Year's Eve</label>
+        <label>Tablets, comma-separated (empty = all but the bedrooms)</label><input data-k="newyear_screens" autocomplete="off">
+        <div class="row" style="margin-top:10px"><button class="b" onclick="test('newyear', this)">Show a one-minute countdown now</button></div>
+        <div class="status" role="status"></div>
+      </div>
       <h2>Toothbrush mode</h2>
       <div class="card"><h3>Toothbrush songs</h3>
         <div class="muted">Say "Hey Ghost, toothbrush mode" or tap Toothbrush on a tablet. Each time, one of these songs plays at random. They are cut to exactly two minutes and stay on this server. With none here, Ghost plays his own tune.</div>
