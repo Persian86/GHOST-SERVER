@@ -117,3 +117,11 @@ def test_walking_up_is_not_announced_over_the_bell(monkeypatch):
     monkeypatch.setattr(door, "_last_ring", {"b": time.time() - 5}); w = NS(cam=cameras.Cam("c", "Door", "ha"))
     door.on_motion(w, "A man.", b"", False); assert not said
     door.on_motion(w, "Fire!", b"", True); monkeypatch.setattr(door, "_last_ring", {"b": time.time() - 90}); door.on_motion(w, "A man.", b"", False); assert said == ["Fire!", "A man."]
+
+
+def test_a_message_given_up_on_is_never_said_late(monkeypatch):
+    """The screen was told it didn't work, and the ordinary way may have said it by now."""
+    monkeypatch.setattr(talk, "PLAY_OUT", .05); monkeypatch.setattr(talk, "START_WAIT", .3); hub = Hub()
+    def slow(rate): time.sleep(1.2); return sound(rate)
+    with pytest.raises(talk.TalkError, match="too long"): talk.play(("127.0.0.1", "admin", PW, 0), slow, hub.port)
+    finished(); assert not hub.got and 201 not in hub.cmds

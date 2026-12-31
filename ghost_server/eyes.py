@@ -26,6 +26,10 @@ _rest_until = 0.0
 _one = threading.Lock()                  # one picture at a time: the card is shared
 
 
+class Busy(RuntimeError):
+    """It's looking at another picture. Nothing is wrong with it."""
+
+
 def on() -> bool:
     return bool(store.get("local_eyes"))
 
@@ -69,10 +73,10 @@ def shrink(jpeg: bytes) -> bytes:
     return out.getvalue()
 
 
-def ask_local(jpeg: bytes, prompt: str, max_tokens: int, as_json: bool = False, wait: float = WAIT) -> str:
-    began = time.monotonic()
+def ask_local(jpeg: bytes, prompt: str, max_tokens: int, as_json: bool = False, wait: float = 0) -> str:
+    began, wait = time.monotonic(), wait or WAIT
     if not _one.acquire(timeout=wait / 2):
-        raise RuntimeError("it's busy with another picture")
+        raise Busy("it's busy with another picture")
     try:
         r = httpx.post(URL + "/api/chat", timeout=max(1.0, wait - (time.monotonic() - began)), json={
             "model": model(), "stream": False, "keep_alive": -1, **({"format": "json"} if as_json else {}),
@@ -121,6 +125,8 @@ def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: s
             last.update(by="local", seconds=round(time.monotonic() - began, 1), error="", at=time.time())
             if good is None or good(text):
                 return text
+        except Busy:
+            pass                                  # Gemini takes this one; the next can come here again
         except Exception as e:  # noqa: BLE001
             _rest_until = time.monotonic() + REST
             last.update(by="", error=_why(e), at=time.time())

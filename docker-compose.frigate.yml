@@ -41,7 +41,7 @@ services:
   # Ghost away from home (docs/AWAY.md): connects out to Cloudflare, no ports opened at home.
   # The tunnel's token lives in /opt/ghost/cloudflared.env (TUNNEL_TOKEN=…), never in this repository.
   cloudflared:
-    image: cloudflare/cloudflared:2026.11.2
+    image: cloudflare/cloudflared:2026.12.2
     container_name: cloudflared
     restart: unless-stopped
     network_mode: host                  # reaches Ghost at https://localhost:8781
