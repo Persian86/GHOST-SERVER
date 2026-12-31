@@ -99,8 +99,8 @@ def test_no_ai_is_offered_nobody_when_the_detector_sees_somebody(pc):
     assert "There is someone" in pc.sent[-1][1]["messages"][0]["content"]
 
 
-def run_once(monkeypatch, verdict, last=0.0):
-    w = watch(); w.last_alert = last; w.background = [0.0] * 3456 + [255.0] * 3456; said = []
+def run_once(monkeypatch, verdict, last=0.0, there=0.0):
+    w = watch(); w.last_alert = last; w.somebody_at = there; w.background = [0.0] * 3456 + [255.0] * 3456; said = []
     monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=12: (w.stop.set(), jpeg())[1])
     monkeypatch.setattr(watcher, "judge", lambda *a: verdict); monkeypatch.setattr(watcher, "alert", lambda w, s, j, urgent=False: said.append(s))
     watcher._run(w); return said
@@ -113,3 +113,5 @@ def test_a_visitor_the_ai_missed_is_still_announced(pc, monkeypatch):
     pc.near = True; assert run_once(monkeypatch, nothing)[0].endswith("Two adults in dark coats.")
     assert run_once(monkeypatch, nothing, time.time() - 120) == []               # the same visitor, still waiting
     assert run_once(monkeypatch, {"alert": True, "urgent": False, "summary": "A courier."}) == ["A courier."]
+    assert run_once(monkeypatch, nothing, time.time() - 900, time.time() - 60) == []        # gardening by the door for a quarter of an hour
+    assert run_once(monkeypatch, nothing, time.time() - 900, time.time() - 600)             # gone, and somebody new
