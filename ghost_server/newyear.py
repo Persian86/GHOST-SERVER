@@ -34,11 +34,18 @@ def can_show(did: str) -> bool:
     return hub.is_online(did) and "open_brushing" in {c.get("name") for c in hub.conns[did].capabilities}
 
 
+def bedroom(d: dict) -> bool:
+    """By its name, or because it runs the bedroom hub's own app, whatever it's called."""
+    from . import app_updates
+    seen = (store.get(app_updates.SEEN) or {}).get(d["id"]) or {}
+    return "bed" in d["name"].lower() or "bedroom" in str(seen.get("package") or "")
+
+
 def screens() -> list[dict]:
     """The tablets it opens on by itself: the ones named on the admin page, or all but the bedrooms."""
     named = [n.strip().lower() for n in str(store.get("newyear_screens") or "").split(",") if n.strip()]
     return [d for d in store.devices() if can_show(d["id"])
-            and (d["name"].strip().lower() in named if named else "bed" not in d["name"].lower())]
+            and (d["name"].strip().lower() in named if named else not bedroom(d))]
 
 
 def start(did: str, at: float) -> dict:

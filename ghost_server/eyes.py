@@ -1,8 +1,8 @@
 """Camera pictures described on this PC: a small free model (Qwen3-VL in Ollama) on the graphics card Frigate uses.
 
 Off until it's ticked on the admin page (docs/LOCAL_EYES.md). When on, it's asked first about the front door, in daylight only.
-At night, and for what Guard sees, Gemini is asked. If either can't answer, the next one is: this PC, Gemini, Claude. It never hears conversations and has no part in the
-child-safety checks.
+At night, and for what Guard sees, Gemini is asked. If either can't answer, the next one is: this PC, Gemini, Claude. It never
+hears conversations and has no part in the child-safety checks.
 """
 from __future__ import annotations
 

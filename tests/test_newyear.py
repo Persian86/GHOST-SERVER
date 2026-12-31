@@ -26,6 +26,13 @@ def env(tmp_path, monkeypatch):
 def link(e): return brushing._links[e.calls[-1][2]["path"].split("/")[-1]]
 
 
+def test_the_bedroom_hub_is_left_out_whatever_its_name(env, monkeypatch):
+    from ghost_server import app_updates
+    monkeypatch.setattr(newyear, "can_show", lambda d: True)
+    store.put(app_updates.SEEN, {"o": {"package": "com.adam.ghosthub.bedroom"}, "k": {"package": "com.adam.ghosttablet"}})
+    assert [d["id"] for d in newyear.screens()] == ["k"]
+
+
 def test_midnight_and_the_year(env):
     assert newyear.midnight() - env.now == 240 and newyear.year() == 2027
     assert newyear.year(env.now + 600) == 2027                       # asked for again just after midnight

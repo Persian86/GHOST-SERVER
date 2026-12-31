@@ -43,6 +43,7 @@ class Watch:
     background: list[float] | None = None
     last_look: float = 0.0
     last_alert: float = 0.0
+    somebody_at: float = 0.0          # when the detector last saw a person at the door (door watch only)
     recent: list[tuple[float, str]] = field(default_factory=list)   # (time, what was reported)
     looks: int = 0
     alerts: int = 0
@@ -184,9 +185,14 @@ def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
                             raise
                         from . import door
                         verdict = door.without_claude(w.cam, jpeg)
-                    if w.door and not verdict["alert"] and now - w.last_alert >= STILL_THERE:
+                    if w.door:
                         from . import door
-                        verdict = door.missed(w.cam, jpeg)
+                        there = door.somebody(jpeg)
+                        # somebody who has been out there all along isn't a new visitor
+                        if there and not verdict["alert"] and now - max(w.last_alert, w.somebody_at) >= STILL_THERE:
+                            verdict = door.missed(w.cam, jpeg)
+                        if there:
+                            w.somebody_at = now
                     if verdict["alert"] and verdict["summary"]:
                         alert(w, verdict["summary"], jpeg, urgent=verdict.get("urgent", False))
                 # the empty scene adapts slowly (fast when nothing's happening)
