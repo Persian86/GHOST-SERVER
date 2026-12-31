@@ -21,9 +21,11 @@ run() {
     # shellcheck disable=SC1090
     . "$ENV_FILE"
     install -d -m 700 "$STORE"
-    docker run --rm --env CF_DNS_API_TOKEN="$CF_DNS_API_TOKEN" -v "$STORE:/lego" "$IMAGE" \
+    export CF_DNS_API_TOKEN                  # by name below, so the token isn't in the process list
+    # /certs, not /lego: in this image /lego is the program itself
+    docker run --rm --env CF_DNS_API_TOKEN -v "$STORE:/certs" "$IMAGE" \
         run --accept-tos --email "$EMAIL" --dns cloudflare --dns.resolvers 1.1.1.1:53 \
-        --domains "$DOMAIN" --path /lego --renew-days 30
+        --domains "$DOMAIN" --path /certs --renew-days 30
     local crt="$STORE/certificates/$DOMAIN.crt" key="$STORE/certificates/$DOMAIN.key"
     [ -s "$crt" ] && [ -s "$key" ] || { echo "No certificate was made." >&2; exit 1; }
     # Written from inside the container as its own user, so nothing in /data can point root elsewhere.
@@ -36,7 +38,7 @@ run() {
     echo "The certificate for $DOMAIN is in place. Ghost picks it up by itself."
 }
 
-install_timer() {
+ask() {
     local domain email token
     read -rp "Passkey address (e.g. home.example.com): " domain
     read -rp "Email for Let's Encrypt: " email
@@ -46,6 +48,15 @@ install_timer() {
     [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "That isn't an API token." >&2; exit 1; }
     (umask 077 && printf 'DOMAIN=%s\nEMAIL=%s\nCF_DNS_API_TOKEN=%s\n' "$domain" "$email" "$token" > "$ENV_FILE")
     chmod 600 "$ENV_FILE"
+}
+
+install_timer() {
+    local again=n
+    if [ -s "$ENV_FILE" ]; then              # a second try needn't ask for everything again
+        read -rp "Use the address, email and token you entered before? [Y/n] " again
+        again=${again:-y}
+    fi
+    [[ "$again" =~ ^[Yy] ]] || ask
     run
     install -m 755 "$(readlink -f "$0")" /usr/local/sbin/ghost-passkey-cert
     cat > /etc/systemd/system/ghost-passkey-cert.service <<UNIT
@@ -70,7 +81,7 @@ WantedBy=timers.target
 UNIT
     systemctl daemon-reload
     systemctl enable --now ghost-passkey-cert.timer
-    echo "Done. Open https://$domain:8781"
+    echo "Done. Open https://$DOMAIN:8781"
 }
 
 case "${1:-}" in
