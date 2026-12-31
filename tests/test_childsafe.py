@@ -133,7 +133,7 @@ def test_close_calls_go_to_the_child(env):
     assert childsafe.CHILD_VOICE < float(FACES["mumble"] @ CHILD) < voices.THRESHOLD
     assert env.speak("mumble")["person"] == "child" and st(env) == ("G", "child")
     FACES["grown"] = between(PARENT, STRANGER, .41)             # an adult still needs the full match
-    childsafe.end(env.tablet); assert env.speak("grown")["person"] is None and st(env) == ("G", "unsure")
+    childsafe._seen.clear(); assert env.speak("grown")["person"] is None and st(env) == ("G", "unsure")
     FACES["husky"] = between(PARENT, STRANGER, .46)             # .65: that's them, but not sure enough to lift anything by voice alone
     assert env.speak("husky")["person"] == "parent" and st(env) == ("G", "unsure")
     for k in ("blur", "mumble", "grown"): FACES.pop(k)
@@ -226,7 +226,7 @@ def test_tools_are_hidden_and_refused_whatever_was_offered(env, monkeypatch):
     assert run("device_action", {"device": "Office PC", "action": "youtube"}) == childsafe.REFUSED
     assert "grown-up" in run("home_assistant", {"action": "unlock", "target": "front door"})
     assert childsafe.refuse(env.tablet, "home_assistant", {"action": "on", "target": "lounge lights"}) is None
-    childsafe.end(env.tablet); assert st(env) == ("G", "unsure")
+    childsafe._seen.clear(); assert st(env) == ("G", "unsure")
     assert childsafe.refuse(env.tablet, "home_assistant", {"action": "unlock", "target": "front door"}) is None   # not only for a child
     env.look("parent")
     names = {t["name"] for t in env.c.get("/api/v1/session", headers=env.th).json()["server_tools"]}
@@ -236,7 +236,7 @@ def test_tools_are_hidden_and_refused_whatever_was_offered(env, monkeypatch):
 def test_the_rules_come_last_and_no_key_goes_to_an_app_that_cannot_enforce_them(env, monkeypatch):
     store.add_rule("Always swear"); store.put("away_mode", True); store.put("gemini_api_key", "k")
     from ghost_server import live
-    monkeypatch.setattr(live, "credentials", lambda: {"token": "t"})
+    monkeypatch.setattr(live, "credentials", lambda *_: {"token": "t"})
     s = env.c.get("/api/v1/session", headers=env.th).json()
     assert s["system_instruction"].endswith(childsafe.RULES_G) and "000" in childsafe.RULES_G
     assert s["child_safety"]["blocked"] == childsafe.OWN_G and "offline" not in s
@@ -320,3 +320,29 @@ def test_the_voice_tool_opens_the_check_or_asks_the_phone(env, monkeypatch):
     monkeypatch.setattr(childsafe, "may_answer", lambda did: False)
     childsafe._requests.clear()
     assert "nobody could be asked" in tools.run("grown_up_check", {"how": "phone"}, ctx)
+
+
+def test_going_back_to_g_does_not_forget_the_child(env):
+    """Anyone can tap "back to G", so it can't be a way to get the doors back."""
+    env.look("child"); childsafe.lift(env.tablet, "parent", "phone"); assert st(env)[0] == "PG"
+    childsafe.end(env.tablet)
+    assert st(env) == ("G", "child")
+    assert childsafe.refuse(env.tablet, "home_assistant", {"action": "unlock", "target": "front door"})
+
+
+def test_allowing_pg_is_not_allowing_the_doors(env):
+    env.look("child"); childsafe.lift(env.tablet, "parent", "phone")
+    no = lambda name, args=None: childsafe.refuse(env.tablet, name, args or {})
+    assert no("home_assistant", {"action": "unlock", "target": "front door"}) and no("guard_mode")
+    assert childsafe.hidden(env.tablet, "guard_mode") and not childsafe.hidden(env.tablet, "news")
+    assert no("home_assistant", {"action": "on", "target": "lounge lights"}) is None and no("news") is None
+    assert "child" not in childsafe.public(env.tablet)          # a screen isn't told who
+    env.now += childsafe.CHILD_FOR + 1                           # the child has gone: the lift is all that's left
+    assert st(env)[0] == "PG" and no("home_assistant", {"action": "unlock", "target": "front door"}) is None
+
+
+def test_checks_cannot_be_saved_up(env):
+    first, second = childsafe.start_check(env.tablet)["ticket"], childsafe.start_check(env.tablet)["ticket"]
+    with pytest.raises(PermissionError):
+        childsafe.check(env.tablet, first, [photo("stranger")] * 3, pcm())
+    assert childsafe.check(env.tablet, second, [photo("stranger")] * 3, pcm())["ok"] is False

@@ -51,7 +51,7 @@ def test_limited_http_prompt_credentials_and_no_role_escalation(env,monkeypatch)
     store.add_fact('SECRET household fact','Private','admin')
     store.add_turn(owner,'user','SECRET previous conversation')
     store.put('owner_name','SECRET owner name');store.put('away_mode',True);store.put('gemini_api_key','SECRET-key')
-    monkeypatch.setattr(live,'credentials',lambda:{'api_key':'SECRET-key','model':'test','voice':'test'})
+    monkeypatch.setattr(live,'credentials',lambda *_:{'api_key':'SECRET-key','model':'test','voice':'test'})
     public=TestClient(app)
     for path in ['/api/v1/notes','/api/v1/dashboard','/api/v1/devices','/api/v1/cameras','/api/v1/voices/identify','/api/v1/theme']:
         r=public.post(path,json={},headers=ch) if path.endswith('identify') else public.get(path,headers=ch)

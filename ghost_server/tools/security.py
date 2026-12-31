@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from . import Ctx, tool
-from .. import cameras, store, watcher
+from .. import cameras, door, store, watcher
 from ..hub import find_device, hub
 
 
@@ -45,7 +45,8 @@ def show_camera(args: dict, ctx: Ctx) -> str:
     path = "/cam/" + cameras.issue(cams)
     title = cams[0].name if len(cams) == 1 else "Cameras"
     if "open_camera_view" in caps:
-        res = hub.call_sync(dev["id"], "open_camera_view", {"path": path, "title": title})
+        res = hub.call_sync(dev["id"], "open_camera_view", {"path": path, "title": title,
+                            "door": len(cams) == 1 and cams[0].id in {c.id for c in door.door_cameras()}})
     elif "open_link" in caps:
         res = hub.call_sync(dev["id"], "open_link", {"url": path})
     else:
@@ -126,18 +127,19 @@ def watch_camera(args: dict, ctx: Ctx) -> str:
 following the same person from camera to camera. 'guard mode on', 'turn on the security guard', 'stand guard',
 'guard mode off', 'is guard mode on?', 'who have you seen?'. It also turns on by itself when everyone leaves home
 (Home Assistant locations) and off again when someone comes back. The night guard turns it on every night for the
-chosen hours and cameras ('guard the outside every night from 11 till 6'). It also reports vehicles that pull up.""",
+chosen hours and cameras ('guard the outside every night from 11 till 6'). It also reports vehicles that pull up, and a parked car driving off.""",
       {"type": "OBJECT", "properties": {
           "action": {"type": "STRING", "description": "on | off | status | settings (only change the options below)"},
           "auto_away": {"type": "BOOLEAN", "description": "Optional: turn the 'on when everyone leaves' rule on or off"},
           "night": {"type": "BOOLEAN", "description": "Optional: turn the nightly guard on or off"},
           "night_start": {"type": "STRING", "description": "Optional: night guard start time, 24-hour HH:MM"},
           "night_end": {"type": "STRING", "description": "Optional: night guard end time, 24-hour HH:MM"},
-          "vehicles": {"type": "BOOLEAN", "description": "Optional: report vehicles that pull up, on or off"}},
+          "vehicles": {"type": "BOOLEAN", "description": "Optional: report vehicles that pull up, on or off"},
+          "leaving": {"type": "BOOLEAN", "description": "Optional: also with guard mode off, warn when a family car drives off and nobody's phone left with it"}},
        "required": ["action"]})
 def guard_mode(args: dict, ctx: Ctx) -> str:
     from .. import guard
-    changes = {k: args[k] for k in ("auto_away", "night", "night_start", "night_end", "vehicles")
+    changes = {k: args[k] for k in ("auto_away", "night", "night_start", "night_end", "vehicles", "leaving")
                if args.get(k) is not None}
     if changes:
         try:
@@ -160,7 +162,8 @@ def guard_mode(args: dict, ctx: Ctx) -> str:
     auto = "on" if s["auto_away"] else "off"
     night = f"every night {s['night_start']} to {s['night_end']}" if s["night"] else "off"
     rules = (f"Turning on by itself when everyone leaves: {auto}. Night guard: {night}. "
-             f"Vehicle alerts: {'on' if s['vehicles'] else 'off'}.")
+             f"Vehicle alerts: {'on' if s['vehicles'] else 'off'}. "
+             f"Family cars leaving are watched all day: {'yes' if s['vehicles'] and s['leaving'] else 'no'}.")
     if not st["on"]:
         return f"Guard mode is off. ({rules})"
     since = time.strftime("%I:%M %p", time.localtime(st["since"])).lstrip("0")

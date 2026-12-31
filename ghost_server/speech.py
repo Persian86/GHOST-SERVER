@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import threading
 import wave
 from collections import OrderedDict
@@ -20,12 +21,18 @@ from collections import OrderedDict
 from . import store
 
 MODEL_KEY = "gemini_tts_model"
-MODELS = ("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
 MAX_CHARS = 600
 CACHE = 40
 _cache: "OrderedDict[str, bytes]" = OrderedDict()
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
+
+
+def verbatim(model: str) -> bool:
+    """From 3.8 on, every word sent is read out: an instruction in front of the sentence would be spoken too."""
+    m = re.match(r"(?:models/)?gemini-(\d+)(?:\.(\d+))?", model)
+    return bool(m) and (int(m[1]), int(m[2] or 0)) >= (3, 8)
 
 
 def voice() -> str:
@@ -40,6 +47,15 @@ def wav(pcm: bytes, rate: int) -> bytes:
         w.setframerate(rate)
         w.writeframes(pcm)
     return out.getvalue()
+
+
+_last = {"model": ""}
+
+
+def try_out() -> str:
+    """Make a short sentence now and say which model did it."""
+    _gemini("This is Ghost's announcement voice.")
+    return _last["model"]
 
 
 def _gemini(text: str) -> bytes:
@@ -59,11 +75,12 @@ def _gemini(text: str) -> bytes:
         try:
             r = client.models.generate_content(
                 model=model, config=cfg,
-                contents="Say calmly: " + text)
+                contents=text if verbatim(model) else "Say calmly: " + text)
             part = r.candidates[0].content.parts[0].inline_data
         except Exception as e:  # noqa: BLE001 — a retired or unavailable model: try the next one
             err = e
             continue
+        _last["model"] = model
         data = bytes(part.data)
         if data[:4] == b"RIFF":
             return data

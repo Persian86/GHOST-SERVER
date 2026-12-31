@@ -67,7 +67,6 @@ THEMES: dict[str, dict] = {
 }
 HOLIDAYS = ["halloween", "christmas", "easter", "valentines", "new_year", "lunar_new_year", "st_patricks",
             "nowruz", "anzac", "mothers_day", "fathers_day", "birthday"]
-SEASONS = ["summer", "autumn", "winter", "spring"]
 LUNAR_NEW_YEAR = {2026: (2, 17), 2027: (2, 6), 2028: (1, 26), 2029: (2, 13), 2030: (2, 3), 2031: (1, 23),
                   2032: (2, 11), 2033: (1, 31), 2034: (2, 19), 2035: (2, 8)}
 

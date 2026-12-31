@@ -18,6 +18,13 @@ Turn it on in the admin page: **People & family → Child safety**.
 and four seconds of voice. The face and the voice must both match the same approved adult. If they don't, the owner's phone gets
 Approve / Reject, which needs the phone's own fingerprint or PIN. Every attempt is in the security log.
 
+**Alerts about what a child says.** With child safety on, Ghost checks what's said to him when a child is there, and sends your phone an
+alert for: hurting themselves, someone hurting them, bullying, being unhappy, drugs, alcohol, sex, weapons, how to hurt someone, violence,
+swearing and anything else above G. A word list on the server answers at once; Claude then reads the line and the few before it, to find what
+words can't show and to leave out what only sounds bad (a game, a story). When Ghost isn't sure who is talking, only the serious kinds are passed on and
+the alert says so. Alerts wait until the phone is connected. What was said is locked, shown only on that phone and the admin page, and deleted with old
+conversations. It hears what is said *to Ghost*, not the room, and it can miss things: it's a help, not a replacement for talking.
+
 **Where faces and voices are kept.** Photos and recordings are never saved. The prints made from them are locked in Ghost's
 database with a key that stays on this server and is left out of backups. No screen, app or page can read them out.
 

@@ -12,7 +12,7 @@ import time
 from . import store
 
 ROLES = ("owner", "adult", "child", "guest")
-PUBLIC_TOOLS = {"weather", "news", "think_deeply", "fires_near_me", "toothbrush_mode"}
+PUBLIC_TOOLS = {"weather", "news", "think_deeply", "fires_near_me", "toothbrush_mode", "new_year_countdown"}
 HOUSEHOLD_TOOLS = {"where_is"}          # every household member (children too), never guests
 PUBLIC_ROUTES = {("GET", "/api/v1/session"), ("GET", "/api/v1/key"),
                  ("POST", "/api/v1/key/rotate"),

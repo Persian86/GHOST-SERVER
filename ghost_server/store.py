@@ -64,6 +64,8 @@ def init(path: Path | None = None) -> None:
         for col, ddl in _DEVICE_COLUMNS.items():
             if col not in have:                     # older databases: devices already paired stay approved
                 con.execute(f"ALTER TABLE devices ADD COLUMN {col} {ddl}")
+        if "level" not in {r[1] for r in con.execute("PRAGMA table_info(turns)")}:
+            con.execute("ALTER TABLE turns ADD COLUMN level TEXT DEFAULT ''")      # what child safety allowed when it was said (recall.py)
         con.commit()
 
 
@@ -103,6 +105,8 @@ def x(sql: str, args: tuple = ()) -> int:
 DEFAULTS: dict[str, Any] = {
     "handoff_enabled": False,
     "child_safety": False,      # G rated unless a known adult is here (childsafe.py)
+    "learn_mistakes": True,     # write down what Ghost gets wrong, for Claude to suggest improvements when asked (learn.py)
+    "child_watch": True,        # with child safety on: tell the parent's phone what a child says that they'd want to know (childwatch.py)
     "child_alert_phone": "",    # the phone that gets Approve / Reject (empty = the owner's phones)
     "household_access": False,  # opt-in; admin assigns device access ceilings
     "owner_name": "",
@@ -116,13 +120,22 @@ DEFAULTS: dict[str, Any] = {
     "google_maps_key": "",                 # Maps JavaScript API key for the live family map (optional)
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
+    "local_eyes": False,                   # camera pictures described by a model on this PC (eyes.py)
+    "local_eyes_night": False,             # after dark too; otherwise Gemini has the nights
+    "local_eyes_model": "qwen3-vl:4b-instruct",
+    "newyear_auto": True,                  # the midnight countdown opens by itself on New Year's Eve (newyear.py)
+    "newyear_screens": "",                 # tablets it opens on; empty = all but the bedrooms
+    "gemini_live_try": "",                 # devices already on live.NEW while the rest stay on the model above
     "gemini_voice": "Fenrir",
+    "gemini_backup": True,                 # Gemini answers when Claude can't (spare.py), camera pictures included
     "share_gemini_key": False,          # fallback when ephemeral tokens fail
     "away_mode": False,
     # phone presence automations: plain-English instructions Ghost carries out (Claude + server tools)
     "camera_webrtc_enabled": False,
     "camera_go2rtc_url": "http://127.0.0.1:1984",
     "camera_direct_streams": "",
+    "camera_names_seen": {},
+    "camera_aliases": {},               # names cameras had before (camera_links.py), so saved choices still find them
     "camera_main_streams": "",
     "rtsp_cameras": "",                 # extra cameras / NVR channels: one "Name = rtsp://user:pass@ip:554/…" per line
     "tablet_entities": "",              # Ghost Hub tiles: Home Assistant entity ids (empty = pick automatically)
@@ -152,6 +165,7 @@ DEFAULTS: dict[str, Any] = {
     "marquee_app_url": "",                                    # optional address reachable by tablets
     "marquee_key": "",
     "calendars": "",
+    "recall_hours": 24,                                     # how long Ghost carries on a conversation; each line is forgotten this long after it was said (recall.py)
     "conversation_days": 90,                                # older conversations are deleted; 0 = keep them all
     "local_commands": True,                                 # simple commands without the AI (and without the internet)
     "whisper_url": "", "piper_url": "",                     # speech on the AI PC; blank = this machine (10300 / 10200)
@@ -171,6 +185,7 @@ DEFAULTS: dict[str, Any] = {
     "theme_effects": True,                                  # falling bats / snow / hearts on the screens
     "theme_hemisphere": "south",                            # south (Australia) | north — for the seasons
     "theme_birthdays": "",                                  # "Alex 14/03, Jane 2/7"
+    "battery_ignore": "",                                   # batteries never to warn about: names or entity ids, comma-separated
     # front door (door.py)
     "door_cameras": "",                                     # camera name(s) that see the front door
     "door_bell_entities": "",                               # HA entities that change when the bell is pressed
@@ -259,10 +274,6 @@ def redeem_pair_code(code: str, name: str, kind: str, info: dict | None = None) 
     from . import access
     access.initial(device_id)
     return device_id, key
-
-
-def pair_code_exists(code: str) -> bool:
-    return bool(q("SELECT 1 FROM pair_codes WHERE code = ? AND expires > ?", (str(code).strip(), time.time())))
 
 
 def device_by_key(key: str) -> sqlite3.Row | None:
@@ -417,8 +428,16 @@ def prune_turns(now: float | None = None) -> int:
 # ── turns & events ───────────────────────────────────────────────────────────
 def add_turn(device_id: str, role: str, text: str) -> None:
     if text and text.strip():
-        x("INSERT INTO turns (device_id, role, text, at) VALUES (?,?,?,?)",
-          (device_id, role[:12], text[:4000], time.time()))
+        from . import childwatch, crosstalk, recall
+        if crosstalk.is_echo(device_id, role[:12], text):      # it heard another Ghost, not a person
+            childwatch.heard(device_id, role, text)            # still looked at: safety never depends on this guess
+            crosstalk.hush(device_id)
+            return
+        x("INSERT INTO turns (device_id, role, text, at, level) VALUES (?,?,?,?,?)",
+          (device_id, role[:12], text[:4000], time.time(), recall.level_now(device_id)))
+        childwatch.heard(device_id, role, text)
+        from . import learn
+        learn.heard(device_id, role, text)
 
 
 def recent_turns(limit: int = 20, device_id: str | None = None) -> list[dict]:

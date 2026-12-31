@@ -40,10 +40,10 @@ class Watch:
     look_for: str
     notify: list[str]            # device ids to tell
     started_by: str
-    started_at: float = field(default_factory=time.time)
     background: list[float] | None = None
     last_look: float = 0.0
     last_alert: float = 0.0
+    somebody_at: float = 0.0          # when the detector last saw a person at the door (door watch only)
     recent: list[tuple[float, str]] = field(default_factory=list)   # (time, what was reported)
     looks: int = 0
     alerts: int = 0
@@ -85,7 +85,8 @@ def blend(bg: list[float], cur: list[float], rate: float = 0.08) -> list[float]:
 
 # ── the smart part: is it worth telling anyone? ──────────────────────────────
 def judge(w: Watch, jpeg: bytes) -> dict:
-    """Claude looks at the frame. Returns {"alert": bool, "summary": str}."""
+    """An AI looks at the frame. Returns {"alert": bool, "summary": str}."""
+    from . import eyes
     from .tools.brain import claude
     earlier = "; ".join(f"{time.strftime('%I:%M %p', time.localtime(t))}: {s}" for t, s in w.recent[-4:]) or "nothing yet"
     focus = w.look_for or "people, vehicles arriving or leaving, deliveries/parcels, animals, anything unusual"
@@ -98,10 +99,15 @@ def judge(w: Watch, jpeg: bytes) -> dict:
               "'Someone's at the front door — looks like a courier with a parcel.'\"}\n"
               "Set urgent to true ONLY for real danger: fire or smoke, someone forcing or climbing in a door or window, "
               "a break-in, someone hurt or collapsed, or a stranger trying doors at night. Deliveries and visitors are not urgent.")
-    img = base64.b64encode(jpeg).decode()
-    text, _ = claude(fast=False).complete([{"role": "user", "content": [
-        {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]}], max_tokens=200)
+    if w.door:                      # the one that's always on; watches you ask for keep the better model
+        simple = (f"This picture is from a front-door camera. The household wants to know about: {focus}. Already reported: {earlier}.\n"
+                  "Set alert to true only if a person, a vehicle or a parcel like that is clearly in the picture and hasn't been reported already. "
+                  "Set urgent to true only for fire, smoke, a break-in or somebody hurt. In summary, say in one short sentence what you can clearly see. "
+                  'Answer with JSON: {"alert": true or false, "urgent": true or false, "summary": "..."}')
+        text = eyes.look(jpeg, prompt, 200, fast=False, simple=simple, good=eyes.usable)
+    else:
+        text, _ = claude(fast=False).complete([{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}]}], max_tokens=200)
     m = re.search(r"\{.*\}", text or "", re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
@@ -151,6 +157,9 @@ def alert(w: Watch, summary: str, jpeg: bytes, urgent: bool = False) -> None:
             hub.call_sync(dev_id, "open_camera_view", {"path": live_path, "title": w.cam.name}, timeout=8)
 
 
+STILL_THERE = 300            # somebody announced this recently may well be the same visitor, still at the door
+
+
 # ── the loop ─────────────────────────────────────────────────────────────────
 def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
     fails = 0
@@ -169,7 +178,21 @@ def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
                 if busy and now - w.last_look >= LOOK_COOLDOWN and now - w.last_alert >= ALERT_COOLDOWN:
                     w.last_look = now
                     w.looks += 1
-                    verdict = judge(w, jpeg)
+                    try:
+                        verdict = judge(w, jpeg)
+                    except Exception:  # noqa: BLE001 — no credit, no key, no internet
+                        if not w.door:
+                            raise
+                        from . import door
+                        verdict = door.without_claude(w.cam, jpeg)
+                    if w.door:
+                        from . import door
+                        there = door.somebody(jpeg)
+                        # somebody who has been out there all along isn't a new visitor
+                        if there and not verdict["alert"] and now - max(w.last_alert, w.somebody_at) >= STILL_THERE:
+                            verdict = door.missed(w.cam, jpeg)
+                        if there:
+                            w.somebody_at = now
                     if verdict["alert"] and verdict["summary"]:
                         alert(w, verdict["summary"], jpeg, urgent=verdict.get("urgent", False))
                 # the empty scene adapts slowly (fast when nothing's happening)

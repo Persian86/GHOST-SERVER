@@ -33,6 +33,7 @@ class Cam:
     source: str      # "ha" | "rtsp"
     url: str = ""    # rtsp only
     area: str = ""   # the Home Assistant room it's in ("Garden"), so "show the garden" finds it
+    aka: frozenset = frozenset()   # everything it answers to, as key()s: its name, its entity, names it had before
 
 
 # ── the camera list ──────────────────────────────────────────────────────────
@@ -118,14 +119,73 @@ def _areas() -> dict[str, str]:
     return {e.strip(): a.strip() for e, _, a in (l.partition("|") for l in text.splitlines()) if e.strip()}
 
 
-def all_cameras() -> list[Cam]:
-    cams = ha_cameras() + rtsp_cameras()
-    known = {_slug(value) for cam in cams for value in (cam.id, cam.name)}
-    for cam in rtsp_cameras("camera_direct_streams"):
-        if _slug(cam.name) not in known:
-            cams.append(cam)
-            known.add(_slug(cam.name))
+SEEN = "camera_names_seen"             # {entity: [key(name) it has had]}, so what was saved under an old name still finds it
+ALIASES = "camera_aliases"             # {key(old name): new name}, from renaming one on the admin page
+
+
+def key(text: str) -> str:
+    """A camera's name without the parts that come and go: "FRONT GATE", "Frontgate Fluent" and camera.front_gate_fluent are one."""
+    text = _STREAM_WORDS.sub("", re.sub(r"^(camera\.|rtsp:)", "", str(text or "").strip().lower()).replace("_", " ").replace("-", " "))
+    words = re.findall(r"[a-z0-9]+", text)
+    return "".join(w for w in words if w not in ("camera", "cam")) or "".join(words)
+
+
+def is_entity(name: str) -> bool:
+    """A Home Assistant id ("camera.front_gate") means that one camera and no other, whatever anything is called."""
+    return str(name or "").strip().lower().startswith("camera.")
+
+
+def _remember_names(cams: list[Cam]) -> dict:
+    had = store.get(SEEN)
+    had = {k: list(v) for k, v in had.items()} if isinstance(had, dict) else {}
+    changed = False
+    for c in cams:
+        if c.source == "ha" and key(c.name) not in had.get(c.id, []):
+            had[c.id] = (had.get(c.id, []) + [key(c.name)])[-6:]
+            changed = True
+    if changed:
+        store.put(SEEN, had)
+    return had
+
+
+def link_names(cams: list[Cam]) -> list[Cam]:
+    """Works out what each camera answers to. A camera's own name always wins over another one's entity or old name:
+    Home Assistant keeps the first entity id for good, however often Reolink renames the camera."""
+    owner: dict[str, Cam] = {}
+    for c in cams:
+        owner.setdefault(key(c.name), c)
+    for c in cams:
+        owner.setdefault(key(c.id), c)
+    had = _remember_names(cams)
+    for c in cams:
+        for old in had.get(c.id, []):
+            owner.setdefault(old, c)
+    aliases = store.get(ALIASES)
+    for old, new in (aliases if isinstance(aliases, dict) else {}).items():
+        if key(new) in owner:
+            owner.setdefault(old, owner[key(new)])
+    for c in cams:
+        c.aka = frozenset(k for k, v in owner.items() if v is c)
     return cams
+
+
+def same(cam: Cam, name: str) -> bool:
+    """Is this what somebody (or a saved setting) means by that name?"""
+    text = str(name or "").strip().lower()
+    if is_entity(text):
+        return text == cam.id.lower()
+    return bool(text) and (text in (cam.name.lower(), cam.id.lower()) or key(text) in (getattr(cam, "aka", None) or {key(cam.name), key(cam.id)}))
+
+
+def all_cameras() -> list[Cam]:
+    cams = link_names(ha_cameras() + rtsp_cameras())
+    known = {k for c in cams for k in c.aka} | {key(c.name) for c in cams}
+    ids = {c.id.lower() for c in cams}
+    for cam in rtsp_cameras("camera_direct_streams"):
+        if cam.name.lower() not in ids if is_entity(cam.name) else key(cam.name) not in known:
+            cams.append(cam)
+            known.add(key(cam.name))
+    return link_names(cams)
 
 
 def find(name: str, cams: list[Cam] | None = None) -> list[Cam]:
@@ -134,6 +194,10 @@ def find(name: str, cams: list[Cam] | None = None) -> list[Cam]:
     n = re.sub(r"[^a-z0-9 ]", " ", str(name or "").lower()).strip()
     if not n or n in ("all", "all cameras", "cameras", "everything", "security", "the cameras"):
         return cams
+    said = key(re.sub(r"^((show|me|the|my) )+", "", n))
+    exact = [c for c in cams if key(c.name) == said]
+    if exact:                                    # its own name: not every camera whose entity or room is like it
+        return exact
     words = [w for w in n.split() if len(w) > 1 and w not in ("the", "camera", "cameras", "cam", "feed", "my", "in", "on",
                                                                "at", "of", "room", "show", "me")]
     squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())

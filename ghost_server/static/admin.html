@@ -238,6 +238,8 @@
           <label>Night guard cameras (comma-separated; empty = the same cameras as Guard mode). Outdoor cameras only is best: family walking around inside at night can't always be recognised.</label>
           <input id="guardNightCams" placeholder="e.g. Driveway, Backyard, Front door">
           <label><input type="checkbox" id="guardVehicles" style="width:auto" onchange="guard({settings:{vehicles:this.checked}})"> Report vehicles that pull up and stop (not ones already parked, not passing traffic)</label>
+          <label><input type="checkbox" id="guardLeaving" style="width:auto" onchange="guard({settings:{leaving:this.checked}})"> All day, also with Guard off: warn when a family car drives off and nobody's phone left with it</label>
+          <div class="muted">Takes up to 5 minutes, so phones can say they've left. Everyone who drives needs to be a person in Home Assistant with location on. Uses Frigate.</div>
           <label>Vehicle cameras (comma-separated; empty = every guard camera). Leave out cameras facing a busy street.</label>
           <input id="guardVehicleCams" placeholder="e.g. Driveway">
           <div class="row" style="margin-top:10px"><button class="b" onclick="saveGuardSchedule(this)">Save night guard &amp; vehicles</button></div>
@@ -246,6 +248,8 @@
           <label style="margin-top:14px">Alarm panel (the phone asks "Everyone's left. Turn the alarm on?" and Nebula shows its card). Empty = the first one called security.</label>
           <div class="row"><input id="alarmPanel" placeholder="alarm_control_panel.…"> <button class="b" onclick="alarmSave()">Save</button></div>
           <div class="status" id="alarmState"></div>
+          <label style="margin-top:14px">Phones that may turn the alarm off. The phone asks for a fingerprint, face or PIN every time, and every phone is told who did it. Tablets never can.</label>
+          <div id="alarmPhones" class="status"></div>
         </div>
         <div class="card" id="frigateCard"><h3>Frigate (better camera detection)</h3>
           <div class="muted">Frigate runs beside Ghost on this PC and uses the graphics card. It does Guard mode's seeing: a much better detector, parked cars it knows aren't arriving, the family's faces (trained on Frigate's own page) and number plates. If Frigate stops, Guard watches the cameras by itself again.</div>
@@ -265,9 +269,12 @@
           <label>Gemini API key (stays on the server)</label><input data-k="gemini_api_key" type="password">
           <label>Live model</label><input data-k="gemini_live_model">
           <label>Voice</label><input data-k="gemini_voice">
+          <label><input type="checkbox" data-k="gemini_backup" style="width:auto"> Answer when Claude can't (no credit, or it's down): describing visitors, Guard and child-safety checks. Camera pictures then go to Google</label>
           <label><input type="checkbox" data-k="share_gemini_key" style="width:auto"> Share the key if session tokens fail</label>
           <label><input type="checkbox" data-k="away_mode" style="width:auto"> Away mode: phones &amp; tablets keep working when they can't reach the server (they keep a copy of this key)</label>
-          <div class="row" style="margin-top:10px"><button class="b" onclick="test('gemini', this)">Test</button></div>
+          <label>Try the new voice (gemini-3.8-live) on these devices first</label><input data-k="gemini_live_try" autocomplete="off" placeholder="e.g. Kitchen tablet">
+          <div class="muted">Device names, comma-separated. The others stay on the live model above. Clear it to go back.</div>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="test('gemini', this)">Test</button><button class="b" onclick="test('voice_new', this)">Test the new voice</button><button class="b" onclick="test('voice_now', this)">Test the one in use</button><button class="b" onclick="test('speech', this)">Test announcements</button><button class="b" onclick="newVoice(this)">Use the new voice everywhere</button></div>
           <div class="status"></div>
         </div>
         <div class="card" id="timingCard"><h3>How fast Ghost answers</h3>
@@ -291,6 +298,13 @@
           <textarea data-k="rtsp_cameras" rows="4" placeholder="Front gate = paste the camera stream URL here&#10;Backyard = paste another camera stream URL"></textarea>
           <div class="status">Use each camera's <b>sub-stream</b> if it has one — it's lighter and plenty for a tablet. Passwords stay on the server; devices only ever get a short-lived viewing link.</div>
           <hr>
+          <label>Direct video links: change a name, address or password</label>
+          <div class="muted">If a camera stopped after it or the router restarted, it may have a new address. Test, then put the new one in. If it refuses the password, type the new one once below: it goes in every link at that address. When you've finished, press “Send camera setup to Frigate” above.</div>
+          <div id="camLinks" style="margin-top:8px"></div>
+          <div id="camLogins"></div>
+          <div class="row" style="margin-top:10px"><button class="b" id="camTest" onclick="camLinksTest(this)">Test all links</button></div>
+          <div id="camLinkNote" class="status" role="status"></div>
+          <hr>
           <label><input type="checkbox" data-k="camera_webrtc_enabled" style="width:auto"> Direct Reolink / WebRTC playback</label>
           <div class="status">Install the private go2rtc camera relay first. Direct video uses the camera feed; the existing preview remains available if it cannot connect.</div>
           <label>Private camera relay address</label><input data-k="camera_go2rtc_url" placeholder="http://127.0.0.1:1984">
@@ -312,9 +326,22 @@
           <select data-k="door_announce"><option value="near">In the room you're in (motion sensors / where you last spoke)</option><option value="everywhere">In every room</option></select>
           <label><input type="checkbox" data-k="door_watch" style="width:auto"> Also tell me about visitors and deliveries when nobody presses the bell</label>
           <div class="status">Your phone and PC get it with the picture, the hub tablet pops up the live camera. Ask “who was at the door?” any time, or “test the doorbell”. A bell press always gets through Do Not Disturb.</div>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="doorCheck(this,false)">Check it</button><button class="b" onclick="doorCheck(this,true)">Test the doorbell (it's announced)</button><button class="b" onclick="doorCheck(this,false,true)">Say hello at the door</button></div>
+          <div id="doorSays" class="status" role="status"></div>
+          <div id="doorSteps"></div>
           <label>Call buttons: a press opens the camera on the tablets and Ghost says it (one per line: entity = camera = what to say)</label>
           <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.mia_caller = Mia Camera = Mia's calling from her room"></textarea>
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
+        </div>
+        <div class="card"><h3>Describe camera pictures on this PC</h3>
+          <div class="status">A small free AI on the AI PC's graphics card describes who's at the front door in daylight, so those pictures stay at home. After dark, and for what Guard sees, Gemini does it. If this PC is slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
+          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it for the front door in daylight</label>
+          <label><input type="checkbox" data-k="local_eyes_night" style="width:auto"> After dark too</label>
+          <label>Model</label><input data-k="local_eyes_model" autocomplete="off">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="eyesCompare(this)">Compare it with Gemini on the last visitors</button></div>
+          <div class="muted">Comparing sends those pictures to Gemini, or to Claude if Gemini can't answer.</div>
+          <div id="eyesSays" class="status" role="status"></div>
+          <div id="eyesRows"></div>
         </div>
         <div class="card"><h3>Meal planner</h3>
           <div class="status">Try: “plan dinners for the week”, “make Thursday tacos”, “what's for dinner?”, “put this week's dinners on the shopping list”, “how do I make tonight's dinner?”. Tonight's dinner shows on the kitchen tablet.</div>
@@ -345,7 +372,7 @@
           <label>Always let through — favourite people (comma separated)</label><input data-k="quiet_favourites" placeholder="Jane, Mia, Mum">
           <div class="status">The phone adds its starred contacts automatically — star someone in Contacts and their calls ring through too.</div>
           <label>Emergency words that break through (empty = the built-in list)</label><input data-k="quiet_words" placeholder="emergency, urgent, hospital, ambulance, accident, police, fire, help me, call me now, 000">
-          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" placeholder="Alex's phone, Office PC">
+          <label>My devices (names, comma separated — empty = every phone and PC)</label><input data-k="quiet_me_devices" autocomplete="off" placeholder="Alex's phone, Office PC">
           <label><input type="checkbox" data-k="safety_alerts" style="width:auto"> Safety alerts: smoke, CO, gas, water-leak and alarm sensors in Home Assistant are announced on every device, even in Do Not Disturb</label>
           <label><input type="checkbox" data-k="quiet_android_sync" style="width:auto"> Sync with the phone's own Do Not Disturb (starred contacts can still call)</label>
         </div>
@@ -385,6 +412,8 @@
           <div class="row" style="margin-top:10px"><label><input type="checkbox" id="healthOn"> Daily check at</label> <input type="time" id="healthTime" style="width:110px"> <label><input type="checkbox" id="healthWatch"> Message me when something drops out</label> <button class="b" onclick="healthSave(this)">Save</button> <button class="b" onclick="healthLoad(true)">Check now</button></div>
           <div id="healthList" style="margin-top:8px"></div>
           <div class="status" id="healthStatus"></div>
+          <label>Never warn about these batteries (names, comma-separated)</label><input data-k="battery_ignore" placeholder="e.g. Old tablet">
+          <div class="muted">For devices you no longer use. Type the name as it shows in the warning, without the percentage.</div>
         <div class="card" id="wateringCard"><h3>Garden watering</h3>
           <div class="muted">Water the garden on a schedule with the irrigation timer. Each run turns itself off after its minutes. You can also say "water the garden every morning at 6 for 20 minutes".</div>
           <div id="wateringList" style="margin-top:8px"></div>
@@ -476,7 +505,8 @@
     <section data-tab="Memory">
       <div class="grid">
         <div class="card"><h3>Conversations</h3>
-          <label>Delete conversations after (days)</label><input data-k="conversation_days" type="number" min="0" max="3650">
+          <label>Ghost remembers a conversation for (hours, 0 = not at all)</label><input data-k="recall_hours" type="number" min="0" max="168">
+          <label>Delete saved conversations after (days)</label><input data-k="conversation_days" type="number" min="0" max="3650">
           <div class="muted" style="margin-top:6px">0 keeps them all; otherwise at least 7. Deleting can't be undone. Things Ghost was asked to remember, rules and reminders are kept.</div>
         </div>
         <div class="card"><h3>Add a fact</h3>
@@ -521,6 +551,14 @@
         <table id="people"></table>
       </div>
 
+      <h2>New Year countdown</h2>
+      <div class="card"><h3>Counting down with Ghost</h3>
+        <div class="muted">Opens on the tablets at 11:55 pm on New Year's Eve, with fireworks at midnight. It stays silent in quiet mode. For an early one, say "Hey Ghost, do the New Year countdown now".</div>
+        <label><input type="checkbox" data-k="newyear_auto" style="width:auto"> Open by itself on New Year's Eve</label>
+        <label>Tablets, comma-separated (empty = all but the bedrooms)</label><input data-k="newyear_screens" autocomplete="off">
+        <div class="row" style="margin-top:10px"><button class="b" onclick="test('newyear', this)">Show a one-minute countdown now</button></div>
+        <div class="status" role="status"></div>
+      </div>
       <h2>Toothbrush mode</h2>
       <div class="card"><h3>Toothbrush songs</h3>
         <div class="muted">Say "Hey Ghost, toothbrush mode" or tap Toothbrush on a tablet. Each time, one of these songs plays at random. They are cut to exactly two minutes and stay on this server. With none here, Ghost plays his own tune.</div>
@@ -544,6 +582,22 @@
         <label>Phone that gets Approve / Reject when a check fails</label>
         <select id="csPhone" onchange="childSave({alert_phone:this.value})"></select>
         <div id="csStatus" class="status" role="status"></div>
+        <h3 style="margin-top:14px">Alerts about what a child says</h3>
+        <label><input type="checkbox" style="width:auto" id="cw_on" onchange="watchSet(this.checked)"> Tell that phone when a child seems unhappy or asks about something that isn't for children</label>
+        <div class="muted">Hurting themselves, someone hurting them, bullying, drugs, alcohol, sex, weapons, how to hurt someone, violence and swearing. A word list checks at once on this server; Claude then reads the line to find what words alone can't, such as being sad. It needs child safety on and the child marked above. It hears what is said to Ghost, not the whole room. It can miss things or get one wrong.</div>
+        <div id="cwNote" class="status" role="status"></div>
+        <button class="b" onclick="watchTest()">Send a test alert</button>
+        <div id="cwItems" style="margin-top:10px"></div>
+      </div>
+
+      <h2>Learning from mistakes</h2>
+      <div class="card">
+        <label><input type="checkbox" style="width:auto" id="lm_on" onchange="learnSet(this.checked)"> Ghost writes down what he gets wrong</label>
+        <div class="muted">When you correct him, have to ask again, or something breaks. It stays locked on this server for 60 days. What a child says is never written down, nor anything said while Ghost isn't sure a grown-up is there. Nothing is sent until you press Ask Claude, and nothing changes until you accept it. Phone numbers, emails, links and codes are taken out first; names and what was said are not.</div>
+        <div class="row" style="margin-top:10px"><button class="b p" id="lmAsk" onclick="learnAsk(this)">Ask Claude</button><button class="b" onclick="learnCopy()">Copy report</button><button class="b" onclick="learnForget()">Delete the list</button></div>
+        <div id="lmNote" class="status" role="status"></div>
+        <h3 style="margin-top:14px">Claude suggests</h3><div id="lmLessons"></div>
+        <h3 style="margin-top:14px">Written down</h3><div id="lmItems"></div>
       </div>
 
       <h2>Personal replies &amp; vocabulary</h2>
@@ -793,8 +847,22 @@ function awayDraw(r) {
     : "Not set up yet.";
 }
 function alarmDraw(r) {
+  alarmPhonesDraw(r.off_phones);
   if (document.activeElement !== $("#alarmPanel")) $("#alarmPanel").value = r.panel || "";
   $("#alarmState").textContent = r.state ? `${r.name || "Alarm"}: ${String(r.state).replace(/_/g, " ")} · ${r.home ?? "?"} of ${(r.people || []).length} home` : "";
+}
+function alarmPhonesDraw(list) {
+  const box = $("#alarmPhones"); if (!list) return;
+  box.textContent = list.length ? "" : "No Ghost phones are paired yet.";
+  for (const p of list) {
+    const row = document.createElement("label"), tick = document.createElement("input");
+    tick.type = "checkbox"; tick.style.width = "auto"; tick.checked = p.allowed; tick.onchange = () => alarmPhone(p.id, tick);
+    row.append(tick, " " + p.name); box.append(row);
+  }
+}
+async function alarmPhone(id, tick) {
+  try { alarmPhonesDraw((await api("/admin/api/alarm", {method: "POST", body: JSON.stringify({off_phone: id, allowed: tick.checked})})).off_phones); }
+  catch (e) { tick.checked = !tick.checked; $("#alarmState").textContent = e.message; }
 }
 async function alarmLoad() { try { alarmDraw(await api("/admin/api/alarm", {passive: true})); } catch (e) {} }
 async function alarmSave() {
@@ -1454,6 +1522,7 @@ async function guard(change) {
   $("#guardAuto").checked = !!gs.auto_away;
   $("#guardNight").checked = !!gs.night;
   $("#guardVehicles").checked = !!gs.vehicles;
+  $("#guardLeaving").checked = !!gs.leaving;
   if (gs.night_start) $("#guardNightStart").value = gs.night_start;
   if (gs.night_end) $("#guardNightEnd").value = gs.night_end;
   $("#guardNightCams").value = (gs.night_cameras || []).join(", ");
@@ -1494,6 +1563,9 @@ async function brushAdd(input) {
 const CS_WHY = {child: "a child is here", unsure: "not sure who's there", adult: "a known adult is here", personal: "someone's own device", lifted: "allowed by a grown-up", off: "off"};
 async function drawChild() {
   csData = await api("/admin/api/childsafe");
+  api("/admin/api/childwatch").then(drawWatch).catch(() => {});
+  api("/admin/api/mistakes").then(drawLearn).catch(() => {});
+  api("/admin/api/camera-links").then(r => camLinksDraw(r)).catch(() => {});
   $("#cs_on").checked = csData.on;
   const kids = csData.people.filter(p => p.level === "child"), able = csData.people.filter(p => p.approver && p.face && p.voice);
   $("#csWarn").textContent = !csData.on ? "" : [kids.length ? "" : "Nobody is marked as a child yet.", able.length ? "" : "Nobody can allow PG by face and voice yet, so every request goes to your phone."].filter(Boolean).join(" ");
@@ -1506,6 +1578,124 @@ async function drawChild() {
     <td>${d.why === "lifted" ? `<button class="b" onclick="childSave({end:'${d.id}'})">Back to G</button>` : ""}</td></tr>`).join("");
   const phones = csData.devices.filter(d => d.kind === "phone");
   $("#csPhone").innerHTML = `<option value="">All of the owner's phones</option>` + phones.map(d => `<option value="${d.id}" ${d.id === csData.alert_phone ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+}
+function camLinksDraw(r) {
+  const box = $("#camLinks"); box.textContent = r.links.length ? "" : "No direct links are saved."; camLoginsDraw(r.links);
+  for (const l of r.links) {
+    const row = document.createElement("div"), name = document.createElement("input"), host = document.createElement("input"), save = document.createElement("button"), says = document.createElement("div");
+    row.style.margin = "0 0 12px"; const line = document.createElement("div"); line.className = "row";
+    name.value = l.name; name.setAttribute("aria-label", "Name of " + l.name); host.value = l.hosts.join(", "); host.setAttribute("aria-label", "Address of " + l.name);
+    name.style.flex = host.style.flex = "1"; name.style.minWidth = host.style.minWidth = "130px"; save.className = "b"; save.textContent = "Save";
+    save.onclick = async () => {
+      const body = {name: l.name}; if (name.value.trim() !== l.name) body.new_name = name.value; if (host.value.trim() !== l.hosts.join(", ")) body.new_host = host.value;
+      if (!body.new_name && !body.new_host) return;
+      try { camLinksDraw(await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify(body)})); $("#camLinkNote").textContent = "Saved."; } catch (e) { $("#camLinkNote").textContent = e.message; }
+    };
+    const why = r.trouble && r.trouble[l.name]; says.className = "status " + (r.trouble ? why ? "bad" : "ok" : "");
+    says.textContent = (r.trouble ? why ? "No picture. " + why + " " : "Working. " : "") + (l.camera ? "Belongs to " + l.camera : "Not matched to a Home Assistant camera, so it shows as its own camera");
+    line.append(name, host, save); row.append(line, says); box.append(row);
+  }
+}
+function camLoginsDraw(links) {
+  const box = $("#camLogins"), count = {}; box.textContent = "";
+  for (const l of links) for (const h of l.hosts) count[h] = (count[h] || 0) + 1;
+  for (const [host, n] of Object.entries(count)) {
+    const title = document.createElement("div"), line = document.createElement("div"), user = document.createElement("input"), pass = document.createElement("input"), save = document.createElement("button");
+    title.className = "muted"; title.style.marginTop = "10px"; title.textContent = `New password for ${host} (${n} camera${n > 1 ? "s" : ""})`; line.className = "row";
+    user.placeholder = "User name (empty keeps it)"; user.autocomplete = "off"; user.setAttribute("aria-label", "User name for " + host);
+    pass.type = "password"; pass.placeholder = "New password"; pass.autocomplete = "new-password"; pass.setAttribute("aria-label", "New password for " + host);
+    user.style.flex = pass.style.flex = "1"; user.style.minWidth = pass.style.minWidth = "130px"; save.className = "b"; save.textContent = "Try and save";
+    save.onclick = async () => {
+      if (!pass.value) { $("#camLinkNote").textContent = "Type the password."; return; }
+      save.disabled = true; $("#camLinkNote").textContent = "Trying it on one camera…";
+      try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({login: host, password: pass.value, user: user.value})}); pass.value = ""; camLinksDraw(r); await camLinksTest($("#camTest")); }
+      catch (e) { $("#camLinkNote").textContent = e.message; }
+      save.disabled = false;
+    };
+    line.append(user, pass, save); box.append(title, line);
+  }
+}
+async function eyesCompare(btn) {
+  btn.disabled = true; $("#eyesSays").textContent = "Looking at up to three pictures…"; $("#eyesRows").innerHTML = "";
+  try {
+    const r = await api("/admin/api/eyes/compare", {method: "POST"});
+    $("#eyesSays").textContent = "";
+    $("#eyesRows").innerHTML = r.rows.map(x => `<div style="margin:10px 0"><b>${new Date(x.at * 1000).toLocaleString()}</b>${/^\/files\/[\w-]+$/.test(x.picture) ? `<img src="${x.picture}" alt="The visitor picture" style="display:block;width:100%;max-width:360px;border-radius:12px;margin:6px 0">` : ""}<div>Recognised: ${x.names.length ? esc(x.names.join(", ")) : "nobody in this picture. A real visitor gets several looks."}</div><div>This PC (${x.here_seconds} s): ${esc(x.here)}</div><div>Gemini or Claude (${x.cloud_seconds} s): ${esc(x.cloud)}</div></div>`).join("");
+  } catch (e) { $("#eyesSays").textContent = e.message; }
+  btn.disabled = false;
+}
+async function doorCheck(btn, test, speak) {
+  btn.disabled = true; $("#doorSays").textContent = test ? "Ringing…" : speak ? "Speaking…" : "Checking…";
+  try {
+    const r = await api("/admin/api/door", test || speak ? {method: "POST", body: JSON.stringify(speak ? {speak: true} : {test: true})} : {}), bad = r.steps.filter(s => !s.ok).length;
+    $("#doorSays").textContent = r.said ? "Ghost said: " + r.said : r.spoke ? "Ghost is saying hello through the doorbell now. Can you hear it outside?" : bad ? bad + " to look at." : "Ready.";
+    $("#doorSteps").innerHTML = r.steps.map(s => `<div class="status ${s.ok ? "ok" : "bad"}"><b>${esc(s.name)}:</b> ${esc(s.detail)}</div>`).join("")
+      + r.recent.map(h => `<div class="muted">${new Date(h.at * 1000).toLocaleString()}: ${esc(h.summary)}</div>`).join("");
+  } catch (e) { $("#doorSays").textContent = e.message; }
+  btn.disabled = false;
+}
+async function newVoice(btn) {
+  btn.disabled = true;
+  try { await api("/admin/api/settings", {method: "PUT", body: JSON.stringify({gemini_live_model: "gemini-3.8-live", gemini_live_try: ""})}); location.reload(); }
+  catch (e) { alert(e.message); btn.disabled = false; }
+}
+async function camLinksTest(btn) {
+  btn.disabled = true; $("#camLinkNote").textContent = "Testing. This can take half a minute…";
+  try { const r = await api("/admin/api/camera-links", {method: "POST", body: JSON.stringify({check: true})}); camLinksDraw(r); const bad = Object.values(r.trouble).filter(x => x).length, still = Object.keys(r.frigate).filter(n => !r.frigate[n]);
+    $("#camLinkNote").textContent = (bad ? bad + " sent no picture." : "All working.") + (still.length ? " Frigate is getting nothing from " + still.join(", ") + "." : ""); }
+  catch (e) { $("#camLinkNote").textContent = e.message; }
+  btn.disabled = false;
+}
+let lmReport = "";
+function drawLearn(m) {
+  lmReport = m.report; $("#lm_on").checked = m.on;
+  const fresh = m.mistakes.filter(i => !i.sent).length;
+  $("#lmAsk").disabled = !fresh; $("#lmAsk").textContent = fresh ? `Ask Claude about ${fresh} new` : "Ask Claude";
+  const open = m.lessons.filter(l => l.state === "new");
+  $("#lmLessons").innerHTML = open.map(l => `<div class="row" style="margin:10px 0;align-items:flex-start"><div style="flex:1"><b>${esc(l.title)}</b> <span class="muted">${l.kind === "lesson" ? "Ghost can learn this now" : "needs the app changed"}</span>
+    <div>${esc(l.kind === "lesson" ? l.text : l.what)}</div><div class="muted">${esc(l.kind === "lesson" ? l.why : l.fix)}</div></div>
+    <button class="b p" onclick="learnAnswer(${l.id},true)">${l.kind === "lesson" ? "Teach him" : "Passed on"}</button><button class="b" onclick="learnAnswer(${l.id},false)">Dismiss</button></div>`).join("") || "<div class='muted'>Nothing waiting.</div>";
+  $("#lmItems").innerHTML = m.mistakes.slice(0, 20).map(i => `<div style="margin:8px 0"><b>${esc(i.label)}</b> <span class="muted">${esc(i.device)} · ${new Date(i.at * 1000).toLocaleString()}${i.times > 1 ? ` · ${i.times} times` : ""}${i.sent ? " · sent to Claude" : ""}</span>
+    ${[["Wanted", i.wanted], ["Ghost did", i.did], ["Said", i.said], ["Tool", i.tool]].filter(x => x[1]).map(x => `<div>${x[0]}: ${esc(x[1])}</div>`).join("")}</div>`).join("") || "<div class='muted'>Nothing so far.</div>";
+}
+function learnSay(text, ok) { $("#lmNote").textContent = text; $("#lmNote").className = "status " + (ok ? "ok" : "bad"); }
+async function learnSet(on) { await secSet("learn_mistakes", on); drawLearn(await api("/admin/api/mistakes")); }
+async function learnSend(body) { const r = await api("/admin/api/mistakes", {method: "POST", body: JSON.stringify(body)}); drawLearn(r); return r; }
+async function learnAsk(btn) {
+  btn.disabled = true; learnSay("Claude is reading them…", true);
+  try { const r = (await learnSend({review: true})).reviewed; learnSay(`Claude read ${r.sent}: ${r.lessons} for Ghost to learn, ${r.problems} for the app.`, true); }
+  catch (e) { btn.disabled = false; learnSay(e.message, false); }
+}
+async function learnAnswer(id, accept) { try { await learnSend({lesson: id, accept}); } catch (e) { learnSay(e.message, false); } }
+async function learnForget() {
+  if (!confirm("Delete everything written down? Suggestions stay.")) return;
+  try { await learnSend({forget: true}); } catch (e) { learnSay(e.message, false); }
+}
+async function learnCopy() {
+  if (!lmReport) { learnSay("There's nothing to report.", true); return; }
+  try { await navigator.clipboard.writeText(lmReport); learnSay("Copied. Read it before you share it: it can have names and things people said.", true); }
+  catch (e) { prompt("Copy this:", lmReport); }
+}
+function drawWatch(w) {
+  $("#cw_on").checked = w.on;
+  $("#cwNote").textContent = w.on && !w.active ? "Waiting for child safety to be switched on." : w.active && w.smart === false ? "Claude didn't answer last time, so only the word list is working. Check the Claude key and credit." : "";
+  $("#cwNote").className = "status bad";
+  $("#cwItems").innerHTML = w.items.map(c => `<div class="row" style="margin:8px 0;align-items:flex-start"><div style="flex:1"><b>${esc(c.title)}</b>${c.sure ? "" : ' <span class="muted">(not sure who it was)</span>'}
+    <div>${c.words ? `“${esc(c.words)}”` : "<span class='muted'>These words can't be opened on this machine.</span>"}</div><div class="muted">About ${esc(c.about)} · ${esc(c.device)} · ${new Date(c.at * 1000).toLocaleString()}</div></div>
+    <button class="b" onclick="watchDelete(${c.id})">Delete</button></div>`).join("") || "<div class='muted'>Nothing so far.</div>";
+}
+async function watchSet(on) {
+  if (!on && !confirm("Stop these alerts? Nothing a child says will be passed on.")) { drawChild(); return; }
+  await secSet("child_watch", on); await drawChild();
+}
+async function watchTest() {
+  try { const r = await api("/admin/api/childwatch", {method: "POST", body: JSON.stringify({test: true})}); drawWatch(r);
+        $("#cwNote").textContent = r.sent ? "Sent. Check the phone." : "The phone isn't connected right now. The alert will arrive when it is."; $("#cwNote").className = "status " + (r.sent ? "ok" : "bad"); }
+  catch (e) { $("#cwNote").textContent = e.message; }
+}
+async function watchDelete(id) {
+  if (!confirm("Delete this for good?")) return;
+  drawWatch(await api("/admin/api/childwatch", {method: "POST", body: JSON.stringify({delete: id})}));
 }
 async function childSave(body) {
   const st = $("#csStatus");

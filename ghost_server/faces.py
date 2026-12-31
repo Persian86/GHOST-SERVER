@@ -113,17 +113,19 @@ engine = Engine()
 # ─────────────────────────────────────────────────────────────────────────────
 #  People and their prints
 # ─────────────────────────────────────────────────────────────────────────────
-_ready = False
+_ready: bool | str = False         # the database the tables were made in: a restore switches it
 _cache: dict | None = None          # {"ids": [person ids], "names": {...}, "mat": ndarray}
 _presence: dict[str, dict] = {}      # device id → {"names", "guests", "at"}
 _greeted: dict[tuple[str, str], float] = {}
+_voices: dict[str, tuple[str, float]] = {}      # device id → (name, when) of the last voice that was matched
+VOICE_FOR = 120         # a matched voice says who is talking for two minutes
 
 
 def _schema() -> None:
     global _ready
-    if not _ready:
+    if _ready != str(store._db_path):
         store._con().executescript(SCHEMA)
-        _ready = True
+        _ready = str(store._db_path)
 
 
 def _invalidate() -> None:
@@ -299,6 +301,11 @@ def identify(image: str | bytes, device: dict) -> dict:
     return out
 
 
+def names_in(jpeg: bytes) -> list[str]:
+    """Who is in this picture, and nothing else: an old picture mustn't count as somebody being here now."""
+    return list(dict.fromkeys(m[0] for _, feat in engine.faces(jpeg)[:6] if (m := name_for(feat))))
+
+
 def _part_of_day() -> str:
     from .quiet import _local
     h = _local().hour
@@ -319,19 +326,50 @@ def presence_text(device_id: str) -> str:
         names = " and ".join(p["names"])
         extra = f", plus {p['guests']} person you don't recognise" if p["guests"] else ""
         return (f"[WHO IS HERE]\nThis device's camera recognises {names}{extra}. Address them by name "
-                f"naturally (not in every sentence). Recognition can be wrong; if they say otherwise, believe them.")
+                f"naturally (not in every sentence). Recognition can be wrong; if they say otherwise, believe them. " + ASKED)
     return ("[WHO IS HERE]\nThis device's camera sees someone but hasn't matched the face yet. Don't share anything "
-            "personal about the household. If they ask who they are or say you should know them, call who_is_here, "
-            "which has the newest answer; the picture itself can't tell you.")
+            "personal about the household. " + ASKED)
+
+
+ASKED = ("If they ask who they are, who you're talking to or whether you know them, ALWAYS call who_is_here: it scans their face "
+         "there and then. Never use look for that and never say the picture is blurry, because a picture can't tell you who "
+         "somebody is. You do have a memory: what you know about the household is in these instructions.")
+
+
+def ready() -> bool:
+    """Is there anybody Visual ID could recognise?"""
+    return bool(store.get("faces_enabled")) and bool(_prints()["ids"])
+
+
+def heard_voice(device_id: str, name: str) -> None:
+    _voices[str(device_id).split("~", 1)[0]] = (name, time.time())
+
+
+def scan(device_id: str) -> None:
+    """Have the tablet take a careful look now, unless it has just recognised somebody. Its answer arrives through identify()."""
+    from .hub import hub
+    p = here(device_id, 4)
+    c = hub.conns.get(device_id)
+    if (p and p["names"]) or c is None or "scan_face" not in {x.get("name") for x in c.capabilities}:
+        return
+    got = hub.call_sync(device_id, "scan_face", {}, timeout=7)
+    p = _presence.get(device_id)
+    if "no face" in str(got.get("result") or "") and p and time.time() - p["at"] > 20:
+        _presence.pop(device_id, None)          # whoever that was has gone
 
 
 def who_now(device_id: str) -> str:
     """In words, for "who am I?" and "do you know who I am?"."""
     p = here(device_id)
+    name, at = _voices.get(device_id, ("", 0.0))
+    voice = name if time.time() - at < VOICE_FOR else ""
+    if voice and not (p and p["names"]):
+        return f"The voice sounds like {voice}. The camera hasn't matched the face, so say it's by their voice and that you think it's them."
     if not _prints()["ids"]:
         return "Nobody has been set up in Visual ID yet, so faces can't be recognised."
     if not p:
-        return "This device's camera hasn't had a clear look at a face in the last few minutes."
+        return ("Visual ID looked just now and didn't find a face. Ask them to stand in front of the tablet, facing it, and ask again. "
+                "Don't say a picture was blurry.")
     if p["names"]:
         more = f", with {p['guests']} other face not recognised" if p["guests"] else ""
         return f"In front of this device now: {' and '.join(p['names'])}{more}."

@@ -17,13 +17,13 @@ Where it's said:
 """
 from __future__ import annotations
 
-import base64
 import re
 import threading
 import time
 
-from . import cameras, store
+from . import cameras, eyes, store
 
+RANG = 45                   # s — after a press, the same visitor isn't announced a second time for walking up
 BELL_COOLDOWN = 20          # s — a held / double press is one ring
 RECENT_ROOM_FOR = 20 * 60   # s — "the room you last talked to Ghost in" counts for this long
 LOOK_FOR = ("people arriving at or standing at the front door, a courier or delivery, a parcel being left "
@@ -75,20 +75,75 @@ def known_faces(jpeg: bytes, cam: cameras.Cam) -> list[str]:
         return []
 
 
+LOOK_AGAIN = 3.5         # seconds to wait for a better look at a face, when somebody is there but isn't recognised
+
+
+def _closer(cam: cameras.Cam, like: bytes) -> bytes:
+    """The door now: Frigate's sharper picture if it has this camera, else the usual one."""
+    from . import frigate
+    return frigate.latest(cam, like) or cameras.snapshot(cam, timeout=3)
+
+
+def recognise(jpeg: bytes, cam: cameras.Cam, wait: float = LOOK_AGAIN) -> tuple[list[str], bytes]:
+    """(names, the picture they were recognised in). One picture often catches somebody looking down or away, so
+    while a person is there Ghost keeps looking for a few seconds."""
+    names = known_faces(jpeg, cam)
+    if names or not jpeg or wait <= 0 or not store.get("faces_enabled") or not _has_people() or not somebody(jpeg):
+        return names, jpeg
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            pic = _closer(cam, jpeg)
+        except Exception:  # noqa: BLE001 — the camera missed a beat
+            pic = b""
+        if pic and (names := known_faces(pic, cam)):
+            return names, pic
+        time.sleep(.4)
+    return [], jpeg
+
+
+# Ghost's own detector has seen somebody, so no AI is offered "there's nobody": given that way out, they take it.
+SOMEBODY = ("There is someone at the front door in this picture, perhaps very close to the camera or at its edge. In one short spoken sentence, "
+            "describe them: how many people, adult or child, the clothes you can see and anything they carry. "
+            "Say only what you can clearly see. Never guess names. Reply with the sentence only.")
+# For the small model on this PC: no examples, because it tends to repeat them
+VISITOR_SIMPLE = ("Look at this picture from a front-door camera. In one short sentence, say who is at the door: how many people, adult or child, "
+                  "the clothes you can see and anything they carry. Say only what you can clearly see. If there is no person, "
+                  "answer: I can't see anyone. Never guess names. Answer with the sentence only.")
+
+
+def somebody(jpeg: bytes) -> bool:
+    """Ghost's own person detector: is anybody close to the door?"""
+    import io
+
+    from PIL import Image
+
+    from . import guard
+    try:
+        tall = Image.open(io.BytesIO(jpeg)).height
+        return any(p["box"][3] >= NEAR * tall for p in guard.engine.people(jpeg))
+    except Exception:  # noqa: BLE001 — no detector: the AI decides, as before
+        return False
+
+
+def visitor_prompts(jpeg: bytes, cam: cameras.Cam) -> tuple[str, str]:
+    """What to ask about this picture: (Gemini or Claude, the model on this PC)."""
+    if somebody(jpeg):
+        return SOMEBODY, SOMEBODY
+    return (f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
+            "In ONE short spoken sentence for the household, say who is at the door, e.g. "
+            "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
+            "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
+            "Never guess names. Reply with the sentence only."), VISITOR_SIMPLE
+
+
 def describe_visitor(jpeg: bytes, cam: cameras.Cam) -> str:
     """One short spoken sentence about who's at the door, or '' if Claude isn't available."""
     if not jpeg:
         return ""
     try:
-        from .tools.brain import claude
-        img = base64.b64encode(jpeg).decode()
-        text, _ = claude(fast=True).complete([{"role": "user", "content": [
-            {"type": "text", "text": f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
-                                     "In ONE short spoken sentence for the household, say who is at the door, e.g. "
-                                     "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
-                                     "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
-                                     "Never guess names. Reply with the sentence only."},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]}], max_tokens=80)
+        prompt, simple = visitor_prompts(jpeg, cam)
+        text = eyes.look(jpeg, prompt, 80, simple=simple)
         return (text or "").strip().strip('"')[:200]
     except Exception:  # noqa: BLE001
         return ""
@@ -151,18 +206,34 @@ def deliver(text: str, cam: cameras.Cam, jpeg: bytes = b"", urgent: bool = False
             caps = {x.get("name") for x in c.capabilities}
             if c.kind == "tablet" and "open_camera_view" in caps and (urgent or not quiet.device_quiet("tablet")):
                 live_path = live_path or "/cam/" + cameras.issue([cam])
-                hub.call_sync(c.device_id, "open_camera_view", {"path": live_path, "title": cam.name}, timeout=8)
+                hub.call_sync(c.device_id, "open_camera_view", {"path": live_path, "title": cam.name, "door": True}, timeout=8)
     return sent
+
+
+def _ring_first(cam: cameras.Cam) -> None:
+    """Tell the tablets at once: working out who it is can take many seconds, and one by the door opens the picture straight
+    away. Each is told on its own, so one that has dropped off the Wi-Fi can't hold up the others or the ring."""
+    from .hub import hub
+
+    def tell(did: str) -> None:
+        try:
+            hub.send_sync(did, {"type": "door_ring", "camera": cam.name, "at": time.time()})
+        except Exception:  # noqa: BLE001
+            pass
+    for c in hub.online():
+        if c.kind == "tablet":
+            threading.Thread(target=tell, args=(c.device_id,), name="Door ring", daemon=True).start()
 
 
 def ring(cam: cameras.Cam, source: str = "doorbell") -> str:
     """The doorbell was pressed (or "test the doorbell"): look, recognise, tell."""
+    _ring_first(cam)
     jpeg = b""
     try:
         jpeg = cameras.snapshot(cam, timeout=8)
     except Exception:  # noqa: BLE001
         pass
-    names = known_faces(jpeg, cam)
+    names, jpeg = recognise(jpeg, cam)
     where = place(cam)
     if names:
         text = f"{_names(names)} {'is' if len(names) == 1 else 'are'} at the {where}."
@@ -173,11 +244,37 @@ def ring(cam: cameras.Cam, source: str = "doorbell") -> str:
     return text
 
 
+NEAR = .4            # someone this tall in the picture is at the door, not passing on the street
+
+
+def without_claude(cam: cameras.Cam, jpeg: bytes) -> dict:
+    """No AI can look (no credit, no internet), so Ghost's own detector does: is somebody close to the door?
+    It can't describe them, but Visual ID can still name them."""
+    near = somebody(jpeg)
+    return {"alert": near, "urgent": False, "summary": f"Someone's at the {place(cam)}." if near else ""}
+
+
+def missed(cam: cameras.Cam, jpeg: bytes) -> dict:
+    """The AI saw nothing worth saying. If the detector sees somebody at the door, they're announced all the same."""
+    v = without_claude(cam, jpeg)
+    if v["alert"]:
+        seen = describe_visitor(jpeg, cam)
+        if seen and "can't see" not in seen.lower():
+            v["summary"] += " " + seen
+    return v
+
+
+def _just_rang() -> bool:
+    return time.time() - max(_last_ring.values(), default=0) < RANG
+
+
 def on_motion(w, summary: str, jpeg: bytes, urgent: bool) -> None:
     """The always-on door watch saw something worth saying (called from watcher.alert)."""
-    names = known_faces(jpeg, w.cam)
+    names, jpeg = recognise(jpeg, w.cam, 0 if urgent else LOOK_AGAIN)
     if names:
         summary = f"{_names(names)} {'is' if len(names) == 1 else 'are'} at the {place(w.cam)}."
+    if _just_rang() and not urgent:              # they pressed the bell meanwhile, and that has said it all
+        return
     kind = "delivery" if re.search(r"parcel|package|deliver|courier|box", summary, re.I) else "visitor"
     deliver(summary, w.cam, jpeg, urgent=urgent, kind=kind)
 
@@ -231,6 +328,8 @@ def sync_watch() -> list[str]:
     for cid, cam in want.items():
         if cid not in running:
             watcher.start(cam, 0, LOOK_FOR, [], "door", door=True)
+        elif running[cid].cam.name != cam.name:
+            running[cid].cam = cam                       # renamed while being watched: say the new name
     return [c.name for c in want.values()]
 
 
@@ -264,6 +363,69 @@ def history(limit: int = 8) -> list[dict]:
     return [{"at": e["at"], "camera": e["data"].get("camera", ""), "summary": e["data"].get("summary", ""),
              "picture": e["data"].get("picture", ""), "kind": e["data"].get("door", "")}
             for e in store.recent_events(60, "camera_alert") if e["data"].get("door")][:limit]
+
+
+def check() -> dict:
+    """Would somebody at the door be announced? {steps: [{name, ok, detail}], recent}."""
+    from . import quiet, watcher
+    from .hub import hub
+    steps = []
+
+    def add(name: str, ok: bool, detail: str) -> None:
+        steps.append({"name": name, "ok": ok, "detail": detail})
+    cams = door_cameras()
+    if not cams:
+        add("Camera", False, "No front-door camera is set, or it's offline.")
+    else:
+        try:
+            add("Camera", len(cameras.snapshot(cams[0], timeout=12)) > 500, f"{cams[0].name} sends a picture.")
+        except Exception:  # noqa: BLE001
+            add("Camera", False, f"{cams[0].name} sent no picture.")
+    bells = bell_entities()
+    for e in bells:
+        st = _bell_state.get(e)
+        add("Doorbell button", st not in (None, "", "unknown", "unavailable"),
+            "Ready." if st not in (None, "", "unknown", "unavailable") else f"Home Assistant isn't reporting {e}.")
+    if not bells:
+        add("Doorbell button", False, "No button is set.")
+    w = next((w for w in list(watcher.WATCHES.values()) if w.door), None)
+    if not store.get("door_watch"):
+        add("Watching for visitors", False, "Off: only a press of the bell is announced.")
+    elif not w:
+        add("Watching for visitors", False, "Not running. It starts again within half a minute once the camera answers.")
+    else:
+        add("Watching for visitors", not w.error, "The camera isn't answering." if w.error else
+            f"Watching. Looked closer {w.looks} times and announced {w.alerts} since Ghost last started.")
+    online = hub.online()
+    told = [c.name for c in online if c.kind == "tablet" or quiet.is_mine(c.kind, c.name)]
+    add("Who is told", bool(told), ", ".join(told) or "No tablet or phone is connected.")
+    add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
+        "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
+    from . import claude, spare
+    if eyes.on() and not eyes.its_turn():
+        add("Describing visitors", True, ("Gemini" if spare.ready() else "Claude") + ", because it's dark. This PC does it in daylight.")
+    elif eyes.on():
+        add("Describing visitors", not eyes.last["error"], f"{eyes.last['error']} {'Gemini' if spare.ready() else 'Claude'} describes them for now."
+            if eyes.last["error"] else "On this PC, by " + eyes.model() + ".")
+    elif store.get("door_watch") and claude.status().get("out_of_credit"):
+        add("Describing visitors", spare.ready(), "Claude's credit has run out, so Gemini describes them for now." if spare.ready()
+            else "Claude's credit has run out. People are still announced, but not described.")
+    from . import door_talk, reolink_talk
+    if cams and door_talk.ready(cams[0]):
+        t = reolink_talk.last
+        add("Talking at the door", not t["error"], f"The last try didn't work ({t['error']})." if t["error"] else
+            f"The last message reached the doorbell ({t['taken']} of {t['sent']} pieces taken)." if t["at"] else "Not used since Ghost last started.")
+    house, me = quiet.state("house"), quiet.state("me")
+    add("Do Not Disturb", not house["active"], f"House quiet mode is on {house['until_text']}, so only a press of the bell is heard."
+        if house["active"] else f"Yours is on {me['until_text']}: your own devices stay quiet." if me["active"] else "Off.")
+    if store.get("faces_enabled"):
+        who = [r["name"] for r in store.q("SELECT name FROM people ORDER BY name")] if _has_people() else []
+        add("Who Ghost knows by face", bool(who), ", ".join(who) or "Nobody yet, so visitors are only described.")
+    return {"steps": steps, "recent": [{k: h[k] for k in ("at", "camera", "summary", "kind")} for h in history(5)]}
+
+
+def _has_people() -> bool:
+    return bool(store.q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'"))
 
 
 def status() -> dict:

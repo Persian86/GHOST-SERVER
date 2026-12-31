@@ -155,8 +155,13 @@ def is_mine(kind: str, name: str = "") -> bool:
     page (Do Not Disturb → "My devices"), or — if none are named — every phone and PC."""
     mine = [m.lower() for m in _split(store.get("quiet_me_devices"))]
     if mine and name:
-        n = name.lower()
-        return any(m == n or m in n for m in mine)
+        hit = lambda n: any(m == n or m in n for m in mine)
+        if hit(name.lower()):
+            return True
+        # a list that names no device at all (a typo, or a browser filling in a phone number) counts as empty:
+        # otherwise nobody's phone would get the security alerts
+        if any(hit(str(d["name"]).lower()) for d in store.q("SELECT name FROM devices WHERE revoked=0")):
+            return False
     return str(kind or "").lower() in PERSONAL_KINDS
 
 

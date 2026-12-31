@@ -44,4 +44,4 @@ function finale(c,out,t){for(const m of[41,53,60,65,69,72,77,81])tone(c,out,t,m+
 function pop(c,out,t){const g=env(c,out,t,.3,.003,.12),o=c.createOscillator();o.frequency.setValueAtTime(420,t);o.frequency.exponentialRampToValueAtTime(1500,t+.07);o.connect(g);o.start(t);o.stop(t+.14);tone(c,out,t+.05,96,.25,.06,'sine')}
 function tick(c,out,t,high){tone(c,out,t,high?84:72,high?.5:.18,.2,'triangle')}
 function mix(c){const g=c.createGain(),k=c.createDynamicsCompressor();k.threshold.value=-14;k.ratio.value=5;k.attack.value=.004;k.release.value=.16;g.connect(k).connect(c.destination);return g}
-return{BPM,BEAT,BAR,END,bar,finale,pop,tick,mix}})();
+return{BPM,BEAT,BAR,END,bar,finale,pop,tick,mix,tone,hiss}})();

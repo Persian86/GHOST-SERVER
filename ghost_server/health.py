@@ -66,10 +66,11 @@ def check_home_assistant(states: list | None, error: str) -> list[dict]:
                       "Check their power and Wi-Fi, or restart the Reolink hub." if cams else "",
                       [{"name": name(s), "ok": s.get("state") != "unavailable",
                         "detail": "not responding" if s.get("state") == "unavailable" else "working"} for s in every]))
+    from . import battery
     low = []
     for s in states:
         a = s.get("attributes") or {}
-        if a.get("device_class") != "battery" or not s["entity_id"].startswith("sensor."):
+        if a.get("device_class") != "battery" or not s["entity_id"].startswith("sensor.") or battery.ignored(s):
             continue
         try:
             level = float(s.get("state"))
@@ -180,6 +181,35 @@ def _ago(seconds: float) -> str:
     return f"{s // 86400} days"
 
 
+def check_eyes() -> list[dict]:
+    from . import eyes
+    if not eyes.on():
+        return []
+    err = eyes.last["error"]
+    return [_check("Camera pictures on this PC", not err, err or eyes.model(), "On the AI PC: sudo docker start ollama" if err else "")]
+
+
+def check_voice() -> list[dict]:
+    """Google retires voice models. Ghost moves on by himself, but it should be known."""
+    from . import live
+    if not live._usable_key():
+        return []
+    chosen = live._plain(store.get("gemini_live_model"))
+    if chosen in live._gone:
+        return [_check("Ghost's voice", False, f"Google has retired {chosen}, so Ghost now talks with {live.model_for()}.",
+                       "On the admin page, press \"Use the new voice everywhere\".")]
+    return [_check("Ghost's voice", True, chosen)]
+
+
+def check_quiet() -> list[dict]:
+    """House quiet mode switched on with no end is easy to forget, and it holds back everything but the doorbell and alarms."""
+    from . import quiet
+    if quiet.state("house")["until"] != -1:
+        return []
+    return [_check("Do Not Disturb", False, "House quiet mode is on until you turn it off, so visitors and messages aren't announced.",
+                   "Say \"turn off house quiet mode\".")]
+
+
 def run() -> list[dict]:
     """Every check, worst first."""
     from .hub import hub
@@ -192,7 +222,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
+           + check_quiet() + check_voice() + check_eyes() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 

@@ -54,13 +54,14 @@ def _schema() -> None:
 
 def _push(msg: dict) -> None:
     """Tell every device. Safe from worker threads and from the server's own event loop."""
+    from . import background
     from .hub import hub
     try:
         running = asyncio.get_running_loop()
     except RuntimeError:
         running = None
     if running is not None and running is hub.loop:
-        asyncio.ensure_future(hub.broadcast(msg))
+        background.go(hub.broadcast(msg))
     else:
         hub.broadcast_sync(msg)
 
@@ -145,17 +146,6 @@ def set_alarm(hhmm: str, label: str = "", days: str = "", device_id: str = "", r
                                              "running", hhmm, d, time.time()))
     _push(timers_snapshot())
     return {"id": tid, "ends_at": at, "days": d}
-
-
-def _find(match: str) -> list[dict]:
-    m = str(match or "").strip().lower()
-    live = timers()
-    if m in ("", "all", "everything", "every"):
-        return live
-    hits = [t for t in live if t["id"] == m or (t["label"] and (m in t["label"].lower() or t["label"].lower() in m))]
-    if not hits and m in ("timer", "the timer", "alarm", "the alarm"):
-        hits = [t for t in live if t["kind"] == m.replace("the ", "")]
-    return hits
 
 
 def stop(timer_id: str, timed_out: bool = False) -> bool:

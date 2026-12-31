@@ -82,8 +82,22 @@ def save_excluded(text: str) -> None:
     store.put(EXCLUDE, ", ".join(n.strip()[:60] for n in str(text or "").split(",") if n.strip())[:500])
 
 
+_now: dict = {"at": 0.0, "cams": []}
+
+
 def camera_names() -> dict[str, str]:
-    return dict(store.get(MAP) or {})
+    """{frigate camera: what Ghost calls it today}. The saved names are from the day the setup was sent; a camera renamed
+    since must come through under its new name, or Guard doesn't know it and drops everything Frigate sees there."""
+    saved = dict(store.get(MAP) or {})
+    if saved and time.time() - _now["at"] > 60:
+        _now["at"] = time.time()                       # first, so many events at once don't all ask Home Assistant
+        try:
+            _now["cams"] = cameras.all_cameras() or _now["cams"]
+        except Exception:  # noqa: BLE001 — Home Assistant is away: the names it had last still hold
+            pass
+    cams = _now["cams"]
+    return {f: next((c.name for c in cams if c.name == n), None) or next((c.name for c in cams if cameras.same(c, n)), n)
+            for f, n in saved.items()}
 
 
 # ── the camera setup Frigate runs from ──────────────────────────────────────
@@ -105,11 +119,11 @@ def managed(cams: list | None = None) -> dict:
     cams = cams if cams is not None else cameras.all_cameras()
     cfg_cams, names = {}, {}
     from . import homewatch
-    skip = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in excluded()}
+    skip = excluded()
     # cameras without a microphone (or ones you'd rather didn't listen): "Camera A, Camera B"
-    no_audio = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in str(store.get(NO_AUDIO) or "").split(",") if n.strip()}
+    no_audio = [n.strip() for n in str(store.get(NO_AUDIO) or "").split(",") if n.strip()]
     for cam in cams:
-        if re.sub(r"[^a-z0-9]", "", cam.name.lower()) in skip:
+        if any(cameras.same(cam, n) for n in skip):
             continue                                   # left out on purpose (an indoor or private camera)
         detect = camera_rtc.source(cam, "main") or camera_rtc.source(cam)
         if not detect or not detect.lower().startswith(("rtsp://", "rtsps://")):
@@ -118,7 +132,7 @@ def managed(cams: list | None = None) -> dict:
         while name in names and names[name] != cam.name:
             name += "_2"
         names[name] = cam.name
-        listen = re.sub(r"[^a-z0-9]", "", cam.name.lower()) not in no_audio
+        listen = not any(cameras.same(cam, n) for n in no_audio)
         cfg_cams[name] = {
             "ffmpeg": {"inputs": [{"path": for_frigate(detect), "roles": ["detect", "audio"] if listen else ["detect"]}]},
             "detect": {"enabled": True, "width": 1280, "height": 720, "fps": 5},
@@ -216,6 +230,32 @@ def snapshot(event_id: str, crop: bool = False) -> bytes:
         return b""
 
 
+def latest(cam, like: bytes = b"") -> bytes:
+    """Frigate's newest picture of this camera, or b"". It's sharper than Home Assistant's. Frigate may have squeezed it to
+    16:9, which spoils faces, so it gets the shape of [like] back."""
+    if not healthy() or not (name := next((n for n, shown in camera_names().items() if cameras.same(cam, shown)), "")):
+        return b""
+    try:
+        import io
+
+        from PIL import Image
+        with _http() as c:
+            r = c.get(f"/api/{name}/latest.jpg", params={"quality": 90}, timeout=3)
+        if r.status_code != 200 or r.content[:2] != b"\xff\xd8":
+            return b""
+        if not like:
+            return r.content
+        w, h = Image.open(io.BytesIO(like)).size
+        im = Image.open(io.BytesIO(r.content)).convert("RGB")
+        if abs(im.width / im.height - w / h) < .02:
+            return r.content
+        out = io.BytesIO()
+        im.resize((round(im.height * w / h), im.height)).save(out, "JPEG", quality=92)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return b""
+
+
 def zones(frigate_camera: str) -> list[str]:
     """Zones drawn for this camera on Frigate's page (cached for 5 minutes)."""
     now = time.time()
@@ -238,7 +278,7 @@ def healthy(now: float | None = None) -> bool:
 
 def covers(cam) -> bool:
     """Is Frigate watching this camera for Guard right now?"""
-    return healthy() and cam.name in camera_names().values()
+    return healthy() and any(cameras.same(cam, n) for n in camera_names().values())
 
 
 def on_event(handler) -> None:
@@ -302,6 +342,16 @@ def status() -> dict:
     return {"enabled": enabled(), "connected": healthy(), "error": "" if healthy() else _state["error"],
             "url": base_url(), "cameras": sorted(camera_names().values()), "plates": str(store.get(PLATES) or ""),
             "excluded": ", ".join(excluded()), "no_audio": str(store.get(NO_AUDIO) or "")}
+
+
+def frames() -> dict[str, float]:
+    """{camera: pictures a second Frigate is getting from it}. 0 = it's set up but nothing arrives."""
+    try:
+        with _http() as c:
+            got = c.get("/api/stats").json().get("cameras") or {}
+        return {shown: round(float((got.get(name) or {}).get("camera_fps") or 0), 1) for name, shown in camera_names().items()}
+    except Exception:  # noqa: BLE001 — Frigate isn't answering: status() says so
+        return {}
 
 
 def save_no_audio(text: str) -> None:

@@ -16,14 +16,14 @@ def _now() -> dt.datetime:
         return dt.datetime.now()
 
 
-def build(device: dict) -> str:
+def build(device: dict, earlier: bool = False) -> str:
     """The instruction for one session, with this device's child safety rules last so nothing comes after them."""
     from . import childsafe
     rules = childsafe.prompt_text(device.get("hub_id") or device.get("id", ""))
-    return _build(device) + ("\n\n" + rules if rules else "")
+    return _build(device, earlier) + ("\n\n" + rules if rules else "")
 
 
-def _build(device: dict) -> str:
+def _build(device: dict, earlier: bool = False) -> str:
     from . import access
     name = store.get("assistant_name") or "Ghost"
     if access.limited(device.get("hub_id") or device.get("id", "")):
@@ -47,7 +47,7 @@ def _build(device: dict) -> str:
         "[HOW YOU WORK]\n"
         "- Tools named in your list that belong to this device act on THIS device.\n"
         "- Server tools act on the household: shared memory (remember / recall), the smart home, Marquee, "
-        "documents, news, weather, bushfires & emergency warnings (fires_near_me), where family members are with a live map (where_is), calendar, and OTHER devices (list_devices, device_action, announce), Spotify on the Echo speakers and Alexa groups (speaker_music), "
+        "documents, news, weather, bushfires & emergency warnings (fires_near_me), where family members are with a live map (where_is), any other place on a map (show_place), calendar, and OTHER devices (list_devices, device_action, announce), Spotify on the Echo speakers and Alexa groups (speaker_music), "
         "what happened at home over the last few days — parcels, visitors, cars, pets, sounds (camera_history), "
         "Home Assistant automations made by asking (make_automation: read the plan back and save only after a yes) "
         "and the evening home summary (home_summary).\n"
@@ -56,6 +56,8 @@ def _build(device: dict) -> str:
         "- When the user tells you something lasting about themselves or the house, call remember.\n"
         "- Don't say you don't know when you could find out: for anything current or that you're unsure of "
         "(prices, scores, opening hours, recent events, facts about a place), call web_search and answer from it.\n"
+        "- When you get something wrong, or they say you did, put it right first, then call own_mistakes (action=note) with what they "
+        "wanted and what you did. Say sorry in a few words at most.\n"
         "- Never claim you did something a tool did not confirm. Keep spoken replies short and natural.",
         "[OTHER DEVICES]\n" + describe_devices(exclude=device.get("id", "")),
     ]
@@ -68,8 +70,10 @@ def _build(device: dict) -> str:
                         "household (or a guest) may be talking. Don't assume it's the owner unless they say so; "
                         "ask a name if it matters. Don't read out anyone's private messages, money or health "
                         "details here. Be friendly and brief; children may use it too.")
-    from .faces import presence_text
-    who = presence_text(device.get("id", ""))
+    from . import faces
+    who = faces.presence_text(device.get("id", ""))
+    if not who and device.get("kind") == "tablet" and faces.ready():
+        who = "[WHO IS HERE]\nThis tablet's camera hasn't matched a face yet. " + faces.ASKED
     if who:
         if device.get("kind") == "tablet" and "recognises" in who:
             who += (" On this shared tablet, being recognised counts as them telling you who they are, but still "
@@ -97,6 +101,11 @@ def _build(device: dict) -> str:
         pass
     if personal_line:
         parts.append(personal_line)
+    if earlier:
+        from . import recall
+        said = recall.prompt_text(device)
+        if said:
+            parts.append(said)
     return "\n\n".join(parts)
 
 

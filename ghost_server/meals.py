@@ -25,14 +25,14 @@ CREATE TABLE IF NOT EXISTS meals (
     added_by TEXT DEFAULT '', at REAL, shopped INTEGER DEFAULT 0);
 """
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-_ready = False
+_ready: bool | str = False         # the database the tables were made in: a restore switches it
 
 
 def _schema() -> None:
     global _ready
-    if not _ready:
+    if _ready != str(store._db_path):
         store._con().executescript(SCHEMA)
-        _ready = True
+        _ready = str(store._db_path)
 
 
 def today() -> dt.date:

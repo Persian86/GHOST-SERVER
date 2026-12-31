@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import store
+from . import background, store
 
 
 @dataclass
@@ -44,7 +44,7 @@ class Hub:
         old = self.conns.get(conn.device_id)
         self.conns[conn.device_id] = conn
         if old is not None and old.ws is not conn.ws:
-            asyncio.ensure_future(_close_quietly(old.ws))
+            background.go(_close_quietly(old.ws))
 
     def detach(self, device_id: str, ws: Any) -> None:
         c = self.conns.get(device_id)
@@ -133,7 +133,7 @@ class Hub:
             return fallback
         try:
             if asyncio.get_running_loop() is self.loop:
-                asyncio.ensure_future(make())
+                background.go(make())
                 return scheduled
         except RuntimeError:
             pass                                    # not on a loop thread: the normal case

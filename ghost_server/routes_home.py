@@ -12,7 +12,7 @@ from . import (chat, door, faces, household, live, local_commands, meals, pc_spe
                voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
-from . import access, childsafe
+from . import access, childsafe, childwatch
 from . import alarm as _alarm
 from . import away as _away
 
@@ -36,20 +36,34 @@ async def speech_get(text: str = "", dev: dict = Depends(device_auth)):
 @router.get("/api/v1/alarm")
 async def alarm_get(dev: dict = Depends(device_auth)):
     try:
-        return await asyncio.to_thread(_alarm.status)
+        s = await asyncio.to_thread(_alarm.status)
+        return {**s, "may_turn_off": _alarm.may_turn_off(dev["id"])}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
 
 
 @router.post("/api/v1/alarm/arm")
 async def alarm_arm(body: dict, dev: dict = Depends(device_auth)):
-    """{mode: away|home}: turn the alarm on. Phones can't turn it off from here."""
+    """{mode: away|home}: turn the alarm on."""
     try:
         return await asyncio.to_thread(_alarm.arm, str((body or {}).get("mode") or "away"), dev["name"])
     except ValueError as e:
         raise HTTPException(409, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).")
+
+
+@router.post("/api/v1/alarm/disarm")
+async def alarm_disarm(body: dict, dev: dict = Depends(device_auth)):
+    """{code?}: turn the alarm off. Only phones allowed on the admin page (alarm.may_turn_off)."""
+    try:
+        return await asyncio.to_thread(_alarm.disarm, dev["id"], dev["name"], str((body or {}).get("code") or ""))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't reach Home Assistant ({type(e).__name__}).") from None
 
 
 @router.get("/api/v1/security")
@@ -72,16 +86,20 @@ async def seen_today_link(dev: dict = Depends(device_auth)):
 
 @router.get("/admin/api/alarm")
 def admin_alarm_get(_: bool = Depends(admin_auth)):
-    return {"panel": store.get(_alarm.PANEL) or "", **_alarm.last()}
+    return {**_alarm.last(), "panel": store.get(_alarm.PANEL) or "", "off_phones": _alarm.off_phones()}
 
 
 @router.post("/admin/api/alarm")
 def admin_alarm_set(body: dict, _: bool = Depends(admin_auth)):
+    body = body or {}
     try:
-        _alarm.save_panel((body or {}).get("panel", ""))
+        if "panel" in body:
+            _alarm.save_panel(body["panel"])
+        if "off_phone" in body:
+            _alarm.set_off_phone(str(body["off_phone"]), body.get("allowed") is True)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"panel": store.get(_alarm.PANEL) or ""}
+    return {"panel": store.get(_alarm.PANEL) or "", "off_phones": _alarm.off_phones()}
 
 
 @router.get("/api/v1/away")
@@ -168,13 +186,15 @@ def key_rotate(request: Request, dev: dict = Depends(device_auth)):
 @router.get("/api/v1/session")
 async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
-    creds = await asyncio.to_thread(live.credentials)
+    creds = await asyncio.to_thread(live.credentials, d["name"])
+    # phones and tablets hand these on to Gemini as they are
+    ready = (lambda t: live.blocking(t, creds.get("model"))) if d["kind"] in ("phone", "tablet") else (lambda t: t)
     out = {
         "device": {"id": d["id"], "name": d["name"], "kind": d["kind"]},
         "assistant_name": store.get("assistant_name"),
         "owner_name": store.get("owner_name"),
-        "system_instruction": prompt.build(d),
-        "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])],
+        "system_instruction": prompt.build(d, earlier=True),
+        "server_tools": ready([t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])]),
         "child_safety": childsafe.public(d["id"]),
         "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
         "gemini": creds,
@@ -197,7 +217,7 @@ async def session(dev: dict = Depends(device_auth)):
     key = str(store.get("gemini_api_key") or "").strip()
     if not access.limited(d["id"]) and store.get("away_mode") and key \
             and d.get("kind") in ("phone", "tablet") and (childsafe.level(d["id"]) == "all" or childsafe.knows(d["id"])):
-        out["offline"] = {"api_key": key, "model": store.get("gemini_live_model"),
+        out["offline"] = {"api_key": key, "model": live.model_for(d["name"]),
                           "voice": store.get("gemini_voice")}
     return out
 
@@ -497,6 +517,12 @@ async def meals_shop(body: dict, dev: dict = Depends(device_auth)):
 _enrol_tickets: dict[str, tuple[str, float, str, list]] = {}      # device, until, name, prints this sitting
 
 
+@router.get("/api/v1/faces/now")
+def faces_now(dev: dict = Depends(device_auth)):
+    """In words: who is in front of this device, from its latest scan."""
+    return {"text": faces.who_now(dev["id"]) if faces.ready() else ""}
+
+
 @router.post("/api/v1/faces/enroll")
 async def faces_enroll(body: dict, request: Request, dev: dict = Depends(device_auth)):
     """Adding a person needs the admin password, so a visitor can't teach Ghost to call them you."""
@@ -594,6 +620,108 @@ def childsafe_decide(rid: str, body: dict, dev: dict = Depends(device_auth)):
         return childsafe.decide(rid, body["approve"], dev["name"])
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+@router.get("/api/v1/childsafe/concerns")
+def child_concerns(dev: dict = Depends(device_auth)):
+    """What a child said that a parent would want to know. Only for the phone that gets the alerts."""
+    if not childsafe.may_answer(dev["id"]):
+        raise HTTPException(403, "Only the owner's phone can see this")
+    return {"on": childwatch.on(), "items": childwatch.concerns()}
+
+
+@router.post("/api/v1/childsafe/concerns/{rid}/seen")
+def child_concern_seen(rid: int, dev: dict = Depends(device_auth)):
+    if not childsafe.may_answer(dev["id"]):
+        raise HTTPException(403, "Only the owner's phone can see this")
+    childwatch.seen(rid)
+    return {"ok": True}
+
+
+@router.get("/admin/api/door")
+def door_check(_: bool = Depends(admin_auth)):
+    return door.check()
+
+
+@router.post("/admin/api/door")
+def door_test(body: dict, _: bool = Depends(admin_auth)):
+    """{test: true} does what a press of the bell does: a picture, who it is, and saying it. {speak: true}: a hello through the doorbell."""
+    if body.get("speak") is True:
+        from . import door_talk
+        try:
+            door_talk.say("Hello. This is Ghost, testing the doorbell.")
+        except door_talk.DoorError as e:
+            raise HTTPException(409, str(e))
+        return {"spoke": True, **door.check()}
+    cams = door.door_cameras()
+    if body.get("test") is not True or not cams:
+        raise HTTPException(400, "Set the camera that sees the front door first.")
+    return {"said": door.ring(cams[0], source="test"), **door.check()}
+
+
+@router.get("/admin/api/camera-links")
+def camera_links_get(_: bool = Depends(admin_auth)):
+    from . import camera_links
+    return {"links": camera_links.links()}
+
+
+@router.post("/admin/api/camera-links")
+async def camera_links_set(body: dict, _: bool = Depends(admin_auth)):
+    """{name, new_name?, new_host?} changes one; {login: host, password, user?} changes every link there; {check: true} tests them all."""
+    from . import camera_links, frigate
+    try:
+        if body.get("check") is True:
+            return {"links": await asyncio.to_thread(camera_links.links), "trouble": await asyncio.to_thread(camera_links.check),
+                    "frigate": await asyncio.to_thread(frigate.frames)}
+        if body.get("login"):
+            await asyncio.to_thread(camera_links.new_login, str(body["login"]), str(body.get("password") or ""), str(body.get("user") or ""))
+            return {"links": await asyncio.to_thread(camera_links.links)}
+        await asyncio.to_thread(camera_links.change, str(body.get("name") or ""), str(body.get("new_name") or ""), str(body.get("new_host") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"links": await asyncio.to_thread(camera_links.links)}
+
+
+@router.get("/admin/api/mistakes")
+def mistakes_admin(_: bool = Depends(admin_auth)):
+    from . import learn
+    return learn.overview()
+
+
+@router.post("/admin/api/mistakes")
+async def mistakes_admin_set(body: dict, _: bool = Depends(admin_auth)):
+    """{review: true} | {lesson: id, accept: bool} | {forget: true}"""
+    from . import learn
+    out = {}
+    try:
+        if type(body.get("lesson")) is int:
+            await asyncio.to_thread(learn.answer, body["lesson"], body.get("accept") is True)
+        if body.get("forget") is True:
+            await asyncio.to_thread(learn.forget)
+        if body.get("review") is True:
+            out["reviewed"] = await asyncio.to_thread(learn.review)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001 — no key, no credit, no internet
+        print(f"[Ghost Server] mistakes: {type(e).__name__}")
+        raise HTTPException(502, "Claude couldn't be reached. Check the Claude key and credit. The mistakes are kept for next time.") from None
+    return {**await asyncio.to_thread(learn.overview), **out}
+
+
+@router.get("/admin/api/childwatch")
+def childwatch_admin(_: bool = Depends(admin_auth)):
+    return childwatch.overview()
+
+
+@router.post("/admin/api/childwatch")
+def childwatch_admin_set(body: dict, _: bool = Depends(admin_auth)):
+    """{delete: id} | {test: true}"""
+    out = {}
+    if type(body.get("delete")) is int:
+        childwatch.delete(body["delete"])
+    if body.get("test") is True:
+        out["sent"] = childwatch.test()
+    return {**childwatch.overview(), **out}
 
 
 @router.get("/admin/api/childsafe")

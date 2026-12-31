@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 TOOLS: dict[str, "Tool"] = {}
-_MODULES = ("brain", "memory", "home", "marquee", "web", "documents", "devices", "tasks", "security", "quiet", "household", "routines", "handoff", "location", "automate", "childsafe", "brushing")
+_MODULES = ("brain", "memory", "home", "marquee", "web", "documents", "devices", "tasks", "security", "quiet", "household", "routines", "handoff", "location", "automate", "childsafe", "brushing", "learn")
 _loaded = False
 
 
@@ -107,6 +107,8 @@ def run(name: str, args: dict | None, ctx: Ctx) -> str:
     except Exception as e:
         traceback.print_exc()
         from ..cameras import redact      # an error can repeat a camera address with its password
+        from .. import learn
+        learn.broke(ctx.device_id, name, f"{type(e).__name__}: {redact(str(e))}")
         return f"The {name} tool failed: {type(e).__name__}: {redact(str(e))}"
 
 

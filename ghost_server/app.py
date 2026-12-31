@@ -94,7 +94,7 @@ async def _lifespan(_app):
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop()),
-          asyncio.create_task(childsafe.loop())]
+          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop()), asyncio.create_task(eyes.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -103,7 +103,8 @@ async def _lifespan(_app):
 
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
-from . import childsafe
+from . import background
+from . import childsafe, eyes, newyear
 from . import alarm as _alarm
 from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
@@ -1033,7 +1034,7 @@ async def door_talk_now(request: Request, dev: dict = Depends(device_auth)):
         body.extend(chunk)
         if len(body) > door_talk.MAX_BYTES:
             raise HTTPException(413, f"Keep it under {door_talk.MOST_SECONDS} seconds.")
-    return await _at_door(dev, lambda: door_talk.play(door_talk.door_camera(), door_talk.to_alaw(bytes(body))))
+    return await _at_door(dev, door_talk.send, door_talk.door_camera(), bytes(body))
 
 
 @app.post("/api/v1/door/say")
@@ -1095,7 +1096,10 @@ async def family_asset(name: str):
 
 @app.get("/family/{tok}", response_class=HTMLResponse)
 async def family_page(tok: str):
-    from . import family
+    from . import family, places
+    if places.allowed(tok):                # "show me somewhere on a map": the same kind of link, but only for that place
+        return HTMLResponse(places.page(tok), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                                       "Content-Security-Policy": family.CSP})
     if not family.allowed(tok):
         return HTMLResponse("<body style='background:#0f1216;color:#9aa4b2;font-family:sans-serif;padding:40px'>"
                             "This map has closed. Open Family again.</body>", 410)
@@ -1112,6 +1116,18 @@ async def _family(work, *args):
     if data is None:
         raise HTTPException(410, "expired")
     return data
+
+
+@app.get("/family/{tok}/places")
+async def places_data(tok: str):
+    from . import places
+    return JSONResponse(await _family(places.data, tok), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/family/{tok}/drive")
+async def places_drive(tok: str, n: int = 0):
+    from . import places
+    return JSONResponse(await _family(places.drive, tok, n), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/family/{tok}/live")
@@ -1421,7 +1437,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                     if go:                      # music follows you, when that's turned on
                         from . import follow
                         await asyncio.to_thread(follow.on_wake, did)
-                asyncio.create_task(_answer())
+                background.go(_answer())
             elif kind == "water" and not access.limited(row["id"]):
                 # the Rooms card's tap buttons, via Home Assistant's ghost.water service
                 async def _water(m=msg, ws=ws):
@@ -1437,7 +1453,7 @@ async def agent_ws(ws: WebSocket, key: str = ""):
                             await ws.send_json(reply)
                         except Exception:  # noqa: BLE001
                             pass
-                asyncio.create_task(_water())
+                background.go(_water())
             elif kind == "ping":
                 store.touch_device(row["id"])
                 await ws.send_json({"type": "pong", "t": time.time()})
@@ -1701,8 +1717,9 @@ def _check_settings(body: dict) -> None:
     """The type checks every way into the settings (the form, an imported backup) shares."""
     if "household_access" in body and not isinstance(body["household_access"],bool):
         raise HTTPException(400,"Household access must be on or off")
-    if "child_safety" in body and type(body["child_safety"]) is not bool:
-        raise HTTPException(400, "Child safety must be on or off")
+    for k, what in (("child_safety", "Child safety"), ("child_watch", "Child alerts")):
+        if k in body and type(body[k]) is not bool:
+            raise HTTPException(400, f"{what} must be on or off")
     if "handoff_enabled" in body and type(body["handoff_enabled"]) is not bool:
         raise HTTPException(400,"Conversation handoff must be on or off")
     if "camera_webrtc_enabled" in body and type(body["camera_webrtc_enabled"]) is not bool:
@@ -1738,7 +1755,7 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
         for conn in list(hub.conns.values()):
             _close_device_link(conn.device_id)
     if changed:                           # names only — never the values (keys, tokens)
-        sec = {"household_access", "approve_new_devices", "security_alerts", "child_safety"}
+        sec = {"household_access", "approve_new_devices", "security_alerts", "child_safety", "child_watch"}
         off = [k for k in sec & set(changed) if not body.get(k)]
         security.log(f"{how}: " + ", ".join(sorted(changed))[:180], _ip(request),
                      "warn" if off else "ok",
@@ -1854,6 +1871,15 @@ def memory_edit(body: dict, _: bool = Depends(admin_auth)):
     return {"ok": True}
 
 
+@app.post("/admin/api/eyes/compare")
+async def eyes_compare(_: bool = Depends(admin_auth)):
+    """The last visitors, as the model on this PC and Gemini each see them."""
+    try:
+        return {"rows": await asyncio.to_thread(eyes.compare), "model": eyes.model()}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, str(e)[:200])
+
+
 @app.post("/admin/api/test/{what}")
 async def test(what: str, _: bool = Depends(admin_auth)):
     def run():
@@ -1869,6 +1895,20 @@ async def test(what: str, _: bool = Depends(admin_auth)):
             if what == "gemini":
                 c = live.credentials()
                 return ("error" not in c), c.get("error") or ("Ephemeral token OK" if c.get("token") else c.get("note"))
+            if what in ("voice_new", "voice_now"):
+                import asyncio
+                model = live.NEW if what == "voice_new" else live.model_for()
+                r = asyncio.run(live.try_out(model))
+                return r["ok"], (f"{model}: " + (f"works. It used a tool, waited for it, and first spoke after {r['first_sound']} s." if r["ok"] else
+                                 f"it {'used' if r['used_tool'] else 'did not use'} the tool and said: {r['said'] or 'nothing'}"))
+            if what == "newyear":
+                ready = newyear.screens()
+                done = [d["name"] for d in ready if newyear.start(d["id"], time.time() + newyear.SHORT + 4).get("ok")]
+                return bool(done), f"One minute to go on {', '.join(done)}." if done else "No tablet could show it. Is one switched on and connected?"
+            if what == "speech":
+                from . import speech
+                model = speech.try_out()
+                return True, f"Announcements are made with {model}."
             if what == "ha":
                 from .tools import home
                 n = len(home._req("GET", "/api/states").json())

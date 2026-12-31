@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from . import config, store
 from .auth import _ip, admin_auth, device_auth
@@ -33,7 +33,7 @@ LINK_FOR = 1800
 RATE = 44100
 MAX_SONG, MAX_SONGS = 15 * 1024 * 1024, 40
 STATIC = Path(__file__).parent / "static" / "brush"
-ASSETS = {"ghost.js": "text/javascript", "song.js": "text/javascript", "fredoka.woff2": "font/woff2",
+ASSETS = {"ghost.js": "text/javascript", "song.js": "text/javascript", "newyear.js": "text/javascript", "fredoka.woff2": "font/woff2",
           "FREDOKA-LICENSE.txt": "text/plain"}
 STICKERS = ("Star", "Tooth", "Rainbow", "Planet", "Heart", "Rocket")
 # what Ghost can wear and brush with → how many stickers it takes
@@ -58,6 +58,7 @@ _preparing = threading.Lock()          # one song at a time: decoding is the hea
 class Link:
     until: float
     started: float = 0.0
+    party: dict | None = None         # {"at", "year", "sound"}: a New Year countdown (newyear.py), not brushing
 
 
 _links: dict[str, Link] = {}
@@ -72,12 +73,12 @@ def folder() -> Path:
 
 
 # ── the link ─────────────────────────────────────────────────────────────────
-def issue() -> str:
+def issue(party: dict | None = None, until: float = 0) -> str:
     now, tok = time.time(), secrets.token_urlsafe(18)
     with _lock:
         for k in [k for k, v in _links.items() if v.until <= now]:
             _links.pop(k)
-        _links[tok] = Link(now + LINK_FOR)
+        _links[tok] = Link(until or now + LINK_FOR, party=party)
     return tok
 
 
@@ -275,17 +276,35 @@ def brush_asset(name: str):
 def brush_page(tok: str):
     head = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}
     try:
-        _link(tok)
+        ln = _link(tok)
     except HTTPException as e:
         return HTMLResponse("<body style='background:#050818;color:#b9c8e6;font:22px sans-serif;padding:40px'>" + str(e.detail) + "</body>",
                             410, headers=head)
-    return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"), headers=head)
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    if ln.party:
+        page = page.replace("<!--party-->", '<script src="assets/newyear.js"></script>').replace("<title>Toothbrush mode", "<title>New Year")
+    return HTMLResponse(page, headers=head)
 
 
 @router.get("/brush/{tok}/state")
 def brush_state(tok: str):
-    _link(tok)
+    ln = _link(tok)
+    if ln.party:
+        return JSONResponse({"left": ln.party["at"] - time.time(), "year": ln.party["year"], "sound": ln.party["sound"]},
+                            headers={"Cache-Control": "no-store"})
     return JSONResponse({**progress(), "song": deal()}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/brush/{tok}/say")
+def brush_say(tok: str):
+    """Ghost's own voice for midnight."""
+    from . import speech
+    if not _link(tok).party:
+        raise HTTPException(404, "not found")
+    try:
+        return Response(speech.make("Happy New Year, everyone!"), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    except Exception as e:  # noqa: BLE001 — the fireworks don't need it
+        raise HTTPException(503, "No voice right now") from e
 
 
 @router.get("/brush/{tok}/song/{sid}")
@@ -300,6 +319,8 @@ def brush_song(tok: str, sid: str):
 @router.post("/brush/{tok}/start")
 def brush_start(tok: str):
     ln = _link(tok)
+    if ln.party:
+        raise HTTPException(400, "Not a toothbrush page")
     with _lock:
         ln.started = time.time()
         ln.until = max(ln.until, ln.started + LINK_FOR)

@@ -307,7 +307,8 @@ def notify(text: str, title: str = "Ghost security", data: dict | None = None) -
             except RuntimeError:
                 running = None
             if running is hub.loop:
-                asyncio.ensure_future(hub.send(c.device_id, msg))
+                from . import background
+                background.go(hub.send(c.device_id, msg))
             else:
                 asyncio.run_coroutine_threadsafe(hub.send(c.device_id, msg), hub.loop)
             sent += 1

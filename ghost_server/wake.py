@@ -53,9 +53,3 @@ class Arbiter:
 
 
 arbiter = Arbiter()
-
-
-def last_heard(within: float = 600) -> str:
-    """The device that last answered "Hey Ghost", if recent (who's nearest you)."""
-    w = arbiter.last
-    return str(w.get("device_id") or "") if w and time.time() - float(w.get("at") or 0) < within else ""

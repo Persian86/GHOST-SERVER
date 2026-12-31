@@ -12,7 +12,7 @@ import time
 import numpy as np
 from fastapi import WebSocketDisconnect
 
-from . import music_handoff, access, cards, childsafe, prompt, store, tools
+from . import music_handoff, access, cards, childsafe, live, prompt, store, tools
 
 # Screens running the continuous protocol show cards. Without this the model
 # believes it is a speaker and answers "show me the weather" with "I'm audio only".
@@ -180,7 +180,7 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         # In the background: Home Assistant being slow never delays the conversation.
         ducking = asyncio.get_running_loop().run_in_executor(None, _duck, did)
         key = str(store.get("gemini_api_key") or "").strip()
-        model = str(store.get("gemini_live_model") or "").strip()
+        model = live.model_for(row["name"])
         if not key or not model:
             await event("error", message="Voice is not configured on Ghost Server.")
             return
@@ -188,10 +188,11 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         from google.genai import types
         factory = client_factory or genai.Client
         client = factory(api_key=key, http_options={"api_version": "v1alpha", "timeout": 20000})
-        declarations = [t for t in tools.declarations("live") if access.tool_allowed(did, t["name"]) and not childsafe.hidden(did, t["name"])]
+        declarations = live.blocking([t for t in tools.declarations("live") if access.tool_allowed(did, t["name"])
+                                      and not childsafe.hidden(did, t["name"])], model)
         cfg = types.LiveConnectConfig(
             response_modalities=["AUDIO"],
-            system_instruction=prompt.build(dict(row)) + (SCREEN_NOTE if continuous else ""),
+            system_instruction=prompt.build(dict(row), earlier=True) + (SCREEN_NOTE if continuous else ""),
             tools=[{"function_declarations": declarations}] if declarations else [],
             speech_config={"voice_config": {"prebuilt_voice_config": {
                 "voice_name": store.get("gemini_voice") or "Fenrir"}}},
@@ -406,7 +407,8 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
             await asyncio.gather(*tasks, return_exceptions=True)
         _active.discard(did)
         if ducking is not None:
-            asyncio.ensure_future(_unduck_after(ducking, did))
+            from . import background
+            background.go(_unduck_after(ducking, did))
         if client is not None:
             try:
                 await client.aio.aclose()
