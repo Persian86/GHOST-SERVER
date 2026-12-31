@@ -330,6 +330,15 @@
           <textarea data-k="camera_callers" rows="2" placeholder="alarm_control_panel.mia_caller = Mia Camera = Mia's calling from her room"></textarea>
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
+        <div class="card"><h3>Describe camera pictures on this PC</h3>
+          <div class="status">A small free AI on the AI PC's graphics card describes visitors and what Guard sees, so those pictures stay at home. If it's slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
+          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it</label>
+          <label>Model</label><input data-k="local_eyes_model" autocomplete="off">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="eyesCompare(this)">Compare it with Gemini on the last visitors</button></div>
+          <div class="muted">Comparing sends those pictures to Gemini, or to Claude if Gemini can't answer.</div>
+          <div id="eyesSays" class="status" role="status"></div>
+          <div id="eyesRows"></div>
+        </div>
         <div class="card"><h3>Meal planner</h3>
           <div class="status">Try: “plan dinners for the week”, “make Thursday tacos”, “what's for dinner?”, “put this week's dinners on the shopping list”, “how do I make tonight's dinner?”. Tonight's dinner shows on the kitchen tablet.</div>
           <label>Cooking for (people)</label><input data-k="meal_serves" type="number" min="1" max="20">
@@ -1520,6 +1529,15 @@ function camLoginsDraw(links) {
     };
     line.append(user, pass, save); box.append(title, line);
   }
+}
+async function eyesCompare(btn) {
+  btn.disabled = true; $("#eyesSays").textContent = "Looking at up to three pictures…"; $("#eyesRows").innerHTML = "";
+  try {
+    const r = await api("/admin/api/eyes/compare", {method: "POST"});
+    $("#eyesSays").textContent = "";
+    $("#eyesRows").innerHTML = r.rows.map(x => `<div style="margin:10px 0"><b>${new Date(x.at * 1000).toLocaleString()}</b><div>This PC (${x.here_seconds} s): ${esc(x.here)}</div><div>Gemini or Claude (${x.cloud_seconds} s): ${esc(x.cloud)}</div></div>`).join("");
+  } catch (e) { $("#eyesSays").textContent = e.message; }
+  btn.disabled = false;
 }
 async function doorCheck(btn, test) {
   btn.disabled = true; $("#doorSays").textContent = test ? "Ringing…" : "Checking…";

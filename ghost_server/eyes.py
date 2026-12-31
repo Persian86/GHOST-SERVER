@@ -1,0 +1,165 @@
+"""Camera pictures described on this PC: a small free model (Qwen3-VL in Ollama) on the graphics card Frigate uses.
+
+Off until it's ticked on the admin page (docs/LOCAL_EYES.md). When on, it's asked first about visitors, the front-door watch
+and Guard. If it's slow, down or unsure, Gemini is asked, then Claude. It never hears conversations and has no part in the
+child-safety checks.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import time
+from pathlib import Path
+
+import httpx
+
+from . import store
+
+URL = "http://127.0.0.1:11434"           # this PC only
+SIDE = 1280                              # longest side of a picture: more detail costs memory and seconds
+WAIT = 12.0                              # somebody's at the door: longer than this and Gemini is asked
+REST = 120.0                             # after a failure, how long until it's asked again
+last = {"by": "", "seconds": 0.0, "error": "", "at": 0.0}
+_rest_until = 0.0
+_one = threading.Lock()                  # one picture at a time: the card is shared
+
+
+def on() -> bool:
+    return bool(store.get("local_eyes"))
+
+
+def model() -> str:
+    return str(store.get("local_eyes_model") or "").strip() or "qwen3-vl:4b-instruct"
+
+
+def shrink(jpeg: bytes) -> bytes:
+    from PIL import Image
+    im = Image.open(io.BytesIO(jpeg))
+    if max(im.size) <= SIDE:
+        return jpeg
+    im = im.convert("RGB")
+    im.thumbnail((SIDE, SIDE))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+def ask_local(jpeg: bytes, prompt: str, max_tokens: int, as_json: bool = False, wait: float = WAIT) -> str:
+    began = time.monotonic()
+    if not _one.acquire(timeout=wait / 2):
+        raise RuntimeError("it's busy with another picture")
+    try:
+        r = httpx.post(URL + "/api/chat", timeout=max(1.0, wait - (time.monotonic() - began)), json={
+            "model": model(), "stream": False, "keep_alive": -1, **({"format": "json"} if as_json else {}),
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(shrink(jpeg)).decode()]}],
+            "options": {"num_ctx": 4096, "num_predict": max_tokens, "temperature": 0.1}})
+        r.raise_for_status()
+        text = str((r.json().get("message") or {}).get("content") or "").strip()
+    finally:
+        _one.release()
+    if not text:
+        raise RuntimeError("it said nothing")
+    return text
+
+
+def _why(e: Exception) -> str:
+    if isinstance(e, httpx.ConnectError):
+        return "It isn't running on the AI PC."
+    if isinstance(e, httpx.TimeoutException):
+        return f"It took longer than {WAIT:.0f} seconds."
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"{model()} hasn't been downloaded." if e.response.status_code == 404 else f"It answered with error {e.response.status_code}."
+    return f"It couldn't look: {str(e)[:80] or type(e).__name__}."
+
+
+def cloud(jpeg: bytes, prompt: str, max_tokens: int, fast: bool, gemini_first: bool) -> str:
+    from . import spare
+    from .tools.brain import claude
+    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {
+        "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}]}]
+    if gemini_first and spare.ready():
+        try:
+            return spare.ask(messages, True, max_tokens)
+        except Exception:  # noqa: BLE001 — Claude is next
+            pass
+    return claude(fast=fast).complete(messages, max_tokens=max_tokens)[0]
+
+
+def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: str = "", good=None) -> str:
+    """What the picture shows. [simple] is the wording for the small model, [good] says whether its answer can be used."""
+    global _rest_until
+    if on() and time.monotonic() >= _rest_until:
+        began = time.monotonic()
+        try:
+            text = ask_local(jpeg, simple or prompt, max_tokens, as_json=good is not None)
+            last.update(by="local", seconds=round(time.monotonic() - began, 1), error="", at=time.time())
+            if good is None or good(text):
+                return text
+        except Exception as e:  # noqa: BLE001
+            _rest_until = time.monotonic() + REST
+            last.update(by="", error=_why(e), at=time.time())
+    return cloud(jpeg, prompt, max_tokens, fast, gemini_first=on())
+
+
+def usable(text: str) -> bool:
+    """The door watch's JSON: complete, and not claiming danger. That's worth a second opinion before anyone is alarmed."""
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(d, dict) and isinstance(d.get("alert"), bool) and not d.get("urgent") and (not d["alert"] or bool(str(d.get("summary") or "").strip()))
+
+
+def warm() -> bool:
+    """Load the model, so the first visitor isn't kept waiting. Also how it's noticed that it's back."""
+    global _rest_until
+    try:
+        httpx.post(URL + "/api/generate", timeout=120, json={"model": model(), "keep_alive": -1, "options": {"num_ctx": 4096}}).raise_for_status()
+        _rest_until = 0.0
+        last["error"] = ""
+        return True
+    except Exception as e:  # noqa: BLE001
+        last["error"] = _why(e)
+        return False
+
+
+async def loop(every: float = 300) -> None:
+    import asyncio
+    while True:
+        if on():
+            await asyncio.to_thread(warm)
+        await asyncio.sleep(every)
+
+
+def compare(n: int = 3) -> list[dict]:
+    """The latest front-door pictures, described by the model here and by Gemini or Claude: is it good enough?"""
+    from . import cameras, door
+    pics = []
+    for h in door.history(12):
+        try:
+            f = store.file(str(h.get("picture") or "").rsplit("/", 1)[-1])
+            pics.append((h["at"], Path(f["path"]).read_bytes()))
+        except Exception:  # noqa: BLE001 — cleared out since
+            continue
+        if len(pics) == n:
+            break
+    if not pics:
+        cams = door.door_cameras()
+        if not cams:
+            raise RuntimeError("There's no front-door camera to look through.")
+        pics = [(time.time(), cameras.snapshot(cams[0], timeout=12))]
+    rows = []
+    for at, jpeg in pics:
+        row = {"at": at}
+        for who, call in (("here", lambda: ask_local(jpeg, door.VISITOR_SIMPLE, 80, wait=60)),
+                          ("cloud", lambda: cloud(jpeg, door.VISITOR_SIMPLE, 80, True, True))):
+            began = time.monotonic()
+            try:
+                row[who] = " ".join(call().split())[:240]
+            except Exception as e:  # noqa: BLE001
+                row[who] = _why(e) if who == "here" else "No answer."
+            row[who + "_seconds"] = round(time.monotonic() - began, 1)
+        rows.append(row)
+    return rows

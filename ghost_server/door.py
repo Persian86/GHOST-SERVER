@@ -17,12 +17,11 @@ Where it's said:
 """
 from __future__ import annotations
 
-import base64
 import re
 import threading
 import time
 
-from . import cameras, store
+from . import cameras, eyes, store
 
 BELL_COOLDOWN = 20          # s — a held / double press is one ring
 RECENT_ROOM_FOR = 20 * 60   # s — "the room you last talked to Ghost in" counts for this long
@@ -75,20 +74,22 @@ def known_faces(jpeg: bytes, cam: cameras.Cam) -> list[str]:
         return []
 
 
+# For the small model on this PC: no examples, because it tends to repeat them
+VISITOR_SIMPLE = ("Look at this picture from a front-door camera. In one short sentence, say who is at the door: how many people, adult or child, "
+                  "the clothes you can see and anything they carry. Say only what you can clearly see. If there is no person, "
+                  "answer: I can't see anyone. Never guess names. Answer with the sentence only.")
+
+
 def describe_visitor(jpeg: bytes, cam: cameras.Cam) -> str:
     """One short spoken sentence about who's at the door, or '' if Claude isn't available."""
     if not jpeg:
         return ""
     try:
-        from .tools.brain import claude
-        img = base64.b64encode(jpeg).decode()
-        text, _ = claude(fast=True).complete([{"role": "user", "content": [
-            {"type": "text", "text": f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
-                                     "In ONE short spoken sentence for the household, say who is at the door, e.g. "
-                                     "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
-                                     "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
-                                     "Never guess names. Reply with the sentence only."},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]}], max_tokens=80)
+        text = eyes.look(jpeg, f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
+                               "In ONE short spoken sentence for the household, say who is at the door, e.g. "
+                               "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
+                               "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
+                               "Never guess names. Reply with the sentence only.", 80, simple=VISITOR_SIMPLE)
         return (text or "").strip().strip('"')[:200]
     except Exception:  # noqa: BLE001
         return ""
@@ -337,7 +338,10 @@ def check() -> dict:
     add("Speakers", any(c.kind == "homeassistant" or c.info.get("rooms") is not None for c in online),
         "In every room." if store.get("door_announce") == "everywhere" else "In the room where somebody is.")
     from . import claude, spare
-    if store.get("door_watch") and claude.status().get("out_of_credit"):
+    if eyes.on():
+        add("Describing visitors", not eyes.last["error"], f"{eyes.last['error']} {'Gemini' if spare.ready() else 'Claude'} describes them for now."
+            if eyes.last["error"] else "On this PC, by " + eyes.model() + ".")
+    elif store.get("door_watch") and claude.status().get("out_of_credit"):
         add("Describing visitors", spare.ready(), "Claude's credit has run out, so Gemini describes them for now." if spare.ready()
             else "Claude's credit has run out. People are still announced, but not described.")
     house, me = quiet.state("house"), quiet.state("me")

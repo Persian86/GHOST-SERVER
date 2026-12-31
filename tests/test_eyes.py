@@ -1,0 +1,78 @@
+"""Camera pictures described on this PC, with Gemini and Claude behind it."""
+import io
+import json
+from types import SimpleNamespace as NS
+
+import httpx
+import pytest
+from PIL import Image
+
+from ghost_server import cameras, door, eyes, guard, health, spare, store, watcher
+from ghost_server.tools import brain
+
+CAM = cameras.Cam("camera.porch", "Porch", "ha")
+
+
+def jpeg(w=640, h=360):
+    b = io.BytesIO(); Image.new("RGB", (w, h), "red").save(b, "JPEG"); return b.getvalue()
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    store.init(tmp_path / "e.db"); store.put("local_eyes", True); store.put("gemini_api_key", "g")
+    eyes._rest_until = 0.0; eyes.last.update(by="", error="")
+    f = NS(sent=[], says="Two adults in dark coats.", fail=None, cloud=[], gemini=True)
+
+    def post(url, json, timeout):
+        f.sent.append((url, json, timeout))
+        if f.fail: raise f.fail
+        return httpx.Response(200, json={"message": {"content": f.says}}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(eyes.httpx, "post", post)
+
+    def gem(messages, fast, n):
+        if not f.gemini: raise RuntimeError("no")
+        f.cloud.append("gemini"); return "From Gemini."
+    monkeypatch.setattr(spare, "ask", gem)
+    monkeypatch.setattr(brain, "claude", lambda **k: NS(complete=lambda m, **kw: (f.cloud.append("claude"), ("From Claude.", []))[1]))
+    yield f
+    eyes._rest_until = 0.0; eyes.last.update(by="", error="")
+
+
+def test_visitors_and_guard_are_described_here(pc):
+    assert door.describe_visitor(jpeg(), CAM) == pc.says and guard.describe(jpeg()) == "Two adults in dark coats" and guard.describe(jpeg(), guard.VEHICLE_PROMPT)
+    assert not pc.cloud and all(u.startswith("http://127.0.0.1:") for u, *_ in pc.sent)
+    said = " ".join(b["messages"][0]["content"] for _, b, _ in pc.sent); assert "courier" not in said and "ute" not in said      # it would repeat them
+
+
+def test_off_means_claude_as_before(pc):
+    store.put("local_eyes", False); assert door.describe_visitor(jpeg(), CAM) == "From Claude." and not pc.sent and pc.cloud == ["claude"]
+
+
+def test_gemini_then_claude_when_it_fails_and_then_it_rests(pc):
+    pc.fail = httpx.ReadTimeout("slow"); assert door.describe_visitor(jpeg(), CAM) == "From Gemini." and "12 seconds" in eyes.last["error"]
+    pc.gemini = False; assert door.describe_visitor(jpeg(), CAM) == "From Claude." and len(pc.sent) == 1        # not asked again yet
+    assert not health.check_eyes()[0]["ok"]
+    pc.fail = None; assert eyes.warm() and door.describe_visitor(jpeg(), CAM) == pc.says and health.check_eyes()[0]["ok"]
+
+
+def watch(is_door=True): return watcher.Watch("x", CAM, 9e12, "people", [], "door", door=is_door)
+
+
+def test_the_door_watch_and_a_second_opinion_on_danger(pc):
+    pc.says = json.dumps({"alert": True, "urgent": False, "summary": "A person is holding a box."})
+    assert watcher.judge(watch(), jpeg()) == {"alert": True, "urgent": False, "summary": "A person is holding a box."} and not pc.cloud
+    for bad in (json.dumps({"alert": True, "urgent": True, "summary": "Fire!"}), "not json", '{"alert": true}', '{"alert": "yes"}', "[]"):
+        pc.cloud.clear(); pc.says = bad; watcher.judge(watch(), jpeg()); assert pc.cloud == ["gemini"], bad
+    pc.sent.clear(); pc.cloud.clear(); watcher.judge(watch(False), jpeg()); assert not pc.sent and pc.cloud == ["claude"]
+
+
+def test_big_pictures_are_made_smaller():
+    assert Image.open(io.BytesIO(eyes.shrink(jpeg(3840, 2160)))).size == (1280, 720)
+    small = jpeg(); assert eyes.shrink(small) is small
+
+
+def test_compare(pc, tmp_path, monkeypatch):
+    p = tmp_path / "v.jpg"; p.write_bytes(jpeg()); link = "/files/" + store.add_file("v.jpg", p)
+    monkeypatch.setattr(door, "history", lambda n=8: [{"at": 5.0, "picture": ""}, {"at": 6.0, "picture": link}])
+    r = eyes.compare(); assert len(r) == 1 and r[0]["here"] == pc.says and r[0]["cloud"] == "From Gemini."
+    pc.fail = httpx.ConnectError("no"); assert "isn't running" in eyes.compare()[0]["here"]

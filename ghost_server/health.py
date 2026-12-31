@@ -181,6 +181,14 @@ def _ago(seconds: float) -> str:
     return f"{s // 86400} days"
 
 
+def check_eyes() -> list[dict]:
+    from . import eyes
+    if not eyes.on():
+        return []
+    err = eyes.last["error"]
+    return [_check("Camera pictures on this PC", not err, err or eyes.model(), "On the AI PC: sudo docker start ollama" if err else "")]
+
+
 def check_voice() -> list[dict]:
     """Google retires voice models. Ghost moves on by himself, but it should be known."""
     from . import live
@@ -214,7 +222,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_quiet() + check_voice() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
+           + check_quiet() + check_voice() + check_eyes() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 
