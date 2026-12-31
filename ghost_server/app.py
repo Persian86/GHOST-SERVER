@@ -94,7 +94,7 @@ async def _lifespan(_app):
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop()),
-          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop())]
+          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop()), asyncio.create_task(eyes.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -104,7 +104,7 @@ async def _lifespan(_app):
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
 from . import background
-from . import childsafe, newyear
+from . import childsafe, eyes, newyear
 from . import alarm as _alarm
 from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
@@ -1794,6 +1794,15 @@ def memory_edit(body: dict, _: bool = Depends(admin_auth)):
     if body.get("delete_rule"):
         store.x("DELETE FROM rules WHERE id = ?", (int(body["delete_rule"]),))
     return {"ok": True}
+
+
+@app.post("/admin/api/eyes/compare")
+async def eyes_compare(_: bool = Depends(admin_auth)):
+    """The last visitors, as the model on this PC and Gemini each see them."""
+    try:
+        return {"rows": await asyncio.to_thread(eyes.compare), "model": eyes.model()}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, str(e)[:200])
 
 
 @app.post("/admin/api/test/{what}")

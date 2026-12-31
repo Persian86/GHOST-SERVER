@@ -84,7 +84,8 @@ def blend(bg: list[float], cur: list[float], rate: float = 0.08) -> list[float]:
 
 # ── the smart part: is it worth telling anyone? ──────────────────────────────
 def judge(w: Watch, jpeg: bytes) -> dict:
-    """Claude looks at the frame. Returns {"alert": bool, "summary": str}."""
+    """An AI looks at the frame. Returns {"alert": bool, "summary": str}."""
+    from . import eyes
     from .tools.brain import claude
     earlier = "; ".join(f"{time.strftime('%I:%M %p', time.localtime(t))}: {s}" for t, s in w.recent[-4:]) or "nothing yet"
     focus = w.look_for or "people, vehicles arriving or leaving, deliveries/parcels, animals, anything unusual"
@@ -97,10 +98,15 @@ def judge(w: Watch, jpeg: bytes) -> dict:
               "'Someone's at the front door — looks like a courier with a parcel.'\"}\n"
               "Set urgent to true ONLY for real danger: fire or smoke, someone forcing or climbing in a door or window, "
               "a break-in, someone hurt or collapsed, or a stranger trying doors at night. Deliveries and visitors are not urgent.")
-    img = base64.b64encode(jpeg).decode()
-    text, _ = claude(fast=False).complete([{"role": "user", "content": [
-        {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}]}], max_tokens=200)
+    if w.door:                      # the one that's always on; watches you ask for keep the better model
+        simple = (f"This picture is from a front-door camera. The household wants to know about: {focus}. Already reported: {earlier}.\n"
+                  "Set alert to true only if a person, a vehicle or a parcel like that is clearly in the picture and hasn't been reported already. "
+                  "Set urgent to true only for fire, smoke, a break-in or somebody hurt. In summary, say in one short sentence what you can clearly see. "
+                  'Answer with JSON: {"alert": true or false, "urgent": true or false, "summary": "..."}')
+        text = eyes.look(jpeg, prompt, 200, fast=False, simple=simple, good=eyes.usable)
+    else:
+        text, _ = claude(fast=False).complete([{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}]}], max_tokens=200)
     m = re.search(r"\{.*\}", text or "", re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
