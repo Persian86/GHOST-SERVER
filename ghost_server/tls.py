@@ -20,6 +20,8 @@ import hashlib
 import ipaddress
 import os
 import socket
+import ssl
+import threading
 from pathlib import Path
 
 from . import config
@@ -110,6 +112,60 @@ def fingerprint(spaced: bool = False) -> str:
     body = "".join(line for line in p.splitlines() if line and not line.startswith("-----"))
     h = hashlib.sha256(base64.b64decode(body)).hexdigest().upper()
     return " ".join(h[i:i + 4] for i in range(0, len(h), 4)) if spaced else h
+
+
+# ── a second, publicly trusted certificate for the passkey address (docs/PASSKEYS.md) ──
+# Browsers only allow passkeys where they fully trust the certificate. tools_build/passkey_cert.sh puts
+# one here. It's shown only to a browser that asks for that exact name; the apps connect by address and
+# keep getting (and pinning) Ghost's own certificate above.
+def site_paths() -> tuple[Path, Path]:
+    return folder() / "site.crt", folder() / "site.key"
+
+
+_site_lock = threading.Lock()
+_site: dict = {"stamp": None, "names": frozenset(), "ctx": None, "until": 0.0}
+
+
+def _load_site() -> dict:
+    """The passkey certificate, read again when the files change (it's renewed every couple of months)."""
+    crt, key = site_paths()
+    try:
+        stamp = (crt.stat().st_mtime_ns, key.stat().st_mtime_ns)
+    except OSError:
+        return {"names": frozenset(), "ctx": None, "until": 0.0}
+    with _site_lock:
+        if stamp != _site["stamp"]:
+            try:
+                from cryptography import x509
+                cert = x509.load_pem_x509_certificate(crt.read_bytes())
+                names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                ctx.load_cert_chain(str(crt), str(key))
+                _site.update(stamp=stamp, ctx=ctx, until=cert.not_valid_after_utc.timestamp(),
+                             names=frozenset(n.lower() for n in names.get_values_for_type(x509.DNSName)))
+            except Exception as e:  # noqa: BLE001 — half-written or broken: keep the last good one
+                print(f"[Ghost Server] passkey certificate not loaded: {e}")
+        return dict(_site)
+
+
+def site_info() -> dict:
+    s = _load_site()
+    return {"names": sorted(s["names"]), "until": s["until"]}
+
+
+def _pick(sock, name, _ctx) -> None:
+    if name:
+        s = _load_site()
+        if s["ctx"] is not None and name.lower().rstrip(".") in s["names"]:
+            sock.context = s["ctx"]
+
+
+def ssl_context(_config, default):
+    """For uvicorn: Ghost's own certificate, or the passkey one for a browser asking for that name."""
+    ctx = default()
+    ctx.sni_callback = _pick
+    return ctx
 
 
 def info() -> dict:

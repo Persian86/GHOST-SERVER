@@ -189,9 +189,12 @@ DEFAULTS: dict[str, Any] = {
     "admin_totp_secret": "",                                # two-step login (authenticator app)
     "admin_totp_since": 0,
     "admin_backup_codes": [],                               # hashed one-time codes
+    "admin_passkeys": [],                                   # passkey sign-in: public keys only (passkeys.py)
+    "admin_passkey_user": "",
 }
 # never changed through the settings form — each has its own flow
 PROTECTED_KEYS = {"admin_password_hash", "admin_totp_secret", "admin_totp_since", "admin_backup_codes",
+                  "admin_passkeys", "admin_passkey_user",
                   "spotify_auth"}                      # Spotify sign-in: its own flow, never shown
 SECRET_KEYS = {"anthropic_api_key", "gemini_api_key", "ha_token", "marquee_key", "calendars", "rtsp_cameras", "camera_direct_streams", "camera_main_streams",
                "admin_password_hash", "admin_totp_secret"}

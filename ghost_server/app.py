@@ -34,7 +34,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket,
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from . import net
-from . import (__version__, callers, cameras, chat, config, dashboard, door, faces, household, live, meals, modes, photos,
+from . import (__version__, callers, cameras, chat, config, dashboard, door, faces, household, live, meals, modes, passkeys, photos,
                quiet, security, store, theme, tools)
 from .hub import AgentConn, hub
 
@@ -1462,6 +1462,8 @@ def admin_state(request: Request):
     return {"needs_setup": not store.get("admin_password_hash"),
             "logged_in": security.session_ok(request.cookies.get("ghost_admin", ""), touch=False),
             "two_step": security.two_step_on(),
+            "passkey": passkeys.usable(request),
+            "passkey_at": passkeys.addresses(),
             "lock_minutes": float(store.get("admin_lock_minutes") or 0)}
 
 
@@ -1506,15 +1508,88 @@ def admin_login(body: dict, request: Request):
             raise HTTPException(401, "That code isn't right — check the time on your phone, or use a backup code")
         how = "2-step code" if how == "app" else "a backup code"
     security.clear("admin", ip)
-    tok = security.new_session(ip, request.headers.get("user-agent", ""))
-    security.log(f"Admin signed in with {how}", ip, "ok")
+    # with a passkey set up, the password is the fallback — worth knowing about each time it's used
+    security.log(f"Admin signed in with {how}", ip, "ok", alert_key="login:fallback", every=60,
+                 alert="Someone signed in to the Ghost admin page with the password instead of a passkey."
+                 if store.get(passkeys.KEYS) and how != "a backup code" else "")
     if how == "a backup code":
         security.notify(f"A backup code was used to sign in to the Ghost admin page. "
                         f"{security.backup_left()} left.")
+    return _signed_in(request, ip)
+
+
+def _signed_in(request: Request, ip: str) -> JSONResponse:
+    tok = security.new_session(ip, request.headers.get("user-agent", ""))
     r = JSONResponse({"ok": True})
     r.set_cookie("ghost_admin", tok, max_age=security.TTL, httponly=True, samesite="strict",
                  secure=request.url.scheme == "https")
     return r
+
+
+# ── passkeys (passkeys.py): a second way in; password + code above stays as the fallback ──
+def _own_page(request: Request) -> None:
+    if request.headers.get("x-ghost-admin") != "1":
+        raise HTTPException(403, "Missing X-Ghost-Admin header")
+
+
+@app.post("/admin/login/passkey/start")
+def passkey_login_start(request: Request):
+    _own_page(request)
+    try:
+        return passkeys.start_login(request, _ip(request))
+    except passkeys.PasskeyError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/admin/login/passkey")
+def passkey_login(body: dict, request: Request):
+    """Works during a password lockout too: a passkey can't be guessed, so someone trying passwords
+    can't lock the owner out."""
+    _own_page(request)
+    ip = _ip(request)
+    try:
+        key = passkeys.finish_login(request, ip, str(body.get("id") or ""), body.get("credential") or {})
+    except passkeys.PasskeyError as e:
+        security.log("Passkey sign-in refused", ip, "warn")
+        raise HTTPException(401, str(e))
+    security.log(f"Admin signed in with passkey “{key['name']}”", ip, "ok")
+    return _signed_in(request, ip)
+
+
+@app.post("/admin/api/passkeys/start")
+def passkey_add_start(body: dict, request: Request, _: bool = Depends(admin_auth)):
+    if not passkeys.site(request):        # say so before asking for the password
+        raise HTTPException(400, "Open the admin page at its passkey address first (docs/PASSKEYS.md)")
+    _reauth(body, request, "adding a passkey")
+    try:
+        return passkeys.start_add(request, request.cookies.get("ghost_admin", ""), str(body.get("where") or ""))
+    except passkeys.PasskeyError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/admin/api/passkeys")
+def passkey_add(body: dict, request: Request, _: bool = Depends(admin_auth)):
+    try:
+        key = passkeys.finish_add(request, request.cookies.get("ghost_admin", ""), str(body.get("id") or ""),
+                                  body.get("credential") or {}, str(body.get("name") or ""),
+                                  str(body.get("where") or ""))
+    except passkeys.PasskeyError as e:
+        raise HTTPException(400, str(e))
+    security.log(f"Passkey “{key['name']}” added", _ip(request), "ok",
+                 alert=f"A passkey (“{key['name']}”) was added to the Ghost admin page. If that wasn't you, "
+                       "remove it on the Security tab and change the password.", alert_key="passkey:add", every=0)
+    return {"ok": True, "passkeys": passkeys.listing()}
+
+
+@app.post("/admin/api/passkeys/{pid}/remove")
+def passkey_remove(pid: str, body: dict, request: Request, _: bool = Depends(admin_auth)):
+    _reauth(body, request, "removing a passkey")
+    name = passkeys.remove(pid)
+    if not name:
+        raise HTTPException(404, "No such passkey")
+    security.log(f"Passkey “{name}” removed", _ip(request), "warn",
+                 alert=f"The passkey “{name}” was removed from the Ghost admin page.", alert_key="passkey:remove", every=0)
+    return {"ok": True, "passkeys": passkeys.listing()}
 
 
 @app.post("/admin/logout")
@@ -1950,7 +2025,8 @@ def main() -> None:
         if tls.ensure():
             servers.append(uvicorn.Server(uvicorn.Config(
                 "ghost_server.app:app", host="0.0.0.0", port=tls.PORT, log_level="info",
-                ssl_certfile=str(tls.cert_path()), ssl_keyfile=str(tls.key_path()))))
+                ssl_certfile=str(tls.cert_path()), ssl_keyfile=str(tls.key_path()),
+                ssl_context_factory=tls.ssl_context)))
             print(f"[Ghost Server] HTTPS on port {tls.PORT} — certificate {tls.fingerprint(True)[:39]}…")
     except Exception as e:  # noqa: BLE001 — HTTPS is extra; never stop the server over it
         print(f"[Ghost Server] HTTPS not started: {e}")

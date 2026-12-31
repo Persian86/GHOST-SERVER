@@ -330,7 +330,8 @@ def ago(t: float) -> str:
 
 def _tls() -> dict:
     from . import tls
-    return {"enabled": bool(tls.pem()), "port": tls.PORT, "fingerprint": tls.fingerprint(True)}
+    return {"enabled": bool(tls.pem()), "port": tls.PORT, "fingerprint": tls.fingerprint(True),
+            "site": tls.site_info()}
 
 
 def overview(current_token: str = "") -> dict:
@@ -341,7 +342,9 @@ def overview(current_token: str = "") -> dict:
              "renewed": d.get("key_at") or d.get("created_at") or 0,
              "renewed_text": ago(d.get("key_at") or d.get("created_at") or 0)}
             for d in store.devices() if d.get("approved", 1)]
+    from . import passkeys
     return {
+        "passkeys": passkeys.listing(),
         "two_step": {"on": two_step_on(), "since": store.get("admin_totp_since") or 0, "backup_left": backup_left()},
         "lockouts_7d": len([e for e in store.security_events(500, week) if "locked" in e["what"].lower()
                             or "paused" in e["what"].lower()]),

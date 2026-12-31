@@ -10,6 +10,7 @@ calendar, documents, multi-step tasks, and the ability for one device to use ano
 ("ring my phone", "announce dinner on every device").
 
 * **Admin page:** `http://192.168.1.10:8780`
+* **Passkey sign-in for the admin page:** [docs/PASSKEYS.md](docs/PASSKEYS.md)
 * **Protocol for building agents:** [PROTOCOL.md](PROTOCOL.md)
 * **Python SDK:** [`sdk/python/ghost_agent.py`](sdk/python/ghost_agent.py), with working examples in `sdk/python/examples/`
 
@@ -80,6 +81,7 @@ For the phone agent, `android/GhostDesktopLink.kt` shows the same connect-and-po
 ghost_server/
   app.py          HTTP + WebSocket API, admin endpoints
   hub.py          live agent connections, device-to-device calls
+  passkeys.py     passkey sign-in for the admin page (docs/PASSKEYS.md)
   store.py        SQLite: settings, devices, memory, rules, turns, events, files
   prompt.py       the per-device Gemini Live instruction
   live.py         Gemini ephemeral session tokens

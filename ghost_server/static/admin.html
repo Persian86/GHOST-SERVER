@@ -102,6 +102,9 @@
 <div id="login" class="card hidden">
   <h1 style="color:var(--pri);letter-spacing:.14em;margin:0 0 4px">GHOST</h1>
   <div class="muted" id="loginHint">Home server</div>
+  <div id="pkRow" class="hidden" style="margin:16px 0 4px"><button class="b p" id="pkBtn" style="width:100%" onclick="passkeyLogin()">Sign in with a passkey</button>
+    <div class="muted" style="margin-top:8px">On a PC, scan the QR code with your phone (Bluetooth on for both). Not working? Use your password and code:</div></div>
+  <div id="pkElse" class="muted hidden" style="margin-top:8px"></div>
   <label>Password</label>
   <input id="pw" type="password" autofocus autocomplete="current-password">
   <div id="codeRow" class="hidden"><label>6-digit code from your authenticator app (or a backup code)</label>
@@ -579,6 +582,9 @@
         <div class="card"><h3>Two-step login</h3>
           <div class="muted">Signing in needs your password <i>and</i> a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password…).</div>
           <div id="tfa" style="margin-top:10px"></div><div class="status" id="tfaStatus"></div></div>
+        <div class="card"><h3>Passkeys</h3>
+          <div class="muted">Sign in with your phone's fingerprint instead of typing. A fake login page can't use a passkey. Your password and 6-digit code stay as the fallback, so keep two-step login on.</div>
+          <div id="pkList" style="margin-top:10px"></div><div class="status" id="pkStatus" role="status"></div></div>
         <div class="card"><h3>Lockout</h3>
           <div class="muted">5 wrong passwords or codes lock the admin page for 15 minutes. 5 wrong pairing codes pause pairing for 10 minutes.</div>
           <div id="lockInfo" style="margin-top:10px"></div></div>
@@ -937,6 +943,10 @@ async function boot() {
     let locked = false; try { locked = sessionStorage.getItem("ghostLocked") === "1"; sessionStorage.removeItem("ghostLocked"); } catch (e) {}
     $("#loginHint").textContent = s.needs_setup ? "First run — choose an admin password."
       : locked ? "Locked — the admin page was left unused. Sign in again." : "Home server";
+    $("#pkRow").classList.toggle("hidden", !(s.passkey && pkReady()));
+    const other = !s.passkey && (s.passkey_at || [])[0];
+    $("#pkElse").classList.toggle("hidden", !other);
+    if (other) $("#pkElse").innerHTML = `Passkey sign-in is at <a style="color:var(--pri)" href="${esc(other)}/">${esc(other)}</a>`;
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
@@ -976,6 +986,38 @@ async function login() {
     if (r.need_code) { $("#codeRow").classList.remove("hidden"); $("#code").focus(); return; }
     $("#pw").value = ""; $("#code").value = ""; $("#codeRow").classList.add("hidden"); boot();
   } catch (e) { $("#loginErr").textContent = e.message; }
+}
+// ── Passkeys ──
+const pkReady = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+const pkBytes = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+const pkText = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function pkOptions(o) {
+  o = {...o, challenge: pkBytes(o.challenge)};
+  if (o.user) o.user = {...o.user, id: pkBytes(o.user.id)};
+  for (const k of ["excludeCredentials", "allowCredentials"]) if (o[k]) o[k] = o[k].map(c => ({...c, id: pkBytes(c.id)}));
+  return o;
+}
+function pkJson(c) {
+  const response = {};
+  for (const k of ["clientDataJSON", "attestationObject", "authenticatorData", "signature", "userHandle"])
+    if (c.response[k]) response[k] = pkText(c.response[k]);
+  return {id: c.id, rawId: pkText(c.rawId), type: c.type, response, clientExtensionResults: {}};
+}
+function pkError(e) {
+  if (e.name === "NotAllowedError" || e.name === "AbortError") return "The passkey was cancelled or timed out.";
+  if (e.name === "InvalidStateError") return "That device already has a passkey for Ghost.";
+  if (e.name === "SecurityError") return "The browser doesn't allow passkeys here: open the passkey address, without a certificate warning.";
+  return e.message;
+}
+async function passkeyLogin() {
+  $("#loginErr").textContent = ""; $("#pkBtn").disabled = true;
+  try {
+    const r = await api("/admin/login/passkey/start", {method: "POST"});
+    const c = await navigator.credentials.get({publicKey: pkOptions(r.options)});
+    await api("/admin/login/passkey", {method: "POST", body: JSON.stringify({id: r.id, credential: pkJson(c)})});
+    $("#pw").value = ""; $("#code").value = ""; $("#codeRow").classList.add("hidden"); boot();
+  } catch (e) { $("#loginErr").textContent = pkError(e) + " You can use your password and code instead."; }
+  finally { $("#pkBtn").disabled = false; }
 }
 $("#pw").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 $("#code").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
@@ -1223,6 +1265,7 @@ async function drawSecurity() {
   } else {
     $("#tfa").innerHTML = `<span style="color:var(--warn)">Off</span><div class="row" style="margin-top:10px"><button class="b p" onclick="tfaStart()">Set up two-step login</button></div>`;
   }
+  drawPasskeys();
   $("#lockInfo").innerHTML = sec.lockouts_7d ? `<span class="bad">${sec.lockouts_7d} lockout${sec.lockouts_7d>1?"s":""} in the last 7 days</span>` : `<span class="ok">No lockouts in the last 7 days</span>`;
   $("#sess").innerHTML = sec.sessions.map(s => `<tr><td>${s.this ? "<b>This browser</b> · " : ""}${esc(s.browser)}<div class="muted">${esc(s.ip)}</div></td>
     <td class="muted" style="width:90px">${s.this ? "now" : ago(s.seen)}</td>
@@ -1250,6 +1293,47 @@ async function drawSecurity() {
   $("#secLog").innerHTML = `<tr><td class="muted">When</td><td class="muted">What</td><td class="muted">From</td></tr>` +
     (sec.log.map(e => `<tr><td class="muted" style="width:110px">${ago(e.at)}</td><td style="${col[e.level]||""}">${esc(e.what)}</td><td class="muted" style="width:130px">${esc(e.ip||"—")}</td></tr>`).join("")
      || "<tr><td class='muted' colspan=3>Nothing yet.</td></tr>");
+}
+function pkMsg(t, ok) { $("#pkStatus").innerHTML = t ? `<span class="${ok?"ok":"bad"}">${esc(t)}</span>` : ""; }
+function drawPasskeys() {
+  const kinds = {phone: "Phone", key: "Security key", pc: "This PC"}, p = sec.passkeys || [], site = (sec.tls || {}).site || {names: []};
+  const rows = p.map(k => `<tr><td><b>${esc(k.name)}</b><div class="muted">${esc(kinds[k.where] || "")} · ${esc(k.site.replace("https://", ""))} · ${k.used ? "used " + ago(k.used) : "not used yet"}</div></td>
+    <td style="width:90px"><button class="b danger" onclick="pkRemove('${k.id}')">Remove</button></td></tr>`).join("");
+  const byName = !/^[\d.]+$|^\[/.test(location.hostname);
+  let add;
+  if (pkReady() && byName) add = `<div class="row" style="margin-top:10px"><button class="b p" onclick="pkAdd('phone')">Add my phone</button>
+      <button class="b" onclick="pkAdd('key')">Add a security key</button><button class="b" onclick="pkAdd('pc')">Add this device</button></div>`;
+  else if (site.names.length) { const u = `https://${site.names[0]}:${sec.tls.port}/`;
+    add = `<div class="muted" style="margin-top:8px">To add one, open <a style="color:var(--pri)" href="${esc(u)}">${esc(u)}</a></div>`; }
+  else add = `<div class="muted" style="margin-top:8px">Passkeys need a named address with a trusted certificate. Set it up once: docs/PASSKEYS.md.</div>`;
+  const soon = site.names.length && site.until && site.until * 1000 - Date.now() < 14 * 86400000
+    ? `<div style="color:var(--warn);margin-top:8px">The passkey address's certificate runs out ${esc(new Date(site.until * 1000).toLocaleDateString())}. It should renew itself: check docs/PASSKEYS.md.</div>` : "";
+  $("#pkList").innerHTML = (rows ? `<table>${rows}</table>` : `<div class="muted">None yet.</div>`) + add + soon +
+    (p.length === 1 ? `<div class="muted" style="margin-top:8px">Add a second one (a security key or this PC) in case the phone is lost.</div>` : "");
+}
+function pkAsk() {
+  const password = prompt("Admin password"); if (!password) return null;
+  const code = sec.two_step.on ? prompt("6-digit code from your authenticator app (or a backup code). If you just signed in with a code, wait for the next one.") : "";
+  return code === null ? null : {password, code};
+}
+async function pkAdd(where) {
+  pkMsg("");
+  const b = pkAsk(); if (!b) return;
+  try {
+    const r = await api("/admin/api/passkeys/start", {method: "POST", body: JSON.stringify({...b, where})});
+    if (where === "phone") pkMsg("Scan the QR code with your phone's camera. Bluetooth must be on for both.", true);
+    const c = await navigator.credentials.create({publicKey: pkOptions(r.options)});
+    const name = prompt("A name for this passkey", {phone: "My phone", key: "Security key", pc: "This PC"}[where]) || "";
+    await api("/admin/api/passkeys", {method: "POST", body: JSON.stringify({id: r.id, credential: pkJson(c), name, where})});
+    pkMsg("Passkey added. Sign out and try it.", true); drawSecurity();
+  } catch (e) { pkMsg(pkError(e)); }
+}
+async function pkRemove(id) {
+  const k = (sec.passkeys || []).find(x => x.id === id) || {};
+  if (!confirm(`Remove the passkey "${k.name}"? It won't be able to sign in any more.`)) return;
+  const b = pkAsk(); if (!b) return;
+  try { await api(`/admin/api/passkeys/${id}/remove`, {method: "POST", body: JSON.stringify(b)}); pkMsg("Removed. Delete it on the device too.", true); drawSecurity(); }
+  catch (e) { pkMsg(e.message); }
 }
 function secMsg(t, ok) { $("#tfaStatus").innerHTML = t ? `<span class="${ok?"ok":"bad"}">${esc(t)}</span>` : ""; }
 async function tfaStart() { tfaSetup = await api("/admin/api/2fa/start", {method: "POST"}); secMsg(""); drawSecurity(); }
