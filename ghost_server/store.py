@@ -330,6 +330,10 @@ def devices(include_revoked: bool = False) -> list[dict]:
     return out
 
 
+TOUCH_EVERY = 15             # s: "last seen" needn't be exact, and every write waits for the disk
+_touched: dict[tuple[str, str], float] = {}
+
+
 def touch_device(device_id: str, capabilities: list | None = None, info: dict | None = None) -> None:
     if capabilities is not None:
         x("UPDATE devices SET capabilities = ?, last_seen = ? WHERE id = ?",
@@ -339,7 +343,11 @@ def touch_device(device_id: str, capabilities: list | None = None, info: dict | 
         merged = json.loads(cur["info"] or "{}") if cur else {}
         merged.update(info)
         x("UPDATE devices SET info = ? WHERE id = ?", (json.dumps(merged), device_id))
-    x("UPDATE devices SET last_seen = ? WHERE id = ?", (time.time(), device_id))
+    who, now = (str(_db_path), device_id), time.time()
+    if 0 <= now - _touched.get(who, 0) < TOUCH_EVERY:
+        return
+    _touched[who] = now
+    x("UPDATE devices SET last_seen = ? WHERE id = ?", (now, device_id))
 
 
 def rename_device(device_id: str, name: str) -> None:

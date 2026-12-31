@@ -123,6 +123,8 @@ async def _speak(where: tuple[str, str, str, int], sound: Callable[[int], bytes]
         if not kind:
             raise TalkError("This doorbell doesn't offer a speaker Ghost can use.")
         pcm = await asyncio.to_thread(sound, kind["rate"])
+        if started.cancelled():                                     # they've been told it didn't work: don't say it late
+            return
         body = CONFIG.format(channel=channel, **kind)
         try:
             await bc.send(cmd_id=201, channel=channel, body=body)
@@ -137,6 +139,8 @@ async def _speak(where: tuple[str, str, str, int], sound: Callable[[int], bytes]
         talking = True
         coder = Coder(kind["length"])
         size, lasts = coder.samples * 2, coder.samples / kind["rate"]
+        if not started.set_running_or_notify_cancel():
+            return
         started.set_result(round(len(pcm) / 2 / kind["rate"], 1))
         bc._mess_id = (bc._mess_id + 1) % 16777216
         ident = (bc._mess_id << 8) + channel + 1
@@ -184,6 +188,7 @@ def play(where: tuple[str, str, str, int], sound: Callable[[int], bytes], port: 
     except TalkError:
         raise
     except Exception as e:  # noqa: BLE001 — the library's own words can hold the address
+        started.cancel()
         name = type(e).__name__
         raise TalkError({"CredentialsInvalidError": "The Reolink hub refused Ghost's user name or password.",
                          "TimeoutError": "The doorbell took too long to answer.",

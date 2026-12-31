@@ -115,3 +115,10 @@ def test_a_visitor_the_ai_missed_is_still_announced(pc, monkeypatch):
     assert run_once(monkeypatch, {"alert": True, "urgent": False, "summary": "A courier."}) == ["A courier."]
     assert run_once(monkeypatch, nothing, time.time() - 900, time.time() - 60) == []        # gardening by the door for a quarter of an hour
     assert run_once(monkeypatch, nothing, time.time() - 900, time.time() - 600)             # gone, and somebody new
+
+
+def test_being_busy_with_another_picture_is_not_a_failure(pc, monkeypatch):
+    monkeypatch.setattr(eyes, "WAIT", .1)
+    with eyes._one:
+        assert eyes.look(jpeg(), "Who?", 80) == "From Gemini."
+    assert not eyes.last["error"] and eyes.look(jpeg(), "Who?", 80) == pc.says        # straight back to this PC

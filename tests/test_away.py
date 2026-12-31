@@ -41,6 +41,26 @@ def test_the_agent_link_through_cloudflare_needs_the_away_phone(env):
             ws.receive_json()
     with c.websocket_connect(f"/api/v1/agent?key={pkey}", headers=CF) as ws:
         assert ws.receive_json()["type"] == "welcome"
+    with c.websocket_connect("/api/v1/agent", headers={**CF, "Authorization": f"Bearer {pkey}"}) as ws:      # how the apps do it now
+        assert ws.receive_json()["type"] == "welcome"
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/api/v1/agent", headers={**CF, "Authorization": f"Bearer {tkey}"}) as ws:
+            ws.receive_json()
+
+
+def test_a_link_lost_during_the_greeting_is_not_left_online(env, monkeypatch):
+    c, (pid, pkey), _ = env
+    from ghost_server import childsafe
+    from ghost_server.hub import hub
+    def gone(did): raise ConnectionError("dropped")
+    monkeypatch.setattr(childsafe, "greet", gone)
+    with c.websocket_connect("/api/v1/agent", headers={"Authorization": f"Bearer {pkey}"}) as ws:
+        assert ws.receive_json()["type"] == "welcome" and hub.is_online(pid) is not None
+        import time
+        for _ in range(50):
+            if not hub.is_online(pid): break
+            time.sleep(.05)
+        assert not hub.is_online(pid)
 
 
 def test_the_phone_gets_the_away_settings_only_at_home(env):

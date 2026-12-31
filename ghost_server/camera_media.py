@@ -142,7 +142,7 @@ async def capture(tok: str, i: int, request: Request):
             raise HTTPException(502, "Camera returned an invalid or oversized photo")
         scope(tok)
         item = new_item(cam, "photo")
-        path_for(item).write_bytes(jpg)
+        await asyncio.to_thread(path_for(item).write_bytes, jpg)
         write_meta(item)
     return item
 
@@ -266,7 +266,7 @@ async def stop(tok: str, ident: str, request: Request):
 
 
 @router.get("/media")
-async def gallery(tok: str):
+def gallery(tok: str):
     allowed = {key(c) for c in scope(tok)}
     items = []
     for p in root().glob("*.json"):

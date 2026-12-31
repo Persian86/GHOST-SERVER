@@ -1304,7 +1304,7 @@ async def upload_file(request: Request, name: str = "file", dev: dict = Depends(
     folder = config.FILES_DIR / time.strftime("%Y-%m")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{secrets.token_hex(4)}-{safe}"
-    path.write_bytes(data)
+    await asyncio.to_thread(path.write_bytes, data)         # up to 40 MB: the rest of the house shouldn't wait for it
     fid = store.add_file(safe, path, dev["id"])
     return {"id": fid, "name": safe, "path": f"/files/{fid}", "bytes": len(data)}
 
@@ -1396,20 +1396,20 @@ async def agent_ws(ws: WebSocket, key: str = ""):
     conn = AgentConn(device_id=row["id"], name=row["name"], kind=row["kind"], ws=ws,
                      capabilities=json.loads(row["capabilities"] or "[]"))
     hub.attach(conn)
-    store.touch_device(row["id"])
-    await ws.send_json({"type": "welcome", "device_id": row["id"], "name": row["name"],
-                        "assistant_name": store.get("assistant_name")})
-    await ws.send_json(await asyncio.to_thread(childsafe.greet, row["id"]))
-    if not access.limited(row["id"]):
-        await ws.send_json(quiet.snapshot(row["kind"], row["name"]))
-    for snap in (household.timers_snapshot, household.lists_snapshot, household.notes_snapshot, meals.snapshot,
-                 theme.current, modes.snapshot):
-        try:
-            if access.limited(row["id"]): continue
-            await ws.send_json(household.for_device(await asyncio.to_thread(snap), row["id"]))
-        except Exception:  # noqa: BLE001
-            pass
-    try:
+    try:                                  # from here on: gone at any point, even mid-greeting, means detached below
+        store.touch_device(row["id"])
+        await ws.send_json({"type": "welcome", "device_id": row["id"], "name": row["name"],
+                            "assistant_name": store.get("assistant_name")})
+        await ws.send_json(await asyncio.to_thread(childsafe.greet, row["id"]))
+        if not access.limited(row["id"]):
+            await ws.send_json(quiet.snapshot(row["kind"], row["name"]))
+        for snap in (household.timers_snapshot, household.lists_snapshot, household.notes_snapshot, meals.snapshot,
+                     theme.current, modes.snapshot):
+            try:
+                if access.limited(row["id"]): continue
+                await ws.send_json(household.for_device(await asyncio.to_thread(snap), row["id"]))
+            except Exception:  # noqa: BLE001
+                pass
         while True:
             msg = await ws.receive_json()
             current_device = store.device(row["id"])
