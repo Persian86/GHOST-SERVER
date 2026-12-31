@@ -55,6 +55,7 @@
   nav#tabs button { text-align:left; border:0; border-radius:10px; padding:10px 12px; color:#c9c1ee; display:flex; align-items:center; gap:8px; min-height:42px; }
   nav#tabs button:hover { background:#151126; }
   nav#tabs button.on { background:#1d1838; color:#f1edff; font-weight:600; border:0; }
+  #signOut { display:block; width:100%; margin-top:14px; min-height:42px; }
   nav#tabs .sep { height:1px; background:var(--line); margin:8px 6px; }
   nav#tabs .badge { margin-left:auto; background:var(--warn); color:#1a1300; border-radius:99px; font-size:12px; padding:1px 8px; font-weight:600; }
   #mainwrap { flex:1 1 auto; min-width:0; }
@@ -91,6 +92,7 @@
   @media (max-width: 760px) {
     #app:not(.hidden) { flex-direction:column; }
     #side { position:static; height:auto; flex:none; border-right:0; border-bottom:1px solid var(--line); padding:14px 12px 8px; }
+    #signOut { margin:4px 0 8px; }
     nav#tabs { flex-direction:row; overflow-x:auto; padding-bottom:6px; }
     nav#tabs button { white-space:nowrap; }
     nav#tabs .sep { display:none; }
@@ -123,6 +125,7 @@
     <label class="search"><span class="sr">Search settings</span>
       <input id="navSearch" type="search" placeholder="Search settings…" autocomplete="off"></label>
     <nav id="tabs" aria-label="Sections"></nav>
+    <button class="b" id="signOut" onclick="logout()">Sign out</button>
   </aside>
   <div id="mainwrap">
   <div class="topline" id="hdr"></div>
