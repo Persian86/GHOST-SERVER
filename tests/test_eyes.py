@@ -34,6 +34,7 @@ def pc(tmp_path, monkeypatch):
         f.cloud.append("gemini"); return "From Gemini."
     monkeypatch.setattr(spare, "ask", gem)
     monkeypatch.setattr(brain, "claude", lambda **k: NS(complete=lambda m, **kw: (f.cloud.append("claude"), ("From Claude.", []))[1]))
+    f.near = False; monkeypatch.setattr(door, "somebody", lambda j: f.near)
     yield f
     eyes._rest_until = 0.0; eyes.last.update(by="", error="")
 
@@ -76,3 +77,25 @@ def test_compare(pc, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "history", lambda n=8: [{"at": 5.0, "picture": ""}, {"at": 6.0, "picture": link}])
     r = eyes.compare(); assert len(r) == 1 and r[0]["here"] == pc.says and r[0]["cloud"] == "From Gemini."
     pc.fail = httpx.ConnectError("no"); assert "isn't running" in eyes.compare()[0]["here"]
+
+
+def test_no_ai_is_offered_nobody_when_the_detector_sees_somebody(pc):
+    assert "can't see anyone" in door.visitor_prompts(b"", CAM)[1]
+    pc.near = True; assert all("see anyone" not in p for p in door.visitor_prompts(b"", CAM)); door.describe_visitor(jpeg(), CAM)
+    assert "There is someone" in pc.sent[-1][1]["messages"][0]["content"]
+
+
+def run_once(monkeypatch, verdict, last=0.0):
+    w = watch(); w.last_alert = last; w.background = [0.0] * 6912; said = []
+    monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=12: (w.stop.set(), jpeg())[1])
+    monkeypatch.setattr(watcher, "judge", lambda *a: verdict); monkeypatch.setattr(watcher, "alert", lambda w, s, j, urgent=False: said.append(s))
+    watcher._run(w); return said
+
+
+def test_a_visitor_the_ai_missed_is_still_announced(pc, monkeypatch):
+    import time
+    nothing = {"alert": False, "urgent": False, "summary": ""}
+    assert run_once(monkeypatch, nothing) == []                                  # really nobody there
+    pc.near = True; assert run_once(monkeypatch, nothing)[0].endswith("Two adults in dark coats.")
+    assert run_once(monkeypatch, nothing, time.time() - 120) == []               # the same visitor, still waiting
+    assert run_once(monkeypatch, {"alert": True, "urgent": False, "summary": "A courier."}) == ["A courier."]

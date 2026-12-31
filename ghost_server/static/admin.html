@@ -1535,7 +1535,7 @@ async function eyesCompare(btn) {
   try {
     const r = await api("/admin/api/eyes/compare", {method: "POST"});
     $("#eyesSays").textContent = "";
-    $("#eyesRows").innerHTML = r.rows.map(x => `<div style="margin:10px 0"><b>${new Date(x.at * 1000).toLocaleString()}</b><div>This PC (${x.here_seconds} s): ${esc(x.here)}</div><div>Gemini or Claude (${x.cloud_seconds} s): ${esc(x.cloud)}</div></div>`).join("");
+    $("#eyesRows").innerHTML = r.rows.map(x => `<div style="margin:10px 0"><b>${new Date(x.at * 1000).toLocaleString()}</b>${/^\/files\/[\w-]+$/.test(x.picture) ? `<img src="${x.picture}" alt="The visitor picture" style="display:block;width:100%;max-width:360px;border-radius:12px;margin:6px 0">` : ""}<div>This PC (${x.here_seconds} s): ${esc(x.here)}</div><div>Gemini or Claude (${x.cloud_seconds} s): ${esc(x.cloud)}</div></div>`).join("");
   } catch (e) { $("#eyesSays").textContent = e.message; }
   btn.disabled = false;
 }
