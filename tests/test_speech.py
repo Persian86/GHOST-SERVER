@@ -40,3 +40,20 @@ def test_the_endpoint(env, monkeypatch):
         assert c.get("/api/v1/speech", params={"text": "Another"}).status_code == 503
     finally:
         appmod.app.dependency_overrides.clear()
+
+
+def test_hearing_a_voice_before_choosing_it(env, monkeypatch):
+    from ghost_server import app as appmod
+    asked = []
+    monkeypatch.setattr(speech, "_gemini", lambda text, name="": asked.append(name) or speech.wav(name.encode() * 200, 24000))
+    appmod.app.dependency_overrides[appmod.device_auth] = lambda: {"id": "dev_1", "name": "PC"}
+    try:
+        c = TestClient(appmod.app)
+        r = c.get("/api/v1/speech", params={"text": "Hello.", "voice": "Sulafat"})
+        assert r.status_code == 200 and r.headers["x-ghost-voice"] == "Sulafat"
+        house = c.get("/api/v1/speech", params={"text": "Hello."})
+        assert house.headers["x-ghost-voice"] == "Fenrir" and house.content != r.content     # never the other's cached clip
+        assert asked == ["Sulafat", ""] and store.get("gemini_voice") == "Fenrir"             # listening changes nothing
+        assert c.get("/api/v1/speech", params={"text": "Hello.", "voice": "Nobody"}).status_code == 400
+    finally:
+        appmod.app.dependency_overrides.clear()
