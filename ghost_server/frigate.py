@@ -230,6 +230,32 @@ def snapshot(event_id: str, crop: bool = False) -> bytes:
         return b""
 
 
+def latest(cam, like: bytes = b"") -> bytes:
+    """Frigate's newest picture of this camera, or b"". It's sharper than Home Assistant's. Frigate may have squeezed it to
+    16:9, which spoils faces, so it gets the shape of [like] back."""
+    if not healthy() or not (name := next((n for n, shown in camera_names().items() if cameras.same(cam, shown)), "")):
+        return b""
+    try:
+        import io
+
+        from PIL import Image
+        with _http() as c:
+            r = c.get(f"/api/{name}/latest.jpg", params={"quality": 90}, timeout=3)
+        if r.status_code != 200 or r.content[:2] != b"\xff\xd8":
+            return b""
+        if not like:
+            return r.content
+        w, h = Image.open(io.BytesIO(like)).size
+        im = Image.open(io.BytesIO(r.content)).convert("RGB")
+        if abs(im.width / im.height - w / h) < .02:
+            return r.content
+        out = io.BytesIO()
+        im.resize((round(im.height * w / h), im.height)).save(out, "JPEG", quality=92)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return b""
+
+
 def zones(frigate_camera: str) -> list[str]:
     """Zones drawn for this camera on Frigate's page (cached for 5 minutes)."""
     now = time.time()

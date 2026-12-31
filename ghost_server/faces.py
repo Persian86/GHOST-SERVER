@@ -301,6 +301,11 @@ def identify(image: str | bytes, device: dict) -> dict:
     return out
 
 
+def names_in(jpeg: bytes) -> list[str]:
+    """Who is in this picture, and nothing else: an old picture mustn't count as somebody being here now."""
+    return list(dict.fromkeys(m[0] for _, feat in engine.faces(jpeg)[:6] if (m := name_for(feat))))
+
+
 def _part_of_day() -> str:
     from .quiet import _local
     h = _local().hour
