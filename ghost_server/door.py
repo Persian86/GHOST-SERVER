@@ -74,10 +74,39 @@ def known_faces(jpeg: bytes, cam: cameras.Cam) -> list[str]:
         return []
 
 
+# Ghost's own detector has seen somebody, so no AI is offered "there's nobody": given that way out, they take it.
+SOMEBODY = ("There is someone at the front door in this picture, perhaps very close to the camera or at its edge. In one short spoken sentence, "
+            "describe them: how many people, adult or child, the clothes you can see and anything they carry. "
+            "Say only what you can clearly see. Never guess names. Reply with the sentence only.")
 # For the small model on this PC: no examples, because it tends to repeat them
 VISITOR_SIMPLE = ("Look at this picture from a front-door camera. In one short sentence, say who is at the door: how many people, adult or child, "
                   "the clothes you can see and anything they carry. Say only what you can clearly see. If there is no person, "
                   "answer: I can't see anyone. Never guess names. Answer with the sentence only.")
+
+
+def somebody(jpeg: bytes) -> bool:
+    """Ghost's own person detector: is anybody close to the door?"""
+    import io
+
+    from PIL import Image
+
+    from . import guard
+    try:
+        tall = Image.open(io.BytesIO(jpeg)).height
+        return any(p["box"][3] >= NEAR * tall for p in guard.engine.people(jpeg))
+    except Exception:  # noqa: BLE001 — no detector: the AI decides, as before
+        return False
+
+
+def visitor_prompts(jpeg: bytes, cam: cameras.Cam) -> tuple[str, str]:
+    """What to ask about this picture: (Gemini or Claude, the model on this PC)."""
+    if somebody(jpeg):
+        return SOMEBODY, SOMEBODY
+    return (f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
+            "In ONE short spoken sentence for the household, say who is at the door, e.g. "
+            "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
+            "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
+            "Never guess names. Reply with the sentence only."), VISITOR_SIMPLE
 
 
 def describe_visitor(jpeg: bytes, cam: cameras.Cam) -> str:
@@ -85,11 +114,8 @@ def describe_visitor(jpeg: bytes, cam: cameras.Cam) -> str:
     if not jpeg:
         return ""
     try:
-        text = eyes.look(jpeg, f"Someone just rang the doorbell. This is the \"{cam.name}\" camera right now. "
-                               "In ONE short spoken sentence for the household, say who is at the door, e.g. "
-                               "'It's a courier with a parcel.', 'A man in a high-vis shirt.', "
-                               "'Two kids — looks like they're selling something.', 'I can't see anyone.' "
-                               "Never guess names. Reply with the sentence only.", 80, simple=VISITOR_SIMPLE)
+        prompt, simple = visitor_prompts(jpeg, cam)
+        text = eyes.look(jpeg, prompt, 80, simple=simple)
         return (text or "").strip().strip('"')[:200]
     except Exception:  # noqa: BLE001
         return ""
@@ -194,16 +220,20 @@ NEAR = .4            # someone this tall in the picture is at the door, not pass
 
 
 def without_claude(cam: cameras.Cam, jpeg: bytes) -> dict:
-    """Claude can't look (no credit, no internet), so Guard's own detector does: is somebody close to the door?
+    """No AI can look (no credit, no internet), so Ghost's own detector does: is somebody close to the door?
     It can't describe them, but Visual ID can still name them."""
-    import io
-
-    from PIL import Image
-
-    from . import guard
-    tall = Image.open(io.BytesIO(jpeg)).height
-    near = any(p["box"][3] >= NEAR * tall for p in guard.engine.people(jpeg))
+    near = somebody(jpeg)
     return {"alert": near, "urgent": False, "summary": f"Someone's at the {place(cam)}." if near else ""}
+
+
+def missed(cam: cameras.Cam, jpeg: bytes) -> dict:
+    """The AI saw nothing worth saying. If the detector sees somebody at the door, they're announced all the same."""
+    v = without_claude(cam, jpeg)
+    if v["alert"]:
+        seen = describe_visitor(jpeg, cam)
+        if seen and "can't see" not in seen.lower():
+            v["summary"] += " " + seen
+    return v
 
 
 def on_motion(w, summary: str, jpeg: bytes, urgent: bool) -> None:

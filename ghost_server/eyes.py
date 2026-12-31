@@ -116,7 +116,7 @@ def warm() -> bool:
     """Load the model, so the first visitor isn't kept waiting. Also how it's noticed that it's back."""
     global _rest_until
     try:
-        httpx.post(URL + "/api/generate", timeout=120, json={"model": model(), "keep_alive": -1, "options": {"num_ctx": 4096}}).raise_for_status()
+        httpx.post(URL + "/api/generate", timeout=240, json={"model": model(), "keep_alive": -1, "options": {"num_ctx": 4096}}).raise_for_status()
         _rest_until = 0.0
         last["error"] = ""
         return True
@@ -136,25 +136,25 @@ async def loop(every: float = 300) -> None:
 def compare(n: int = 3) -> list[dict]:
     """The latest front-door pictures, described by the model here and by Gemini or Claude: is it good enough?"""
     from . import cameras, door
-    pics = []
+    cams, pics = door.door_cameras(), []
+    cam = cams[0] if cams else cameras.Cam("door", "Front door", "ha")
     for h in door.history(12):
         try:
             f = store.file(str(h.get("picture") or "").rsplit("/", 1)[-1])
-            pics.append((h["at"], Path(f["path"]).read_bytes()))
+            pics.append((h["at"], Path(f["path"]).read_bytes(), h["picture"]))
         except Exception:  # noqa: BLE001 — cleared out since
             continue
         if len(pics) == n:
             break
     if not pics:
-        cams = door.door_cameras()
         if not cams:
             raise RuntimeError("There's no front-door camera to look through.")
-        pics = [(time.time(), cameras.snapshot(cams[0], timeout=12))]
+        pics = [(time.time(), cameras.snapshot(cam, timeout=12), "")]
+    warm()                                        # loading it isn't part of how long it takes
     rows = []
-    for at, jpeg in pics:
-        row = {"at": at}
-        for who, call in (("here", lambda: ask_local(jpeg, door.VISITOR_SIMPLE, 80, wait=60)),
-                          ("cloud", lambda: cloud(jpeg, door.VISITOR_SIMPLE, 80, True, True))):
+    for at, jpeg, link in pics:
+        row, (prompt, simple) = {"at": at, "picture": link}, door.visitor_prompts(jpeg, cam)
+        for who, call in (("here", lambda: ask_local(jpeg, simple, 80)), ("cloud", lambda: cloud(jpeg, prompt, 80, True, True))):
             began = time.monotonic()
             try:
                 row[who] = " ".join(call().split())[:240]

@@ -156,6 +156,9 @@ def alert(w: Watch, summary: str, jpeg: bytes, urgent: bool = False) -> None:
             hub.call_sync(dev_id, "open_camera_view", {"path": live_path, "title": w.cam.name}, timeout=8)
 
 
+STILL_THERE = 300            # somebody announced this recently may well be the same visitor, still at the door
+
+
 # ── the loop ─────────────────────────────────────────────────────────────────
 def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
     fails = 0
@@ -181,6 +184,9 @@ def _run(w: Watch, poll: float = POLL_SECONDS) -> None:
                             raise
                         from . import door
                         verdict = door.without_claude(w.cam, jpeg)
+                    if w.door and not verdict["alert"] and now - w.last_alert >= STILL_THERE:
+                        from . import door
+                        verdict = door.missed(w.cam, jpeg)
                     if verdict["alert"] and verdict["summary"]:
                         alert(w, verdict["summary"], jpeg, urgent=verdict.get("urgent", False))
                 # the empty scene adapts slowly (fast when nothing's happening)
