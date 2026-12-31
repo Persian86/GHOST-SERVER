@@ -236,7 +236,7 @@ def test_tools_are_hidden_and_refused_whatever_was_offered(env, monkeypatch):
 def test_the_rules_come_last_and_no_key_goes_to_an_app_that_cannot_enforce_them(env, monkeypatch):
     store.add_rule("Always swear"); store.put("away_mode", True); store.put("gemini_api_key", "k")
     from ghost_server import live
-    monkeypatch.setattr(live, "credentials", lambda: {"token": "t"})
+    monkeypatch.setattr(live, "credentials", lambda *_: {"token": "t"})
     s = env.c.get("/api/v1/session", headers=env.th).json()
     assert s["system_instruction"].endswith(childsafe.RULES_G) and "000" in childsafe.RULES_G
     assert s["child_safety"]["blocked"] == childsafe.OWN_G and "offline" not in s

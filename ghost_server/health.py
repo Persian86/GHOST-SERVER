@@ -181,6 +181,18 @@ def _ago(seconds: float) -> str:
     return f"{s // 86400} days"
 
 
+def check_voice() -> list[dict]:
+    """Google retires voice models. Ghost moves on by himself, but it should be known."""
+    from . import live
+    if not live._usable_key():
+        return []
+    chosen = live._plain(store.get("gemini_live_model"))
+    if chosen in live._gone:
+        return [_check("Ghost's voice", False, f"Google has retired {chosen}, so Ghost now talks with {live.model_for()}.",
+                       "On the admin page, press \"Use the new voice everywhere\".")]
+    return [_check("Ghost's voice", True, chosen)]
+
+
 def check_quiet() -> list[dict]:
     """House quiet mode switched on with no end is easy to forget, and it holds back everything but the doorbell and alarms."""
     from . import quiet
@@ -202,7 +214,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_quiet() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
+           + check_quiet() + check_voice() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 

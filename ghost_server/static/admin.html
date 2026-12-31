@@ -269,7 +269,9 @@
           <label><input type="checkbox" data-k="gemini_backup" style="width:auto"> Answer when Claude can't (no credit, or it's down): describing visitors, Guard and child-safety checks. Camera pictures then go to Google</label>
           <label><input type="checkbox" data-k="share_gemini_key" style="width:auto"> Share the key if session tokens fail</label>
           <label><input type="checkbox" data-k="away_mode" style="width:auto"> Away mode: phones &amp; tablets keep working when they can't reach the server (they keep a copy of this key)</label>
-          <div class="row" style="margin-top:10px"><button class="b" onclick="test('gemini', this)">Test</button></div>
+          <label>Try the new voice (gemini-3.8-live) on these devices first</label><input data-k="gemini_live_try" autocomplete="off" placeholder="e.g. Kitchen tablet">
+          <div class="muted">Device names, comma-separated. The others stay on the live model above. Clear it to go back.</div>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="test('gemini', this)">Test</button><button class="b" onclick="test('voice_new', this)">Test the new voice</button><button class="b" onclick="test('voice_now', this)">Test the one in use</button><button class="b" onclick="test('speech', this)">Test announcements</button><button class="b" onclick="newVoice(this)">Use the new voice everywhere</button></div>
           <div class="status"></div>
         </div>
         <div class="card" id="timingCard"><h3>How fast Ghost answers</h3>
@@ -1520,6 +1522,11 @@ async function doorCheck(btn, test) {
       + r.recent.map(h => `<div class="muted">${new Date(h.at * 1000).toLocaleString()}: ${esc(h.summary)}</div>`).join("");
   } catch (e) { $("#doorSays").textContent = e.message; }
   btn.disabled = false;
+}
+async function newVoice(btn) {
+  btn.disabled = true;
+  try { await api("/admin/api/settings", {method: "PUT", body: JSON.stringify({gemini_live_model: "gemini-3.8-live", gemini_live_try: ""})}); location.reload(); }
+  catch (e) { alert(e.message); btn.disabled = false; }
 }
 async function camLinksTest(btn) {
   btn.disabled = true; $("#camLinkNote").textContent = "Testing. This can take half a minute…";

@@ -186,13 +186,15 @@ def key_rotate(request: Request, dev: dict = Depends(device_auth)):
 @router.get("/api/v1/session")
 async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
-    creds = await asyncio.to_thread(live.credentials)
+    creds = await asyncio.to_thread(live.credentials, d["name"])
+    # phones and tablets hand these on to Gemini as they are
+    ready = (lambda t: live.blocking(t, creds.get("model"))) if d["kind"] in ("phone", "tablet") else (lambda t: t)
     out = {
         "device": {"id": d["id"], "name": d["name"], "kind": d["kind"]},
         "assistant_name": store.get("assistant_name"),
         "owner_name": store.get("owner_name"),
         "system_instruction": prompt.build(d, earlier=True),
-        "server_tools": [t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])],
+        "server_tools": ready([t for t in tools.declarations("live") if access.tool_allowed(d["id"],t["name"]) and not childsafe.hidden(d["id"],t["name"])]),
         "child_safety": childsafe.public(d["id"]),
         "access": {"enabled":access.enabled(),"role":access.role(d["id"])},
         "gemini": creds,
@@ -215,7 +217,7 @@ async def session(dev: dict = Depends(device_auth)):
     key = str(store.get("gemini_api_key") or "").strip()
     if not access.limited(d["id"]) and store.get("away_mode") and key \
             and d.get("kind") in ("phone", "tablet") and (childsafe.level(d["id"]) == "all" or childsafe.knows(d["id"])):
-        out["offline"] = {"api_key": key, "model": store.get("gemini_live_model"),
+        out["offline"] = {"api_key": key, "model": live.model_for(d["name"]),
                           "voice": store.get("gemini_voice")}
     return out
 

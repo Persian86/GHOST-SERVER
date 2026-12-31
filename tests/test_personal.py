@@ -99,7 +99,7 @@ def test_profile_name_does_not_compete_with_owner_greeting_and_security_is_uncha
 
 def test_new_sessions_apply_hints_without_changing_voice_or_transcripts(env,monkeypatch):
     c,a,ah,b,bh,one,two=env
-    monkeypatch.setattr(live,'credentials',lambda:{'voice':'NormalVoice','token':'test-token'})
+    monkeypatch.setattr(live,'credentials',lambda *_:{'voice':'NormalVoice','token':'test-token'})
     personal.save(one,{'language':'fa','units':'metric','vocabulary':[{'heard':'Mya','intended':'Mia'}]});personal.assign(a,one)
     public=TestClient(app)
     response=public.get('/api/v1/session',headers=ah).json()

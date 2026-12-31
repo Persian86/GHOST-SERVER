@@ -1811,6 +1811,16 @@ async def test(what: str, _: bool = Depends(admin_auth)):
             if what == "gemini":
                 c = live.credentials()
                 return ("error" not in c), c.get("error") or ("Ephemeral token OK" if c.get("token") else c.get("note"))
+            if what in ("voice_new", "voice_now"):
+                import asyncio
+                model = live.NEW if what == "voice_new" else live.model_for()
+                r = asyncio.run(live.try_out(model))
+                return r["ok"], (f"{model}: " + (f"works. It used a tool, waited for it, and first spoke after {r['first_sound']} s." if r["ok"] else
+                                 f"it {'used' if r['used_tool'] else 'did not use'} the tool and said: {r['said'] or 'nothing'}"))
+            if what == "speech":
+                from . import speech
+                model = speech.try_out()
+                return True, f"Announcements are made with {model}."
             if what == "ha":
                 from .tools import home
                 n = len(home._req("GET", "/api/states").json())
