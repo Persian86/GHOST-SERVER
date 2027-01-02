@@ -13,15 +13,15 @@ from ghost_server.tools import brain
 def pc(tmp_path, monkeypatch):
     store.init(tmp_path / "b.db"); store.put("local_brain_devices", "Den, hub")
     lb._seen.update(at=-1e9); lb.last.update(error="")
-    f = NS(up=True, have=["gemma4:12b"], say=[], sent=[], ran=[], claude=[], result="Done.")
+    f = NS(up=True, have=["gemma4:12b"], loaded=True, say=[], sent=[], ran=[], claude=[], result="Done.")
 
     def get(url, timeout):
         if not f.up: raise httpx.ConnectError("down")
-        return httpx.Response(200, json={"models": [{"name": n} for n in f.have]}, request=httpx.Request("GET", url))
+        return httpx.Response(200, json={"models": [{"name": n} for n in f.have if f.loaded or url.endswith("/tags")]}, request=httpx.Request("GET", url))
 
     def post(url, json, timeout):
         if not f.up: raise httpx.ConnectError("down")
-        f.sent.append(json | {"messages": list(json["messages"])}); m = f.say.pop(0)
+        f.sent.append(json | {"messages": list(json.get("messages", []))}); m = f.say.pop(0)
         if isinstance(m, Exception): raise m
         return httpx.Response(200, json={"message": m}, request=httpx.Request("POST", url))
     monkeypatch.setattr(lb.httpx, "get", get); monkeypatch.setattr(lb.httpx, "post", post)
@@ -44,6 +44,13 @@ def test_who_it_is_for(pc, monkeypatch):
     monkeypatch.setattr(childsafe, "level", lambda d: "all")
     pc.have = []; lb._seen.update(at=-1e9); assert not lb.on_for(DEV) and "downloaded" in health.check_local_brain()[0]["detail"]
     store.put("local_brain_devices", ""); assert not lb.on_for(DEV) and health.check_local_brain() == []
+
+
+def test_not_used_until_loaded(pc):
+    """Loading takes minutes after a restart: Gemini carries on until then."""
+    pc.loaded = False; assert not lb.on_for(DEV) and "loading" in health.check_local_brain()[0]["detail"]
+    pc.loaded = True; pc.say = [{}]; sizes = lb.warm() and pc.sent[-1]["options"]
+    assert sizes == {"num_ctx": lb.CONTEXT} and lb.on_for(DEV)
 
 
 def test_uses_a_tool_then_answers(pc):
