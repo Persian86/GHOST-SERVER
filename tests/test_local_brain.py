@@ -202,3 +202,19 @@ def test_the_speaker_is_recognised_before_answering(pc, monkeypatch):
     monkeypatch.setattr(chat, "reply", lambda *a: (order.append("answer"), {"text": "Nothing."})[1])
     r = TestClient(app.app).post("/api/v1/local/command", headers={"Authorization": f"Bearer {key}"}, content=b"\0\0" * 40000)
     assert r.json()["text"] == "Nothing." and order == ["who", "answer"]
+
+
+def test_mixed_voice_and_every_choice_is_on_the_page(pc, monkeypatch):
+    import asyncio, pathlib
+    from ghost_server import app
+    sent = []
+    class Box:
+        def __init__(self, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json): sent.append(json); return httpx.Response(200, content=b"\0\0" * 900, request=httpx.Request("POST", url))
+    monkeypatch.setattr(pc_speech.httpx, "AsyncClient", Box)
+    asyncio.run(pc_speech.kokoro("hi")); store.put("kokoro_voice", "gone"); asyncio.run(pc_speech.kokoro("hi")); asyncio.run(pc_speech.kokoro("hi", "am_puck"))
+    assert [(s["voice"], s["lang_code"]) for s in sent] == [("bm_fable+am_michael", "b")] * 2 + [("am_puck", "a")]
+    page = (pathlib.Path(app.__file__).parent / "static" / "admin.html").read_text()
+    assert all(f'<option value="{v}">' in page for v in pc_speech.KOKORO)
