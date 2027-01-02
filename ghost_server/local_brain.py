@@ -3,7 +3,7 @@
 Off until devices are named on the admin page. For those, speech is heard, understood and spoken on the AI PC and nothing
 goes to Gemini. Plain commands are done by rules first (local_commands.py), this model does the rest, and it hands anything
 hard to Claude as text: only the question, never the sound or the rest of the conversation. If the model isn't running,
-the device goes back to Gemini by itself.
+Claude answers, from the words alone.
 
 With child safety on, its rules go in front of every question until an adult is recognised, and tools.run refuses what isn't allowed
 whatever the model asks for (childsafe.py).
@@ -21,7 +21,7 @@ import httpx
 from . import store, tools
 from .claude import FunctionCall
 
-CONTEXT = 12288                          # words it can hold in mind, in tokens: more costs graphics memory
+CONTEXT = 16384                          # words it can hold in mind, in tokens: more costs graphics memory
 ROUNDS = 5
 VOICE_LIMIT = 34.0                       # s: a tablet stops waiting for a spoken answer at 40
 TEXT_LIMIT = 120.0
@@ -29,7 +29,8 @@ HARD = "think_deeply"
 # A small model is slower and picks worse with all sixty tools in front of it, so it gets the everyday ones.
 EVERYDAY = (HARD, "home_assistant", "timer", "reminder", "lists", "notes", "weather", "news", "web_search", "calendar", "recall",
             "remember", "speaker_music", "where_is", "who_is_here", "show_camera", "camera_history", "front_door", "announce",
-            "list_devices", "guard_mode", "marquee", "meals", "grown_up_check")
+            "list_devices", "guard_mode", "marquee", "meals", "grown_up_check", "toothbrush_mode", "show_place", "check_camera", "calendar_add",
+            "spotify_extra", "music_follow", "find_phone", "speak_at_door", "device_action")
 _seen = {"at": -1e9, "ok": False, "why": "", "for": ("", "")}
 last = {"seconds": 0.0, "error": "", "at": 0.0}
 
@@ -47,18 +48,21 @@ def model() -> str:
 
 
 def chosen(name: str) -> bool:
-    return bool(name) and name.strip().lower() in [n.strip().lower() for n in str(store.get("local_brain_devices") or "").split(",") if n.strip()]
+    """Named on the admin page; "all" is every device."""
+    return bool(name) and bool({name.strip().lower(), "all"} & set(n.strip().lower() for n in str(store.get("local_brain_devices") or "").split(",") if n.strip()))
 
 
 def ready() -> bool:
-    """Is it running, with the model loaded? Loading takes minutes after a restart, and nobody should wait through that.
+    """Is it running, with the model loaded? Loading takes minutes after a restart, and Claude answers until then.
     Remembered for half a minute."""
     now, want = time.monotonic(), (url(), model())
     if _seen["for"] != want or now - _seen["at"] > 30:
         ok, why = False, "It isn't running on the AI PC."
         try:
             def has(what: str) -> bool:
-                have = [str(m.get("name")) for m in httpx.get(f"{want[0]}/api/{what}", timeout=1.5).json().get("models") or []]
+                # loaded at another size, it would load all over again at the first question
+                have = [str(m.get("name")) for m in httpx.get(f"{want[0]}/api/{what}", timeout=1.5).json().get("models") or []
+                        if m.get("context_length") in (None, CONTEXT) or what != "ps"]
                 return want[1] in have or want[1] + ":latest" in have
             ok = has("ps")
             why = "" if ok else "It's still loading." if has("tags") else f"{want[1]} hasn't been downloaded."
@@ -159,11 +163,63 @@ def _question(device: dict, text: str) -> str:
     return (rules + "\n\n" if rules else "") + f"[It is {now.strftime('%A %d %B %Y, %I:%M %p')}.{' ' + ' '.join(who.split())[:400] if who else ''}]\n{text}"
 
 
-def offered(did: str) -> list[dict]:
+OWN = "this_device"
+# the device's own way of doing what a tool above does for the whole house, or only for the server's use
+NOT_OWN = {"set_timer", "speak_on_phone", "show_notification", "scan_face", "open_brushing", "marquee_player"}
+
+
+def own_tool(device: dict) -> dict | None:
+    """What the device being spoken to can do itself (open an app, show a page), as one tool with a short list of actions: as
+    forty separate tools they'd take too long to read."""
+    from . import access
+    from .hub import hub
+    did = device.get("id", "")
+    if not hub.is_online(did) or access.limited(did):
+        return None
+    return _own(hub.conns[did].capabilities)
+
+
+def _own(caps: list[dict]) -> dict | None:
+    lines, names = [], []
+    for c in caps:
+        if c.get("name") in NOT_OWN:
+            continue
+        props = ((c.get("parameters") or {}).get("properties") or {})
+        args = ", ".join(k + (": " + "|".join(map(str, v["enum"][:14])) if isinstance(v, dict) and v.get("enum") else "") for k, v in props.items())
+        about = re.split(r"(?<=[.!?])\s", " ".join(str(c.get("description") or "").split()))[0][:120]
+        lines.append(f"- {c['name']}({args}): {about}")
+        names.append(c["name"])
+    if not names:
+        return None
+    return {"name": OWN, "description": "Do something on the device they're talking to. Only for what no other tool does.\n" + "\n".join(sorted(lines)),
+            "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": sorted(names)},
+                           "args": {"type": "OBJECT", "description": "The action's own arguments, by name", "properties": {}}}, "required": ["action"]}}
+
+
+def _run_own(device: dict, args: dict) -> str:
+    """The same checks as a typed chat makes (chat.py), before the device is asked."""
+    from . import access, childsafe
+    from .hub import hub
+    did, action, given = device["id"], str(args.get("action") or ""), args.get("args")
+    given = given if isinstance(given, dict) else {k: v for k, v in args.items() if k not in ("action", "args")}
+    if not hub.is_online(did) or action not in {c.get("name") for c in hub.conns[did].capabilities} or action in NOT_OWN:
+        return f"This device can't '{action}'. Nothing was done."
+    if action in childsafe.own_blocked(did):
+        return childsafe.REFUSED
+    no = access.authorize_action(did, "device_action", {"device_id": did, "action": action, "args": given})
+    if no:
+        return no
+    r = hub.call_sync(did, action, given)
+    return str(r.get("result")) if r.get("ok") else f"failed: {r.get('error')}"
+
+
+def offered(device: dict) -> list[dict]:
     """The same list whoever is there, so it needn't be read again; what a child may not use is refused when it's called."""
     from . import access
+    did = device.get("hub_id") or device.get("id", "")
     have = {d["name"]: d for d in tools.declarations("chat") if access.tool_allowed(did, d["name"])}
-    return [have[n] for n in EVERYDAY if n in have]
+    own = own_tool(device) if not device.get("hub_id") else None
+    return [have[n] for n in EVERYDAY if n in have] + ([own] if own else [])
 
 
 def _hard(args: dict, left: float, did: str) -> str:
@@ -204,7 +260,7 @@ def read_ahead(device: dict) -> bool:
             return False
         _ahead["have"] = want
     try:
-        ask(chat + [{"role": "user", "content": "[It is"}], offered(device.get("hub_id") or device["id"]), 60, most=1)
+        ask(chat + [{"role": "user", "content": "[It is"}], offered(device), 60, most=1)
         return True
     except Down:
         _ahead["have"] = None
@@ -231,7 +287,7 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
     from . import music_handoff, recall
     until = time.monotonic() + (VOICE_LIMIT if voice else TEXT_LIMIT)
     did = device.get("hub_id") or device["id"]
-    decls = offered(did)
+    decls = offered(device)
     names = {d["name"] for d in decls}
     chat = _so_far(device, voice, recall.turns(device, 9)[:-1])
     chat.append({"role": "user", "content": _question(device, text)})
@@ -257,6 +313,8 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
         for c in calls:
             if c.name not in names:
                 result = f"There's no tool called {c.name}."
+            elif c.name == OWN:
+                result = _run_own(device, c.args)
             elif c.name == HARD and voice:
                 result = _hard(c.args, until - time.monotonic(), did)
             else:
@@ -277,7 +335,13 @@ TRIAL = (("Turn off the lounge lights and close the blinds", "home_assistant"), 
          ("Put on some Fleetwood Mac", "speaker_music"), ("Did a parcel turn up while we were out?", "camera_history"),
          ("Tell everyone dinner is ready", "announce"), ("Who won the cricket last night?", "web_search"),
          ("Is it better to fix my home loan or leave it variable, and why?", HARD), ("If a train leaves at 9:40 and takes 95 minutes with a 12 minute delay, when does it arrive?", HARD),
-         ("Good morning", ""), ("Thanks, that's all", ""))
+         ("Show me the pharmacy on the map", "show_place"), ("Is there a car in the driveway right now?", "check_camera"),
+         ("Put swimming on the calendar for Friday at four", "calendar_add"), ("I can't find my phone", "find_phone"), ("Let's brush our teeth", "toothbrush_mode"),
+         ("Show the Spotify page", OWN), ("Turn this tablet up to eighty", OWN), ("Good morning", ""), ("Thanks, that's all", ""))
+_TABLET = [{"name": "show_page", "description": "Show one of this tablet's own pages.", "parameters": {"properties": {"page": {"enum": ["home", "spotify", "map", "cameras", "news", "weather"]}}}},
+           {"name": "set_media_volume", "description": "Set this tablet's volume, 0-100.", "parameters": {"properties": {"level": {}}}},
+           {"name": "open_app", "description": "Open some other app on this tablet.", "parameters": {"properties": {"name": {}}}},
+           {"name": "youtube", "description": "Show YouTube on this tablet.", "parameters": {"properties": {"query": {}}}}]
 
 
 def trial(which: str = "") -> dict:
@@ -286,7 +350,7 @@ def trial(which: str = "") -> dict:
     dev = {"id": "", "name": "Test", "kind": "room"}
     _ahead["have"] = None
     have = {d["name"]: d for d in tools.declarations("chat")}
-    decls, rows = [have[n] for n in EVERYDAY if n in have], []
+    decls, rows = [have[n] for n in EVERYDAY if n in have] + [_own(_TABLET)], []
     ask([{"role": "system", "content": instruction(dev, True)}, {"role": "user", "content": "Hello"}], decls, 180, which)      # loading it isn't counted
     for said, want in TRIAL:
         began = time.monotonic()

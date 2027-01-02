@@ -1,11 +1,11 @@
 # Ghost thinking on the AI PC
 
-For the devices named on the admin page (Voice & AI → "Think on this PC instead of Gemini"), speech is heard by Whisper, understood by
-a free model in [Ollama](https://ollama.com) and spoken by Piper, all on the AI PC. Gemini isn't used. Hard questions go to Claude as
+For the devices named on the admin page, or `all` of them (System & security → "Think on this PC instead of Gemini"), speech is heard by Whisper, understood by
+a free model in [Ollama](https://ollama.com) and spoken by Kokoro or Piper, all on the AI PC. Gemini isn't used. Hard questions go to Claude as
 text: just the question. Web search, weather, news and music still use the internet.
 
-Order: plain commands by rules, then the model here, which can hand a question to Claude. If it isn't running, the device goes back to
-Gemini. With child safety on, its rules
+Order: plain commands by rules, then the model here, which can hand a question to Claude. If it isn't running, Claude answers
+from the words alone. With child safety on, its rules
 go in front of every question until an adult is recognised.
 
 ## Install (on the AI PC)
@@ -36,7 +36,7 @@ Without room on a card, use `kokoro-fastapi-cpu:latest` and leave out `--gpus`. 
 ## Limits for now
 
 - He has one of Kokoro's voices, not his usual one.
-- He can't work the device itself (open an app, change its volume).
+- Desktop Ghost and the room screens still talk through Gemini.
 
 ## Remove
 

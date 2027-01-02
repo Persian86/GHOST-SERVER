@@ -337,14 +337,14 @@
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
         <div class="card"><h3>Think on this PC instead of Gemini</h3>
-          <div class="status">For the devices named here, Ghost hears, thinks and speaks on your own AI PC. Nothing goes to Gemini. Hard questions go to Claude as text. If the AI PC's model isn't running, they go back to Gemini by themselves. Install it first (docs/LOCAL_BRAIN.md).</div>
-          <label>Devices (names, with commas between; empty = none)</label><input data-k="local_brain_devices" autocomplete="off" placeholder="Hub">
+          <div class="status">For the devices named here, Ghost hears, thinks and speaks on your own AI PC. Nothing goes to Gemini. Hard questions go to Claude as text. If the AI PC's model isn't running, Claude answers instead. Desktop Ghost and the room screens can't use this yet. Install it first (docs/LOCAL_BRAIN.md).</div>
+          <label>Devices (names with commas between, or all; empty = none)</label><input data-k="local_brain_devices" autocomplete="off" placeholder="Hub">
           <label>Model</label><input data-k="local_brain_model" id="brainModel" autocomplete="off">
           <label>Voice on those devices</label><select data-k="kokoro_voice" id="kokoroVoice"><option value="bm_fable+am_michael">Fable and Michael mixed</option><option value="am_michael+am_fenrir">Michael and Fenrir mixed</option><option value="bm_george">George (British)</option><option value="bm_fable">Fable (British)</option><option value="bm_lewis">Lewis (British)</option><option value="bm_daniel">Daniel (British)</option><option value="am_michael">Michael (American)</option><option value="am_fenrir">Fenrir (American)</option><option value="am_puck">Puck (American)</option><option value="am_onyx">Onyx (American)</option><option value="bf_emma">Emma (British)</option><option value="bf_isabella">Isabella (British)</option><option value="af_heart">Heart (American)</option><option value="af_bella">Bella (American)</option></select>
           <div class="row" style="margin-top:10px"><button class="b" onclick="kokoroHear(this)">Hear it</button></div>
           <div id="kokoroSays" class="status" role="status"></div>
           <div class="row" style="margin-top:10px"><button class="b" onclick="brainTrial(this)">Test this model</button></div>
-          <div class="muted">Asks it 16 everyday things and checks it picks the right tool. Nothing in the house is switched.</div>
+          <div class="muted">Asks it 23 everyday things and checks it picks the right tool. Nothing in the house is switched.</div>
           <div id="brainSays" class="status" role="status"></div>
           <div id="brainRows"></div>
         </div>
@@ -352,6 +352,7 @@
           <div class="status">A small free AI on the AI PC's graphics card describes who's at the front door in daylight, so those pictures stay at home. After dark, and for what Guard sees, Gemini does it. If this PC is slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
           <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it for the front door in daylight</label>
           <label><input type="checkbox" data-k="local_eyes_night" style="width:auto"> After dark too</label>
+          <label><input type="checkbox" data-k="local_eyes_all" style="width:auto"> Every camera, day and night, and never Gemini</label>
           <label>Model</label><input data-k="local_eyes_model" autocomplete="off">
           <div class="row" style="margin-top:10px"><button class="b" onclick="eyesCompare(this)">Compare it with Gemini on the last visitors</button></div>
           <div class="muted">Comparing sends those pictures to Gemini, or to Claude if Gemini can't answer.</div>
@@ -1637,7 +1638,7 @@ async function kokoroHear(btn) {
   btn.disabled = false;
 }
 async function brainTrial(btn) {
-  btn.disabled = true; $("#brainSays").textContent = "Asking it 16 things. The first time takes a minute or two…"; $("#brainRows").innerHTML = "";
+  btn.disabled = true; $("#brainSays").textContent = "Asking it 23 things. The first time takes a minute or two…"; $("#brainRows").innerHTML = "";
   try {
     const r = await api("/admin/api/local-brain/trial", {method: "POST", body: JSON.stringify({model: $("#brainModel").value})});
     $("#brainSays").textContent = `${r.model}: ${r.right} of ${r.of} right. Usually ${r.usual} s, slowest ${r.slowest} s.`;

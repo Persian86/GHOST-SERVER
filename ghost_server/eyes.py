@@ -52,9 +52,14 @@ def daytime() -> bool:
     return _sun["up"]
 
 
+def everything() -> bool:
+    """Every camera, day and night, and never Gemini: Claude is asked when the model here can't say."""
+    return on() and bool(store.get("local_eyes_all"))
+
+
 def its_turn() -> bool:
-    """The small model sees poorly in the dark, so Gemini has the nights."""
-    return on() and (bool(store.get("local_eyes_night")) or daytime())
+    """The small model sees poorly in the dark, so Gemini has the nights unless it's been given everything."""
+    return on() and (everything() or bool(store.get("local_eyes_night")) or daytime())
 
 
 def model() -> str:
@@ -116,9 +121,9 @@ def cloud(jpeg: bytes, prompt: str, max_tokens: int, fast: bool, gemini_first: b
 
 def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: str = "", good=None, here: bool = True) -> str:
     """What the picture shows. [simple] is the wording for the small model, [good] says whether its answer can be used.
-    [here]: False for pictures that always go to Gemini."""
+    [here]: False for pictures that go to Gemini unless everything stays here."""
     global _rest_until
-    if here and its_turn() and time.monotonic() >= _rest_until:
+    if (here or everything()) and its_turn() and time.monotonic() >= _rest_until:
         began = time.monotonic()
         try:
             text = ask_local(jpeg, simple or prompt, max_tokens, as_json=good is not None)
@@ -130,7 +135,7 @@ def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: s
         except Exception as e:  # noqa: BLE001
             _rest_until = time.monotonic() + REST
             last.update(by="", error=_why(e), at=time.time())
-    return cloud(jpeg, prompt, max_tokens, fast, gemini_first=on())
+    return cloud(jpeg, prompt, max_tokens, fast, gemini_first=on() and not everything())
 
 
 def usable(text: str) -> bool:

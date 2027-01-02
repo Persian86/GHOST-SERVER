@@ -194,7 +194,7 @@ def check_local_brain() -> list[dict]:
     if not str(store.get("local_brain_devices") or "").strip():
         return []
     ok = local_brain.ready()
-    return [_check("Thinking on this PC", ok, local_brain.model() if ok else local_brain._seen["why"] + " Those devices are using Gemini.",
+    return [_check("Thinking on this PC", ok, local_brain.model() if ok else local_brain._seen["why"] + " Claude is answering for those devices.",
                    "" if ok else "On the AI PC: sudo docker start ghost-brain")]
 
 

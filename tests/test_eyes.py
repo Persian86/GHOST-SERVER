@@ -122,3 +122,17 @@ def test_being_busy_with_another_picture_is_not_a_failure(pc, monkeypatch):
     with eyes._one:
         assert eyes.look(jpeg(), "Who?", 80) == "From Gemini."
     assert not eyes.last["error"] and eyes.look(jpeg(), "Who?", 80) == pc.says        # straight back to this PC
+
+
+def test_every_camera_here_and_never_gemini(tmp_path, monkeypatch):
+    from ghost_server import eyes, spare, store
+    from ghost_server.tools import brain
+    store.init(tmp_path / "e.db"); store.put("local_eyes", True); store.put("local_eyes_all", True)
+    monkeypatch.setattr(eyes, "daytime", lambda: False); monkeypatch.setattr(eyes, "_rest_until", 0.0)
+    monkeypatch.setattr(spare, "ready", lambda: True); monkeypatch.setattr(spare, "ask", lambda *a: (_ for _ in ()).throw(AssertionError("Gemini was asked")))
+    monkeypatch.setattr(eyes, "ask_local", lambda *a, **k: "a man in a red cap")
+    assert eyes.look(b"x", "who?", 60, here=False) == "a man in a red cap"
+    def down(*a, **k): raise RuntimeError("down")
+    monkeypatch.setattr(eyes, "ask_local", down)
+    monkeypatch.setattr(brain, "claude", lambda **k: type("C", (), {"complete": lambda self, m, **kw: ("Claude saw", [])})())
+    assert eyes.look(b"x", "who?", 60, here=False) == "Claude saw"
