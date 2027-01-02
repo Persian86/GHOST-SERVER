@@ -47,10 +47,9 @@ static esp_websocket_client_handle_t socket_client;
 static RingbufHandle_t playback;
 static QueueHandle_t commands;
 static lv_obj_t *avatar, *mouth, *status_label, *talk_label, *talk_button;
-static lv_obj_t *sparkles[10];
 static lv_obj_t *end_button,*setup_button;
 static lv_obj_t *mic_meter,*mic_caption;
-static lv_obj_t *eyes[2],*irises[2],*brows[2],*arms[2],*shadow;
+static lv_obj_t *eyes,*arms[2];
 static ghost_motion_t motion;
 // Weather card. The websocket task fills `incoming` and raises card_ready; the
 // LVGL task copies it and builds the panel once. The panel is opaque and never
@@ -63,15 +62,24 @@ static portMUX_TYPE card_mux=portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool card_ready;
 static lv_obj_t *card_panel;
 static int64_t card_until;
-// Where the avatar sits on the 480x480 screen (centred near the top).
-#define AVATAR_X ((480-(int)ghost_art_body.header.w)/2)
-#define AVATAR_Y 40   // clear of the Setup button in the top-right corner
-static const lv_image_dsc_t *const mouths[GHOST_ART_MOUTHS]={&ghost_art_mouth0,&ghost_art_mouth1,
-    &ghost_art_mouth2,&ghost_art_mouth3,&ghost_art_mouth4,&ghost_art_mouth5};
-static const lv_image_dsc_t *const arm_left[GHOST_ART_ARM_POSES]={&ghost_art_arm_l0,&ghost_art_arm_l1,
-    &ghost_art_arm_l2,&ghost_art_arm_l3,&ghost_art_arm_l4,&ghost_art_arm_l5,&ghost_art_arm_l6};
-static const lv_image_dsc_t *const arm_right[GHOST_ART_ARM_POSES]={&ghost_art_arm_r0,&ghost_art_arm_r1,
-    &ghost_art_arm_r2,&ghost_art_arm_r3,&ghost_art_arm_r4,&ghost_art_arm_r5,&ghost_art_arm_r6};
+// Ghost's pictures are rectangles cut from one finished 480x480 scene (tools/render_starlight_art.py),
+// so they are solid, line up where they were cut and need no blending.
+static lv_image_dsc_t sky_art,body_art,eye_art[GHOST_ART_EYES_N],mouth_art[GHOST_ART_MOUTH_N],
+    arm_art[2][GHOST_ART_ARM_L_N];
+_Static_assert(GHOST_ART_ARM_L_N==GHOST_ART_ARM_R_N,"both arms need the same poses");
+static void art(lv_image_dsc_t *out,int count,int at,int w,int h)
+{
+    for(int i=0;i<count;i++) out[i]=(lv_image_dsc_t){
+        .header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_RGB565,.w=w,.h=h,.stride=w*2},
+        .data_size=w*h*2,.data=ghost_art+at+i*w*h*2};
+}
+#define ART(out,name) art(out,GHOST_ART_##name##_N,GHOST_ART_##name##_AT,GHOST_ART_##name##_W,GHOST_ART_##name##_H)
+// The avatar's box holds him, his arms and any hat: LVGL cuts off what's outside it.
+#define AVATAR_X 100
+#define AVATAR_W 280
+// A picture inside the avatar, where it was cut from the scene.
+#define ON_BODY(obj,name) lv_obj_set_pos(obj,GHOST_ART_##name##_X-AVATAR_X,GHOST_ART_##name##_Y)
+#define EYES_AHEAD (GHOST_ART_GAZE_ROWS/2*GHOST_ART_GAZE_COLS+GHOST_ART_GAZE_COLS/2)
 static char error_text[160] = "Tap Ghost to try again";
 static char packet[4097];
 static char voice_pin[GHOST_PIN_MAX];
@@ -201,7 +209,7 @@ static void weather_icon(lv_obj_t *parent,int x,int y,int size,const char *desc,
     int s=size;
     if(clear) {
         lv_obj_t *sun=shape(parent,x+s*45/100,y,s*48/100,s*48/100,day?0xffc94a:0xe8e2c4,LV_RADIUS_CIRCLE);
-        if(!day) {lv_obj_t *bite=shape(parent,x+s*58/100,y-s*4/100,s*40/100,s*40/100,0x241b3d,LV_RADIUS_CIRCLE);(void)bite;}
+        if(!day) {lv_obj_t *bite=shape(parent,x+s*58/100,y-s*4/100,s*40/100,s*40/100,0x151a40,LV_RADIUS_CIRCLE);(void)bite;}
         (void)sun;
     }
     if(cloud) {
@@ -218,7 +226,7 @@ static void hide_card(void)
 {
     if(!card_panel) return;
     lv_obj_delete(card_panel);card_panel=NULL;
-    lv_obj_remove_flag(avatar,LV_OBJ_FLAG_HIDDEN);lv_obj_remove_flag(shadow,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(avatar,LV_OBJ_FLAG_HIDDEN);
 }
 
 // Deleting the panel inside its own click handler is unsafe; the next frame does it.
@@ -227,25 +235,25 @@ static void card_tap(lv_event_t *event) {card_until=0;}
 static void show_card(const weather_card_t *w)
 {
     hide_card();
-    lv_obj_add_flag(avatar,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(shadow,LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *p=card_panel=shape(lv_screen_active(),24,68,432,272,0x241b3d,22);
+    lv_obj_add_flag(avatar,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *p=card_panel=shape(lv_screen_active(),24,68,432,272,0x151a40,22);
     lv_obj_add_flag(p,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(p,card_tap,LV_EVENT_CLICKED,NULL);
     char text[48];
-    card_label(p,22,14,260,&lv_font_montserrat_20,0xb9b3cc,w->city[0]?w->city:"Weather");
+    card_label(p,22,14,260,&lv_font_montserrat_20,0xaeb6e0,w->city[0]?w->city:"Weather");
     snprintf(text,sizeof text,"%d\xC2\xB0",w->temp);
     card_label(p,20,40,0,&lv_font_montserrat_48,0xffffff,text);
     card_label(p,22,98,270,&lv_font_montserrat_20,0xeeeafb,w->desc);
     weather_icon(p,312,18,96,w->desc,w->day);
-    if(w->days) shape(p,18,136,396,2,0x3a2f57,1);
+    if(w->days) shape(p,18,136,396,2,0x2c3470,1);
     for(int i=0;i<w->days;i++) {
         const card_day_t *d=&w->day_info[i];
         int x=14+i*136;
-        card_label(p,x+8,148,0,&lv_font_montserrat_20,0xb9b3cc,d->dow);
+        card_label(p,x+8,148,0,&lv_font_montserrat_20,0xaeb6e0,d->dow);
         weather_icon(p,x+78,146,40,d->desc,true);
         snprintf(text,sizeof text,"%d\xC2\xB0 / %d\xC2\xB0",d->hi,d->lo);
         card_label(p,x+8,190,124,&lv_font_montserrat_24,0xffffff,text);
-        card_label(p,x+8,222,124,&lv_font_montserrat_16,0xd2cde4,d->desc);
+        card_label(p,x+8,222,124,&lv_font_montserrat_16,0xc6cdf0,d->desc);
         if(d->rain>=0) {
             snprintf(text,sizeof text,"%d%% rain",d->rain);
             card_label(p,x+8,244,124,&lv_font_montserrat_16,0x6fb7ff,text);
@@ -264,7 +272,7 @@ enum {HAT_NONE,HAT_GUARD,HAT_PLUG,HAT_TINFOIL,HAT_BUCKET,HAT_MINER};
 static atomic_int want_hat=HAT_NONE;
 static int shown_hat=-1;
 static lv_obj_t *hat;
-#define HY(y) ((y)+60)        /* hat container starts 60 px above the body image */
+#define HY(y) ((y)+56)        /* hat container starts 60 px above the body image; his head is a little higher now */
 
 static void dot(lv_obj_t *p,int cx,int cy,int d,uint32_t color) {shape(p,cx-d/2,cy-d/2,d,d,color,LV_RADIUS_CIRCLE);}
 
@@ -273,10 +281,10 @@ static void build_hat(int kind)
     if(hat) {lv_obj_delete(hat);hat=NULL;}
     if(kind==HAT_NONE || !avatar) return;
     hat=lv_obj_create(avatar);lv_obj_remove_style_all(hat);
-    lv_obj_set_pos(hat,0,-60);lv_obj_set_size(hat,ghost_art_body.header.w,100);
+    lv_obj_set_pos(hat,0,GHOST_ART_BODY_Y-60);lv_obj_set_size(hat,AVATAR_W,100);
     lv_obj_add_flag(hat,LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_remove_flag(hat,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
-    const int cx=GHOST_ART_CX;
+    const int cx=239-AVATAR_X;   // the middle of his head
     switch(kind) {
     case HAT_GUARD:                                    // navy peaked cap, chequered band, visor, badge
         shape(hat,cx-72,HY(-24),144,42,0x16224a,18);
@@ -389,45 +397,30 @@ static void animate(lv_timer_t *timer)
             ESP_LOGI("ghost_light","Backlight %d%% (state %d)",light,current);
         shown_light=light;
     }
-    static int shown_blink=-1,shown_gx=99,shown_gy=99,shown_brow=99;
-    int blink=256-(int)lroundf(f.blink*240);
-    // Ease the happy squint in and out (~0.25 s) instead of snapping, which
-    // read as a flicker at the end of a conversation.
-    static float happy=0;
-    happy+=((reaction==REACT_HAPPY?1.0f:0.0f)-happy)*0.25f;
-    if(happy<0.02f) happy=0;
-    int squint=256-(int)lroundf(happy*126.0f);
-    if(blink>squint) blink=squint;
-    if(asleep) blink=40;
-    if(blink<32) blink=32;
-    int gaze_x=asleep?0:2*(int)lroundf(fmaxf(-6,fminf(6,f.gaze_x*1.2f))/2.0f);
-    int gaze_y=asleep?0:2*(int)lroundf(fmaxf(-4,fminf(4,f.gaze_y))/2.0f);
-    int brow=(int)lroundf(f.brow);
-    if(reaction==REACT_PERK) brow=-4;
-    else if(reaction==REACT_HAPPY) brow=-2;
-    else if(current==ERROR_STATE) brow=3;
-    if(asleep) brow=1;
-    for(int side=0;side<2;side++) {
-        if(blink!=shown_blink) lv_obj_set_style_transform_scale_y(eyes[side],blink,0);
-        if(gaze_x!=shown_gx || gaze_y!=shown_gy)
-            lv_obj_set_pos(irises[side],(ghost_art_eye.header.w-ghost_art_iris.header.w)/2+gaze_x,
-                (ghost_art_eye.header.h-ghost_art_iris.header.h)/2+gaze_y);
-        if(brow!=shown_brow) lv_obj_set_y(brows[side],GHOST_ART_BROW_Y+brow);
-    }
-    shown_blink=blink;shown_gx=gaze_x;shown_gy=gaze_y;shown_brow=brow;
-    // Friendly open smile at rest (like the desktop); speech opens it further.
-    int shape_index=current==SPEAKING?1+(int)lroundf(f.mouth*4.0f):current==ERROR_STATE?0:2;
-    if(reaction==REACT_HAPPY) shape_index=3;
+    // One picture of both eyes at a time: a blink or a mood first, otherwise where he's looking.
+    static int shown_eyes=EYES_AHEAD;
+    int looking=(int)lroundf(fmaxf(-2,fminf(2,f.gaze_x*0.9f)))+GHOST_ART_GAZE_COLS/2;
+    int up=(int)lroundf(fmaxf(-1,fminf(1,f.gaze_y*0.7f)))+GHOST_ART_GAZE_ROWS/2;   // the rows run from up to down
+    int eye=up*GHOST_ART_GAZE_COLS+looking;
+    if(reaction==REACT_PERK) eye=GHOST_EYES_SURPRISED;
+    else if(reaction==REACT_HAPPY) eye=GHOST_EYES_HAPPY;
+    else if(current==ERROR_STATE) eye=GHOST_EYES_WORRIED;
+    if(asleep || f.blink>0.9f) eye=GHOST_EYES_SHUT;
+    else if(f.blink>0.62f) eye=GHOST_EYES_NEARLY;
+    else if(f.blink>0.25f) eye=GHOST_EYES_HALF;
+    if(eye!=shown_eyes) {lv_image_set_src(eyes,&eye_art[eye]);shown_eyes=eye;}
+    // Friendly open smile at rest (like the desktop); speech opens and closes it.
+    int shape_index=current==SPEAKING?(int)lroundf(f.mouth*(GHOST_MOUTH_SMILE-1)):current==ERROR_STATE?0:
+        current==THINKING?GHOST_MOUTH_THINK:GHOST_MOUTH_SMILE;
+    if(reaction==REACT_HAPPY) shape_index=GHOST_MOUTH_SMILE;
     if(asleep) shape_index=0;
-    if(shape_index<0) shape_index=0;
-    if(shape_index>=GHOST_ART_MOUTHS) shape_index=GHOST_ART_MOUTHS-1;
-    static int shown_mouth=-1;
-    if(shape_index!=shown_mouth) {lv_image_set_src(mouth,mouths[shape_index]);shown_mouth=shape_index;}
-    // Arms: seven real cloth poses rendered from the avatar model (low ..
+    static int shown_mouth=GHOST_MOUTH_SMILE;
+    if(shape_index!=shown_mouth) {lv_image_set_src(mouth,&mouth_art[shape_index]);shown_mouth=shape_index;}
+    // Arms: real cloth poses rendered from the avatar model (low ..
     // raised), so the arm always stays joined to the body. A smoothed pose
     // value eases between them; the picture only swaps when the nearest pose
     // changes, so only the two small arm patches ever redraw.
-    static float arm_pose[2]={GHOST_ART_ARM_REST,GHOST_ART_ARM_REST};
+    static float arm_pose[2]={3,3};           // 0 low .. 3 resting .. 6 raised
     static int shown_arm[2]={GHOST_ART_ARM_REST,GHOST_ART_ARM_REST};
     {
         float t=now/1000000.0f,level=speech_level/100.0f;
@@ -442,11 +435,13 @@ static void animate(lv_timer_t *timer)
             else if(reaction==REACT_HAPPY) target=5.0f;
             if(asleep) target=2.0f;
             arm_pose[side]+=(target-arm_pose[side])*0.12f;
-            int pose=(int)lroundf(arm_pose[side]);
+            float at=arm_pose[side];
+            int pose=(int)lroundf(at<3?at*GHOST_ART_ARM_REST/3:
+                GHOST_ART_ARM_REST+(at-3)*(GHOST_ART_ARM_L_N-1-GHOST_ART_ARM_REST)/3);
             if(pose<0) pose=0;
-            if(pose>=GHOST_ART_ARM_POSES) pose=GHOST_ART_ARM_POSES-1;
+            if(pose>=GHOST_ART_ARM_L_N) pose=GHOST_ART_ARM_L_N-1;
             if(pose!=shown_arm[side]) {
-                lv_image_set_src(arms[side],side?arm_right[pose]:arm_left[pose]);
+                lv_image_set_src(arms[side],&arm_art[side][pose]);
                 shown_arm[side]=pose;
             }
         }
@@ -479,17 +474,19 @@ static void animate(lv_timer_t *timer)
     else lv_obj_remove_state(talk_button,LV_STATE_DISABLED);
     lv_label_set_text(talk_label,current==IDLE || current==ERROR_STATE ? "Tap to talk" :
         current==LISTENING ? "Send now" : "Please wait...");
-    lv_obj_set_style_bg_color(talk_button,lv_color_hex(current==LISTENING?0x3c766c:0x65508c),0);
+    lv_obj_set_style_bg_color(talk_button,lv_color_hex(current==LISTENING?0x2c7f93:0x444ab0),0);
 }
 
 static void build_ui(void)
 {
     lv_obj_t *screen=lv_screen_active();
-    lv_obj_set_style_bg_color(screen,lv_color_hex(0x110924),0);
+    lv_obj_set_style_bg_color(screen,lv_color_hex(0x090a1c),0);
     lv_obj_set_style_text_color(screen,lv_color_hex(0xeeeafb),0);
+    ART(&sky_art,SKY);ART(&body_art,BODY);ART(eye_art,EYES);ART(mouth_art,MOUTH);ART(arm_art[0],ARM_L);ART(arm_art[1],ARM_R);
+    lv_obj_t *sky=lv_image_create(screen);lv_image_set_src(sky,&sky_art);lv_obj_set_pos(sky,0,0);
     lv_obj_t *setup=setup_button=lv_button_create(screen);
     lv_obj_set_size(setup,94,48); lv_obj_align(setup,LV_ALIGN_TOP_RIGHT,-18,12);
-    lv_obj_set_style_bg_color(setup,lv_color_hex(0x302943),0);
+    lv_obj_set_style_bg_color(setup,lv_color_hex(0x1b1e4a),0);
     lv_obj_add_event_cb(setup,setup_touch,LV_EVENT_ALL,NULL);
     lv_obj_t *setup_text=lv_label_create(setup);lv_label_set_text(setup_text,"Setup");lv_obj_center(setup_text);
     mic_caption=lv_label_create(screen);lv_label_set_text(mic_caption,"Mic");lv_obj_set_pos(mic_caption,24,59);
@@ -497,36 +494,14 @@ static void build_ui(void)
     lv_bar_set_range(mic_meter,0,100);lv_obj_set_style_bg_color(mic_meter,lv_color_hex(0x6fddb0),LV_PART_INDICATOR);
     lv_obj_add_flag(mic_meter,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(mic_caption,LV_OBJ_FLAG_HIDDEN);
     ghost_motion_init(&motion,esp_random());
-    static const lv_point_t sparkle_at[10]={{40,92},{432,118},{58,330},{418,300},{62,150},
-        {372,404},{26,214},{452,222},{86,450},{404,176}};
-    for(int i=0;i<10;i++) {
-        sparkles[i]=lv_image_create(screen);lv_image_set_src(sparkles[i],&ghost_art_sparkle);
-        lv_obj_set_pos(sparkles[i],sparkle_at[i].x,sparkle_at[i].y);
-        lv_obj_set_style_opa(sparkles[i],(lv_opa_t)(90+(i*37)%120),0);
-    }
-    shadow=shape(screen,165,AVATAR_Y+ghost_art_body.header.h+4,150,12,0x05030c,LV_RADIUS_CIRCLE);
-    lv_obj_set_style_bg_opa(shadow,45,0);
     avatar=lv_obj_create(screen);lv_obj_remove_style_all(avatar);
-    lv_obj_set_size(avatar,ghost_art_body.header.w,ghost_art_body.header.h);lv_obj_set_pos(avatar,AVATAR_X,AVATAR_Y);
+    lv_obj_set_pos(avatar,AVATAR_X,0);lv_obj_set_size(avatar,AVATAR_W,GHOST_ART_BODY_Y+GHOST_ART_BODY_H);
     lv_obj_remove_flag(avatar,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(avatar,LV_OBJ_FLAG_OVERFLOW_VISIBLE);       // hats sit above the body image
-    lv_obj_t *body=lv_image_create(avatar);lv_image_set_src(body,&ghost_art_body);lv_obj_set_pos(body,0,0);
-    arms[0]=lv_image_create(avatar);lv_image_set_src(arms[0],arm_left[GHOST_ART_ARM_REST]);
-    lv_obj_set_pos(arms[0],GHOST_ART_ARM_L_X,GHOST_ART_ARM_L_Y);
-    arms[1]=lv_image_create(avatar);lv_image_set_src(arms[1],arm_right[GHOST_ART_ARM_REST]);
-    lv_obj_set_pos(arms[1],GHOST_ART_ARM_R_X,GHOST_ART_ARM_R_Y);
-    int eye_w=ghost_art_eye.header.w,eye_h=ghost_art_eye.header.h;
-    for(int side=0;side<2;side++) {
-        int cx=GHOST_ART_CX+(side?GHOST_ART_EYE_DX:-GHOST_ART_EYE_DX);
-        eyes[side]=lv_image_create(avatar);lv_image_set_src(eyes[side],&ghost_art_eye);
-        lv_obj_set_pos(eyes[side],cx-eye_w/2,GHOST_ART_EYE_Y-eye_h/2);
-        lv_obj_set_style_transform_pivot_y(eyes[side],eye_h/2,0);
-        irises[side]=lv_image_create(eyes[side]);lv_image_set_src(irises[side],&ghost_art_iris);
-        lv_obj_set_pos(irises[side],(eye_w-ghost_art_iris.header.w)/2,(eye_h-ghost_art_iris.header.h)/2);
-        brows[side]=shape(avatar,cx-14,GHOST_ART_BROW_Y,28,4,0xb9b3cc,3);
-    }
-    mouth=lv_image_create(avatar);lv_image_set_src(mouth,mouths[2]);
-    lv_obj_set_pos(mouth,GHOST_ART_CX-ghost_art_mouth0.header.w/2,GHOST_ART_MOUTH_Y-ghost_art_mouth0.header.h/4);
+    lv_obj_t *body=lv_image_create(avatar);lv_image_set_src(body,&body_art);ON_BODY(body,BODY);
+    for(int side=0;side<2;side++) {arms[side]=lv_image_create(avatar);lv_image_set_src(arms[side],&arm_art[side][GHOST_ART_ARM_REST]);}
+    ON_BODY(arms[0],ARM_L);ON_BODY(arms[1],ARM_R);
+    eyes=lv_image_create(avatar);lv_image_set_src(eyes,&eye_art[EYES_AHEAD]);ON_BODY(eyes,EYES);
+    mouth=lv_image_create(avatar);lv_image_set_src(mouth,&mouth_art[GHOST_MOUTH_SMILE]);ON_BODY(mouth,MOUTH);
     status_label=lv_label_create(screen);
     lv_obj_set_width(status_label,440);lv_obj_set_height(status_label,56);
     lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
@@ -536,11 +511,14 @@ static void build_ui(void)
     lv_obj_set_size(talk_button,320,56);lv_obj_align(talk_button,LV_ALIGN_BOTTOM_MID,0,-14);
     lv_obj_set_style_radius(talk_button,22,0);
     lv_obj_add_event_cb(talk_button,user_tap,LV_EVENT_CLICKED,NULL);
+    lv_obj_set_style_recolor_opa(talk_button,LV_OPA_TRANSP,LV_STATE_DISABLED);   // not LVGL's washed-out grey
+    lv_obj_set_style_bg_color(talk_button,lv_color_hex(0x1b1e4a),LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(talk_button,lv_color_hex(0xaeb6e0),LV_STATE_DISABLED);
     talk_label=lv_label_create(talk_button);lv_obj_center(talk_label);
     lv_obj_set_style_text_font(talk_label,&lv_font_montserrat_20,0);
     end_button=lv_button_create(screen);lv_obj_set_size(end_button,120,56);
     lv_obj_align(end_button,LV_ALIGN_BOTTOM_RIGHT,-20,-14);
-    lv_obj_set_style_bg_color(end_button,lv_color_hex(0x493d68),0);
+    lv_obj_set_style_bg_color(end_button,lv_color_hex(0x2a2e6b),0);
     lv_obj_add_event_cb(end_button,end_tap,LV_EVENT_CLICKED,NULL);
     lv_obj_t *end_label=lv_label_create(end_button);lv_label_set_text(end_label,"End");lv_obj_center(end_label);
     lv_obj_add_flag(end_button,LV_OBJ_FLAG_HIDDEN);

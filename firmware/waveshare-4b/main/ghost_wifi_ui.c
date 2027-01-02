@@ -92,7 +92,7 @@ static void wake_settings_tap(lv_event_t *event)
     lv_label_set_text_fmt(sensitivity_label,"Sensitivity: %d / 100",ghost_wake_sensitivity());
     lv_obj_t *slider=lv_slider_create(panel);lv_obj_set_pos(slider,38,169);lv_obj_set_size(slider,404,18);
     lv_slider_set_range(slider,0,100);lv_slider_set_value(slider,ghost_wake_sensitivity(),LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(slider,lv_color_hex(0xb9a4ff),LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(slider,lv_color_hex(0x8f9cff),LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(slider,lv_color_hex(0xeeeafb),LV_PART_KNOB);
     lv_obj_set_ext_click_area(slider,18);
     lv_obj_add_event_cb(slider,sensitivity_changed,LV_EVENT_VALUE_CHANGED,NULL);
@@ -108,7 +108,7 @@ static void header(const char *title,lv_event_cb_t back)
     lv_obj_t *heading=label(panel,title,20,18,335);
     lv_obj_set_style_text_font(heading,&lv_font_montserrat_24,0);
     lv_obj_t *button=lv_button_create(panel);lv_obj_set_pos(button,382,10);lv_obj_set_size(button,80,46);
-    lv_obj_set_style_bg_color(button,lv_color_hex(0x493d68),0);
+    lv_obj_set_style_bg_color(button,lv_color_hex(0x2a2e6b),0);
     lv_obj_t *text=lv_label_create(button);lv_label_set_text(text,"Back");lv_obj_center(text);
     lv_obj_add_event_cb(button,back,LV_EVENT_CLICKED,NULL);
 }
@@ -160,7 +160,7 @@ static void select_network(lv_event_t *event)
     lv_obj_t *show=lv_checkbox_create(panel);lv_obj_set_pos(show,20,158);
     lv_checkbox_set_text(show,"Show password");lv_obj_add_event_cb(show,reveal_password,LV_EVENT_VALUE_CHANGED,NULL);
     lv_obj_t *connect=lv_button_create(panel);lv_obj_set_pos(connect,328,150);lv_obj_set_size(connect,132,48);
-    lv_obj_set_style_bg_color(connect,lv_color_hex(0x65508c),0);
+    lv_obj_set_style_bg_color(connect,lv_color_hex(0x444ab0),0);
     lv_obj_t *text=lv_label_create(connect);lv_label_set_text(text,"Connect");lv_obj_center(text);
     lv_obj_add_event_cb(connect,connect_tap,LV_EVENT_CLICKED,NULL);
     message=label(panel,"Pairing is kept when changing Wi-Fi.",20,204,440);
@@ -186,7 +186,7 @@ static void scan_worker(void *arg)
             snprintf(title,sizeof(title),"%.32s\n%s  %d dBm  |  %s",networks[i].ssid,strength,networks[i].rssi,networks[i].secured?"Password":"Open");
             lv_obj_t *button=lv_list_add_button(list,NULL,title);
             lv_obj_set_style_min_height(button,61,0);
-            lv_obj_set_style_bg_color(button,lv_color_hex(0x302943),0);
+            lv_obj_set_style_bg_color(button,lv_color_hex(0x1b1e4a),0);
             lv_obj_set_style_text_color(button,lv_color_hex(0xeeeafb),0);
             lv_obj_add_event_cb(button,select_network,LV_EVENT_CLICKED,(void *)i);
         }
@@ -268,7 +268,7 @@ static void server_settings_tap(lv_event_t *event)
     lv_textarea_set_placeholder_text(code_field,"123456");
     lv_obj_add_event_cb(code_field,field_focused,LV_EVENT_FOCUSED,NULL);
     lv_obj_t *pair=lv_button_create(panel);lv_obj_set_pos(pair,326,146);lv_obj_set_size(pair,134,48);
-    lv_obj_set_style_bg_color(pair,lv_color_hex(0x65508c),0);
+    lv_obj_set_style_bg_color(pair,lv_color_hex(0x444ab0),0);
     lv_obj_t *text=lv_label_create(pair);lv_label_set_text(text,"Re-pair");lv_obj_center(text);
     lv_obj_add_event_cb(pair,repair_tap,LV_EVENT_CLICKED,NULL);
     message=label(panel,"Make a code on the Ghost Server admin page (New pairing code). Wi-Fi is kept.",20,146,296);
@@ -295,14 +295,14 @@ static void show_networks(void)
     else snprintf(summary,sizeof(summary),"Disconnected. Saved network: %.32s",ssid);
     label(panel,summary,20,64,300);
     lv_obj_t *server=lv_button_create(panel);lv_obj_set_pos(server,330,58);lv_obj_set_size(server,130,40);
-    lv_obj_set_style_bg_color(server,lv_color_hex(0x493d68),0);
+    lv_obj_set_style_bg_color(server,lv_color_hex(0x2a2e6b),0);
     lv_obj_t *server_text=lv_label_create(server);lv_label_set_text(server_text,"Server");lv_obj_center(server_text);
     lv_obj_add_event_cb(server,server_settings_tap,LV_EVENT_CLICKED,NULL);
     volume_label=label(panel,"",20,102,440);
     lv_label_set_text_fmt(volume_label,"Speaker volume: %d / 100",ghost_audio_volume());
     lv_obj_t *volume=lv_slider_create(panel);lv_obj_set_pos(volume,38,152);lv_obj_set_size(volume,404,16);
     lv_slider_set_range(volume,0,100);lv_slider_set_value(volume,ghost_audio_volume(),LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(volume,lv_color_hex(0xb9a4ff),LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(volume,lv_color_hex(0x8f9cff),LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(volume,lv_color_hex(0xeeeafb),LV_PART_KNOB);
     lv_obj_set_ext_click_area(volume,16);
     lv_obj_add_event_cb(volume,volume_changed,LV_EVENT_VALUE_CHANGED,NULL);
@@ -315,15 +315,15 @@ static void show_networks(void)
     if(!ghost_wake_ready()) lv_obj_add_state(wake,LV_STATE_DISABLED);
     lv_obj_add_event_cb(wake,wake_changed,LV_EVENT_VALUE_CHANGED,NULL);
     lv_obj_t *tune=lv_button_create(panel);lv_obj_set_pos(tune,285,183);lv_obj_set_size(tune,175,42);
-    lv_obj_set_style_bg_color(tune,lv_color_hex(0x493d68),0);
+    lv_obj_set_style_bg_color(tune,lv_color_hex(0x2a2e6b),0);
     lv_obj_t *tune_label=lv_label_create(tune);lv_label_set_text(tune_label,"Wake sensitivity");lv_obj_center(tune_label);
     lv_obj_add_event_cb(tune,wake_settings_tap,LV_EVENT_CLICKED,NULL);
     if(!ghost_wake_ready()) lv_obj_add_state(tune,LV_STATE_DISABLED);
     message=label(panel,"",20,240,440);
     list=lv_list_create(panel);lv_obj_set_pos(list,14,284);lv_obj_set_size(list,452,120);
-    lv_obj_set_style_bg_color(list,lv_color_hex(0x242036),0);
+    lv_obj_set_style_bg_color(list,lv_color_hex(0x14183a),0);
     refresh=lv_button_create(panel);lv_obj_set_pos(refresh,20,420);lv_obj_set_size(refresh,440,46);
-    lv_obj_set_style_bg_color(refresh,lv_color_hex(0x65508c),0);
+    lv_obj_set_style_bg_color(refresh,lv_color_hex(0x444ab0),0);
     lv_obj_t *text=lv_label_create(refresh);lv_label_set_text(text,"Refresh available networks");lv_obj_center(text);
     lv_obj_add_event_cb(refresh,scan_tap,LV_EVENT_CLICKED,NULL);
     scan_tap(NULL);
@@ -335,6 +335,6 @@ void ghost_wifi_ui_open(void)
     visible=true;
     panel=lv_obj_create(lv_screen_active());lv_obj_set_pos(panel,0,0);lv_obj_set_size(panel,480,480);
     lv_obj_remove_style_all(panel);lv_obj_set_size(panel,480,480);
-    lv_obj_set_style_bg_color(panel,lv_color_hex(0x171526),0);lv_obj_set_style_bg_opa(panel,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_color(panel,lv_color_hex(0x0c0e26),0);lv_obj_set_style_bg_opa(panel,LV_OPA_COVER,0);
     lv_obj_remove_flag(panel,LV_OBJ_FLAG_SCROLLABLE);show_networks();
 }
