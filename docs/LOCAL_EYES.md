@@ -25,3 +25,12 @@ Only this PC can reach it (127.0.0.1).
 ## Remove
 
 Untick it on the admin page, then `sudo docker rm -f ollama && sudo rm -r /opt/ghost/ollama`.
+
+## Out of bed at night
+
+Admin page, "Out of bed at night". Name the bedroom camera, tick it, and choose the hours. The model on this PC looks about every 20 seconds
+and the owner's phone is told when somebody is out of bed (two looks in a row) or has left the room (four). Those pictures are never kept and
+never go to Gemini or Claude, and Guard leaves that camera alone. If the model or the camera stops for 10 minutes, the phone is told.
+It can be wrong, especially in the dark, so it isn't a safety device.
+
+Untick "For the front door in daylight" to have Gemini look at every outside camera and keep the model here for bedrooms.

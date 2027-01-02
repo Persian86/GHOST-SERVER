@@ -86,7 +86,7 @@ def blend(bg: list[float], cur: list[float], rate: float = 0.08) -> list[float]:
 # ── the smart part: is it worth telling anyone? ──────────────────────────────
 def judge(w: Watch, jpeg: bytes) -> dict:
     """An AI looks at the frame. Returns {"alert": bool, "summary": str}."""
-    from . import eyes
+    from . import bedwatch, eyes
     from .tools.brain import claude
     earlier = "; ".join(f"{time.strftime('%I:%M %p', time.localtime(t))}: {s}" for t, s in w.recent[-4:]) or "nothing yet"
     focus = w.look_for or "people, vehicles arriving or leaving, deliveries/parcels, animals, anything unusual"
@@ -105,6 +105,8 @@ def judge(w: Watch, jpeg: bytes) -> dict:
                   "Set urgent to true only for fire, smoke, a break-in or somebody hurt. In summary, say in one short sentence what you can clearly see. "
                   'Answer with JSON: {"alert": true or false, "urgent": true or false, "summary": "..."}')
         text = eyes.look(jpeg, prompt, 200, fast=False, simple=simple, good=eyes.usable)
+    elif bedwatch.private(w.cam):   # a bedroom: never leaves this PC
+        text = eyes.ask_local(jpeg, prompt, 200, as_json=True, wait=20)
     else:
         text, _ = claude(fast=False).complete([{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {
             "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}]}], max_tokens=200)
@@ -138,7 +140,8 @@ def alert(w: Watch, summary: str, jpeg: bytes, urgent: bool = False) -> None:
         from . import door
         door.on_motion(w, summary, jpeg, urgent)
         return
-    path = save_picture(w.cam.name, jpeg, w.started_by)
+    from . import bedwatch
+    path = "" if bedwatch.private(w.cam) else save_picture(w.cam.name, jpeg, w.started_by)
     store.add_event(w.started_by, "camera_alert", {"camera": w.cam.name, "summary": summary, "picture": path,
                                                    "urgent": urgent})
     msg = {"type": "say", "from": f"{w.cam.name} camera", "text": summary, "at": time.time(),

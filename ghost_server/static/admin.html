@@ -350,7 +350,8 @@
         </div>
         <div class="card"><h3>Describe camera pictures on this PC</h3>
           <div class="status">A small free AI on the AI PC's graphics card describes who's at the front door in daylight, so those pictures stay at home. After dark, and for what Guard sees, Gemini does it. If this PC is slow or not running, Gemini is asked, then Claude. If it says there's danger, one of them checks. Install it first (docs/LOCAL_EYES.md).</div>
-          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it for the front door in daylight</label>
+          <label><input type="checkbox" data-k="local_eyes" style="width:auto"> Use it</label>
+          <label><input type="checkbox" data-k="local_eyes_door" style="width:auto"> For the front door in daylight (off = Gemini looks at every outside camera)</label>
           <label><input type="checkbox" data-k="local_eyes_night" style="width:auto"> After dark too</label>
           <label><input type="checkbox" data-k="local_eyes_all" style="width:auto"> Every camera, day and night, and never Gemini</label>
           <label>Model</label><input data-k="local_eyes_model" autocomplete="off">
@@ -358,6 +359,16 @@
           <div class="muted">Comparing sends those pictures to Gemini, or to Claude if Gemini can't answer.</div>
           <div id="eyesSays" class="status" role="status"></div>
           <div id="eyesRows"></div>
+        </div>
+        <div class="card"><h3>Out of bed at night</h3>
+          <div class="status">Your phone is told when somebody is out of bed in this room, or has left it. Only the AI on this PC looks at these cameras: their pictures aren't kept and never go to Gemini or Claude. It can be wrong, so don't rely on it for safety.</div>
+          <label><input type="checkbox" data-k="bed_watch" style="width:auto"> Watch at night</label>
+          <label>Bedroom cameras (names with commas between)</label><input data-k="bed_cameras" autocomplete="off" placeholder="Bedroom">
+          <label>From</label><input data-k="bed_from" autocomplete="off" placeholder="22:00">
+          <label>Until</label><input data-k="bed_to" autocomplete="off" placeholder="06:00">
+          <div class="row" style="margin-top:10px"><button class="b" onclick="bedCheck(this)">Try it now</button></div>
+          <div class="muted">Save first. It looks once and sends your phone a test alert.</div>
+          <div id="bedSays" class="status" role="status"></div>
         </div>
         <div class="card"><h3>Meal planner</h3>
           <div class="status">Try: “plan dinners for the week”, “make Thursday tacos”, “what's for dinner?”, “put this week's dinners on the shopping list”, “how do I make tonight's dinner?”. Tonight's dinner shows on the kitchen tablet.</div>
@@ -1644,6 +1655,14 @@ async function brainTrial(btn) {
     $("#brainSays").textContent = `${r.model}: ${r.right} of ${r.of} right. Usually ${r.usual} s, slowest ${r.slowest} s.`;
     $("#brainRows").innerHTML = r.rows.map(x => `<div>${x.ok ? "✓" : "⚠"} “${esc(x.said)}” <span class="muted">${esc(x.got)} · ${x.seconds} s</span></div>`).join("");
   } catch (e) { $("#brainSays").textContent = e.message; }
+  btn.disabled = false;
+}
+async function bedCheck(btn) {
+  btn.disabled = true; $("#bedSays").textContent = "Looking…";
+  try {
+    const r = await api("/admin/api/bedwatch/check", {method: "POST"});
+    $("#bedSays").textContent = (r.rooms.map(x => `${x.camera}: ${x.says}`).join(" ") || "No bedroom camera is saved.") + (r.sent ? " A test alert went to your phone." : " Your phone isn't connected, so no test alert went.");
+  } catch (e) { $("#bedSays").textContent = e.message; }
   btn.disabled = false;
 }
 async function eyesCompare(btn) {

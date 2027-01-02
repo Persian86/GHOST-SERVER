@@ -326,7 +326,11 @@ def snapshot(cam: Cam, timeout: float = 15) -> bytes:
 
 
 def describe(cam: Cam, question: str) -> str:
-    """Claude looks at a snapshot and answers the question about it."""
+    """Claude looks at a snapshot and answers the question about it. A bedroom's picture never leaves this PC."""
+    from . import bedwatch, eyes
+    if bedwatch.private(cam):
+        return eyes.ask_local(snapshot(cam), f"This is a picture from a camera in a bedroom at home. {question.strip() or 'What is happening?'} "
+                              "Answer in one or two short sentences. If it's too dark or unclear to tell, say so.", 120, wait=20)
     from .tools.brain import claude
     img = base64.b64encode(snapshot(cam)).decode()
     q = question.strip() or "What's happening? Mention any people, vehicles, animals or deliveries."
