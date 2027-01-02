@@ -2082,14 +2082,17 @@ async def admin_chat(body: dict, _: bool = Depends(admin_auth)):
 def main() -> None:
     """HTTP on 8780 and HTTPS on 8781, one process (see tls.py)."""
     import uvicorn
+    # The apps keep a quiet connection for five minutes. Closed here first (uvicorn's own limit is 5 seconds), a question can be
+    # sent down it just as it goes, and is lost.
+    KEEP_OPEN = 330
     from . import tls
     config.ensure_dirs()
-    servers = [uvicorn.Server(uvicorn.Config("ghost_server.app:app", host="0.0.0.0", port=config.PORT,
+    servers = [uvicorn.Server(uvicorn.Config("ghost_server.app:app", timeout_keep_alive=KEEP_OPEN, host="0.0.0.0", port=config.PORT,
                                              log_level="info"))]
     try:
         if tls.ensure():
             servers.append(uvicorn.Server(uvicorn.Config(
-                "ghost_server.app:app", host="0.0.0.0", port=tls.PORT, log_level="info",
+                "ghost_server.app:app", timeout_keep_alive=KEEP_OPEN, host="0.0.0.0", port=tls.PORT, log_level="info",
                 ssl_certfile=str(tls.cert_path()), ssl_keyfile=str(tls.key_path()),
                 ssl_context_factory=tls.ssl_context)))
             print(f"[Ghost Server] HTTPS on port {tls.PORT} — certificate {tls.fingerprint(True)[:39]}…")
