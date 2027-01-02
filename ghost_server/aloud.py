@@ -34,8 +34,8 @@ class Sentences:
         self.held = ""
 
 
-async def answer(dev: dict, text: str) -> AsyncIterator[tuple[bytes, int] | list | dict]:
-    """Ask Ghost → each piece of speech as (sound, rate) as soon as there is one, before them a list of (tool, arguments) if any
+async def answer(dev: dict, text: str) -> AsyncIterator[tuple[bytes, int, str] | list | dict]:
+    """Ask Ghost → each piece of speech as (sound, rate, words) as soon as there is one, before them a list of (tool, arguments) if any
     were used (for a small screen's cards), and last what chat.reply returned."""
     from . import chat, pc_speech
     loop, ready = asyncio.get_running_loop(), asyncio.Queue()
@@ -47,7 +47,7 @@ async def answer(dev: dict, text: str) -> AsyncIterator[tuple[bytes, int] | list
 
     async def sound(words: str):
         try:
-            return await pc_speech.say(words)
+            return *(await pc_speech.say(words)), words
         except Exception:  # noqa: BLE001 — the words still show on screen
             return None
     while (one := await ready.get()) is not None:

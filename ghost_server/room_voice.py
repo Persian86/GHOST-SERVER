@@ -200,7 +200,7 @@ async def _on_this_pc(ws, row, event, current, send_lock, continuous):
             if isinstance(got, list):
                 await show(got)
                 continue
-            sound = pc_speech._resample(*got)[:32000 * MAX_REPLY_AUDIO_SECONDS - sent]
+            sound = pc_speech._resample(*got[:2])[:32000 * MAX_REPLY_AUDIO_SECONDS - sent]
             if sound and not sent:
                 await event("speaking")
             sent += len(sound)

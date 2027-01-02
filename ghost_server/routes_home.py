@@ -263,7 +263,7 @@ def _whose_voice(pcm: bytes, did: str) -> None:
 async def local_command(request: Request, stream: bool = False, dev: dict = Depends(device_auth)):
     """A spoken command when Gemini can't be reached: 16 kHz mono 16-bit audio in; what was heard, a short
     answer and its audio out. Heard, understood and spoken entirely on the AI PC.
-    With ?stream=1 the answer is lines of JSON as they're ready: {heard}, any number of {audio, rate}, then {text, over, music, done}."""
+    With ?stream=1 the answer is lines of JSON as they're ready: {heard}, any number of {audio, rate, say}, then {text, over, music, done}."""
     if not local_commands.available():
         raise HTTPException(404, "Local commands are switched off")
     pcm = bytearray()
@@ -313,7 +313,7 @@ async def _command(dev: dict, heard: str, who) -> AsyncIterator[dict]:
             if isinstance(got, dict):
                 out = got
             elif isinstance(got, tuple):
-                yield {"audio": base64.b64encode(got[0]).decode(), "rate": got[1]}
+                yield {"audio": base64.b64encode(got[0]).decode(), "rate": got[1], "say": got[2]}
         local_brain.read_ahead_soon(dev)
         music = bool(out.get("music_started"))
         yield {"text": out["text"], "over": music or conversation_over(heard), "music": music, "done": True}
