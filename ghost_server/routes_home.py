@@ -282,6 +282,9 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
         if who:
             await asyncio.wait([who], timeout=1.5)          # child safety goes by who is talking
+        if await asyncio.to_thread(local_brain.overheard, dev, heard):
+            await asyncio.to_thread(local_brain.ignore, dev, heard)
+            return {"heard": "", "text": "", "over": True, "music": False, "audio": "", "rate": pc_speech.RATE}
         try:
             out = await asyncio.to_thread(chat.reply, dev, heard, True)
             text, music = out["text"], bool(out.get("music_started"))
