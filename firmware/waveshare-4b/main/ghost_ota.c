@@ -16,11 +16,14 @@
 
 #define TAG "ghost_ota"
 #define TRIAL_SECONDS 180         // a new version must reach Ghost Server within this
+#define RESTART_AFTER_US (60LL * 60 * 1000000) // up this long and too short of memory to update: start afresh
+#define TLS_NEEDS (24*1024)                    // less internal memory than this in one piece, and a connection may not open
 #define RETRY_AFTER_US (30LL * 60 * 1000000)   // a failed update is tried again after 30 min
 
 static atomic_bool trial, busy, reached;
 static char status[48];
 static char failed_version[32];
+static bool begun_download;        // this try got as far as receiving something
 static int64_t failed_at;
 
 typedef struct {
@@ -91,7 +94,7 @@ static bool download(job_t *job)
     if(!buf || esp_http_client_open(client,0)!=ESP_OK || esp_http_client_fetch_headers(client)<0 ||
         esp_http_client_get_status_code(client)!=200) {ESP_LOGE(TAG,"Download didn't start");goto done;}
     if(esp_ota_begin(slot,job->size,&ota)!=ESP_OK) {ESP_LOGE(TAG,"Couldn't prepare the spare slot");goto done;}
-    begun=true;
+    begun=begun_download=true;
     int got=0,shown=-1;
     while(got<job->size) {
         if(job->idle && !job->idle()) {ESP_LOGW(TAG,"Someone's talking to Ghost; update postponed");goto done;}
@@ -128,10 +131,16 @@ static void ota_task(void *arg)
     for(int quiet=0;quiet<10;) {vTaskDelay(pdMS_TO_TICKS(1000));quiet=job->idle && !job->idle()?0:quiet+1;}
     ESP_LOGW(TAG,"Updating Ghost %s -> %s (%d bytes)",ghost_ota_version(),job->version,job->size);
     set_status("Updating Ghost...");
+    begun_download=false;
     if(download(job)) {
         set_status("Update installed. Restarting...");
         ESP_LOGW(TAG,"Ghost %s installed; restarting into it",job->version);
         vTaskDelay(pdMS_TO_TICKS(1500));
+        esp_restart();
+    }
+    if(!begun_download && esp_timer_get_time()>RESTART_AFTER_US && (!job->idle || job->idle()) &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)<TLS_NEEDS) {
+        ESP_LOGE(TAG,"The download couldn't start; restarting to try again");
         esp_restart();
     }
     strlcpy(failed_version,job->version,sizeof(failed_version));
@@ -156,6 +165,11 @@ void ghost_ota_offer(const char *version, const char *sha256_hex, int size, cons
     job->pem=pem?strdup(pem):NULL;job->size=size;job->idle=idle;
     // Internal-RAM stack: the task writes flash. It only exists while an update runs.
     if(xTaskCreatePinnedToCore(ota_task,"ghost_ota",6144,job,2,NULL,0)!=pdPASS) {
+        // After days of running there may be no piece of internal memory big enough left. A fresh start has it, and
+        // the update is offered again a few seconds later. Never soon after starting, so it can't go round and round.
+        bool quiet=idle && idle();
+        ESP_LOGE(TAG,"No memory to update%s",quiet?"; restarting to make room":"");
         free(job->pem);free(job);busy=false;
+        if(quiet && esp_timer_get_time()>RESTART_AFTER_US) esp_restart();
     }
 }
