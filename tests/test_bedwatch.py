@@ -43,26 +43,33 @@ def test_only_between_ten_and_six(room, clock, inside):
     assert bw.watching(dt.datetime(2027, 1, 2, h, m, tzinfo=_tz()).timestamp()) is inside
 
 
-def test_one_odd_look_isnt_an_alert_and_two_are_told_once():
-    assert run(bw.Room(), [IN, UP, IN, UP, IN]) == [""] * 5
-    assert run(bw.Room(), [IN, UP, UP, UP, UP]) == ["", "", "Somebody is out of bed in Nursery.", "", ""]
+OUT, DARK = "Somebody has got out of bed in Nursery.", {"bed": "unsure", "up": False}
 
 
-def test_back_in_bed_then_up_again_is_told_again_and_staying_up_is_a_reminder():
-    r = bw.Room(); assert [t for t in run(r, [UP, UP, IN, IN, UP, UP]) if t] == ["Somebody is out of bed in Nursery."] * 2
-    assert bw.step(r, "Nursery", UP, r.told + bw.REMIND + 1) == "Somebody is still out of bed in Nursery."
+def test_getting_up_is_told_once_and_one_odd_look_isnt_enough():
+    assert not any(run(bw.Room(), [IN, IN, UP, IN, UP, IN]))
+    assert run(bw.Room(), [IN, IN, UP, UP, UP, UP, EMPTY]) == ["", "", "", OUT, "", "", ""]
 
 
-def test_an_empty_bed_only_matters_once_somebody_was_in_it():
-    assert not any(run(bw.Room(), [EMPTY] * 10))
-    assert run(bw.Room(), [IN] + [EMPTY] * 4)[-1] == "The bed in Nursery is empty, and nobody is in view."
+def test_back_in_bed_then_up_again_is_told_again():
+    assert [t for t in run(bw.Room(), [IN, IN, UP, UP, IN, IN, UP, UP]) if t] == [OUT] * 2
+
+
+def test_nobody_in_the_room_or_not_in_bed_yet_says_nothing():
+    assert not any(run(bw.Room(), [EMPTY] * 10 + [UP] * 10 + [EMPTY] * 10))
+    assert not any(run(bw.Room(), [IN] * 5 + [EMPTY] * 50))
+
+
+def test_a_bed_it_cant_make_out_in_the_dark_still_counts_after_a_while():
+    assert not any(run(bw.Room(), [DARK] * 5 + [UP] * 2))
+    assert run(bw.Room(), [DARK] * bw.SETTLED_LOOKS + [UP] * 2)[-1] == OUT
 
 
 def test_a_look_goes_to_the_phone_with_no_picture(room, monkeypatch):
     monkeypatch.setattr(bw, "watching", lambda now=None: True)
-    room["says"] = json.dumps(UP)
+    bw.once(); bw.once(); room["says"] = json.dumps(UP)
     assert bw.once() == bw.AGAIN_SOON and not room["sent"]
-    bw.once(); assert room["sent"] == [("Somebody is out of bed in Nursery.", {"action": "camera_alert", "camera": "Nursery"})]
+    bw.once(); assert room["sent"] == [(OUT, {"action": "camera_alert", "camera": "Nursery"})]
 
 
 def test_an_alert_waits_for_a_phone_that_is_off(room):

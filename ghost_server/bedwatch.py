@@ -4,8 +4,8 @@ Only the model on this PC (local_brain.see) ever sees these pictures. They are n
 here or when somebody asks Ghost about that camera. If the model or the camera stops answering, the phone is told that
 nobody is watching, rather than another AI being asked.
 
-One look can be wrong, so it takes two in a row to say somebody is up, and four to say the bed is empty. Nothing more is
-said until they're back in bed, except a reminder every quarter of an hour.
+The only alert is somebody getting out of bed: they have to have been in it first, so a room nobody has gone to bed in is
+quiet, and so is an empty bed. One look can be wrong, so it takes two in a row. It's said once, until they're back in bed.
 """
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 from . import cameras, local_brain, store
 
-EVERY, AGAIN_SOON = 20.0, 5.0            # seconds between looks; sooner when something seems to have changed
-UP_LOOKS, GONE_LOOKS, BACK_LOOKS = 2, 4, 2
-REMIND = 900.0
+EVERY, AGAIN_SOON = 10.0, 3.0            # seconds between looks; sooner when something seems to have changed
+UP_LOOKS, BED_LOOKS = 2, 2
+SETTLED_LOOKS = 60                       # a dark room where it can't make out the bed: nobody up for this many looks means they're in it
 BLIND = 600.0                            # not able to look for this long: say so
 DELIVER = 1800.0                         # how long an alert waits for the phone
 ASK = ("This picture is from a camera in a child's bedroom, often in the dark in black and white. Look at the bed, then at the rest of the room. "
@@ -31,11 +31,10 @@ SHAPE = {"type": "object", "properties": {"bed": {"type": "string", "enum": ["pe
 
 @dataclass
 class Room:
-    in_bed: bool = False                 # somebody has been seen in the bed tonight
+    in_bed: bool = False                 # somebody is in the bed, so getting up is news
     up: int = 0
-    gone: int = 0
-    back: int = 0
-    told: float = 0.0                    # when the last alert went, 0 = nothing to follow up
+    bed: int = 0
+    still: int = 0
     blind_since: float = 0.0
     blind_told: bool = False
     seen: str = ""
@@ -90,23 +89,16 @@ def step(r: Room, name: str, v: dict, now: float) -> str:
     """Take in one look → what to tell the phone, or ''."""
     r.seen, r.at, r.error, r.blind_since, r.blind_told = words(v), now, "", 0.0, False
     if v["up"]:
-        r.up, r.gone, r.back = r.up + 1, 0, 0
-    elif v["bed"] == "person":
-        r.in_bed, r.up, r.gone, r.back = True, 0, 0, r.back + 1
-        if r.back >= BACK_LOOKS:
-            r.told = 0.0
-    elif v["bed"] == "empty":
-        r.up, r.back, r.gone = 0, 0, r.gone + 1
-    if r.told and now - r.told < REMIND:
+        r.up, r.bed, r.still = r.up + 1, 0, 0
+        if r.in_bed and r.up >= UP_LOOKS:
+            r.in_bed = False
+            return f"Somebody has got out of bed in {name}."
         return ""
-    text = ""
-    if r.up >= UP_LOOKS:
-        text = f"Somebody is {'still ' if r.told else ''}out of bed in {name}."
-    elif r.in_bed and r.gone >= GONE_LOOKS:
-        text = f"The bed in {name} is {'still ' if r.told else ''}empty, and nobody is in view."
-    if text:
-        r.told = now
-    return text
+    r.up = 0
+    r.bed = r.bed + 1 if v["bed"] == "person" else 0
+    r.still = r.still + 1 if v["bed"] == "unsure" else 0
+    r.in_bed = r.in_bed or r.bed >= BED_LOOKS or r.still >= SETTLED_LOOKS
+    return ""
 
 
 def blind(r: Room, name: str, e: Exception, now: float) -> str:
@@ -158,7 +150,7 @@ def once() -> float:
             if cam is None:
                 raise RuntimeError("that camera can't be found")
             text = step(r, cam.name, look(cam), now)
-            soon |= not r.told and 0 < max(r.up / UP_LOOKS, r.gone / GONE_LOOKS if r.in_bed else 0) < 1
+            soon |= r.in_bed and 0 < r.up < UP_LOOKS
         except Exception as e:  # noqa: BLE001
             text = blind(r, name, e, now)
         if text:
