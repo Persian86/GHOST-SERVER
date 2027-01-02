@@ -194,7 +194,7 @@ def key_rotate(request: Request, dev: dict = Depends(device_auth)):
 @router.get("/api/v1/session")
 async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
-    if local_commands.available() and await asyncio.to_thread(local_brain.on_for, d):
+    if d["kind"] in ("phone", "tablet") and local_commands.available() and await asyncio.to_thread(local_brain.on_for, d):
         creds = {"error": "This device talks to the AI on your own PC.", "local": True}     # the apps then use /local/command
         local_brain.read_ahead_soon(d)                      # they're about to speak
     else:
@@ -248,6 +248,14 @@ async def tool_call(body: dict, dev: dict = Depends(device_auth)):
 MAX_COMMAND_AUDIO = 16000 * 2 * 15          # 15 seconds
 
 
+def _whose_voice(pcm: bytes, did: str) -> None:
+    """With Gemini the apps ask this themselves (voices/identify). Not being sure leaves child safety on."""
+    try:
+        voices.identify(base64.b64encode(pcm[-12 * 32000:]).decode(), did)
+    except Exception:  # noqa: BLE001 — too short, or Voice ID isn't set up
+        pass
+
+
 @router.post("/api/v1/local/command")
 async def local_command(request: Request, dev: dict = Depends(device_auth)):
     """A spoken command when Gemini can't be reached: 16 kHz mono 16-bit audio in; what was heard, a short
@@ -261,6 +269,7 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
             raise HTTPException(413, "That recording is too long")
     if len(pcm) < 3200 or len(pcm) % 2:
         raise HTTPException(400, "No recording")
+    who = asyncio.create_task(asyncio.to_thread(_whose_voice, bytes(pcm), dev["id"])) if local_brain.chosen(dev["name"]) else None
     try:
         heard = await pc_speech.transcribe(bytes(pcm))
     except Exception:  # noqa: BLE001
@@ -270,6 +279,8 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         from .room_voice import conversation_over
         dev = {**dev, "room": dev.get("room") or rooms.device_room(dev)}
         heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
+        if who:
+            await asyncio.wait([who], timeout=1.5)          # child safety goes by who is talking
         try:
             out = await asyncio.to_thread(chat.reply, dev, heard, True)
             text, over = out["text"], bool(out.get("music_started")) or conversation_over(heard)

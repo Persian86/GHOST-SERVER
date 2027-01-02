@@ -41,8 +41,6 @@ DEV = {"id": "d1", "name": "Hub", "kind": "tablet"}
 
 def test_who_it_is_for(pc, monkeypatch):
     assert lb.on_for(DEV) and not lb.on_for({**DEV, "name": "Phone"})
-    monkeypatch.setattr(childsafe, "level", lambda d: "G"); assert not lb.on_for(DEV), "never with child safety on"
-    monkeypatch.setattr(childsafe, "level", lambda d: "all")
     pc.have = []; lb._seen.update(at=-1e9); assert not lb.on_for(DEV) and "downloaded" in health.check_local_brain()[0]["detail"]
     store.put("local_brain_devices", ""); assert not lb.on_for(DEV) and health.check_local_brain() == []
 
@@ -181,3 +179,26 @@ def test_announcements_on_a_chosen_device_stay_home(pc, monkeypatch):
     get = lambda: TestClient(app.app).get("/api/v1/speech?text=Dinner", headers={"Authorization": f"Bearer {key}"})
     assert get().content[:4] == b"RIFF"
     store.put("local_brain_devices", ""); assert get().content == b"google"
+
+
+def test_child_rules_go_with_every_question_and_to_claude(pc, monkeypatch):
+    """A shared screen counts as the child's until an adult is recognised, which is often only once they've spoken."""
+    level = {"now": "G"}; monkeypatch.setattr(childsafe, "level", lambda d: level["now"])
+    pc.say = [call("think_deeply", question="What are drugs?"), {"content": "One for a grown-up."}, {"content": "Sure."}]
+    chat.reply(DEV, "What are drugs?", True)
+    assert pc.sent[0]["messages"][-1]["content"].startswith("[CHILD SAFETY: RATED G]") and "[CHILD SAFETY: RATED G]" in pc.claude[0][0][0]["content"]
+    level["now"] = "all"; chat.reply(DEV, "hi", True)
+    assert "RATED G" not in str(pc.sent[2]["messages"]) and pc.sent[2]["messages"][0] == pc.sent[0]["messages"][0] and pc.sent[2]["tools"] == pc.sent[0]["tools"]
+
+
+def test_the_speaker_is_recognised_before_answering(pc, monkeypatch):
+    from ghost_server import app, voices
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Hub", "tablet"); store.x("UPDATE devices SET approved = 1 WHERE id = ?", (did,))
+    order = []
+    async def hear(pcm, **k): return "what's on tonight"
+    async def say(t): return b"\0\0", 16000
+    monkeypatch.setattr(pc_speech, "transcribe", hear); monkeypatch.setattr(pc_speech, "say", say)
+    monkeypatch.setattr(voices, "identify", lambda pcm, d: order.append("who"))
+    monkeypatch.setattr(chat, "reply", lambda *a: (order.append("answer"), {"text": "Nothing."})[1])
+    r = TestClient(app.app).post("/api/v1/local/command", headers={"Authorization": f"Bearer {key}"}, content=b"\0\0" * 40000)
+    assert r.json()["text"] == "Nothing." and order == ["who", "answer"]
