@@ -5,3 +5,4 @@
 ghost_art:
     .incbin "ghost_art.bin"
     .balign 4
+    .section .note.GNU-stack, "", %progbits

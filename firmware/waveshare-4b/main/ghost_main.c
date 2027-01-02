@@ -74,8 +74,11 @@ static void art(lv_image_dsc_t *out,int count,int at,int w,int h)
         .data_size=w*h*2,.data=ghost_art+at+i*w*h*2};
 }
 #define ART(out,name) art(out,GHOST_ART_##name##_N,GHOST_ART_##name##_AT,GHOST_ART_##name##_W,GHOST_ART_##name##_H)
+// The avatar's box holds him, his arms and any hat: LVGL cuts off what's outside it.
+#define AVATAR_X 100
+#define AVATAR_W 280
 // A picture inside the avatar, where it was cut from the scene.
-#define ON_BODY(obj,name) lv_obj_set_pos(obj,GHOST_ART_##name##_X-GHOST_ART_BODY_X,GHOST_ART_##name##_Y-GHOST_ART_BODY_Y)
+#define ON_BODY(obj,name) lv_obj_set_pos(obj,GHOST_ART_##name##_X-AVATAR_X,GHOST_ART_##name##_Y)
 #define EYES_AHEAD (GHOST_ART_GAZE_ROWS/2*GHOST_ART_GAZE_COLS+GHOST_ART_GAZE_COLS/2)
 static char error_text[160] = "Tap Ghost to try again";
 static char packet[4097];
@@ -278,10 +281,10 @@ static void build_hat(int kind)
     if(hat) {lv_obj_delete(hat);hat=NULL;}
     if(kind==HAT_NONE || !avatar) return;
     hat=lv_obj_create(avatar);lv_obj_remove_style_all(hat);
-    lv_obj_set_pos(hat,0,-60);lv_obj_set_size(hat,GHOST_ART_BODY_W,100);
+    lv_obj_set_pos(hat,0,GHOST_ART_BODY_Y-60);lv_obj_set_size(hat,AVATAR_W,100);
     lv_obj_add_flag(hat,LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_remove_flag(hat,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
-    const int cx=239-GHOST_ART_BODY_X;   // the middle of his head
+    const int cx=239-AVATAR_X;   // the middle of his head
     switch(kind) {
     case HAT_GUARD:                                    // navy peaked cap, chequered band, visor, badge
         shape(hat,cx-72,HY(-24),144,42,0x16224a,18);
@@ -492,10 +495,9 @@ static void build_ui(void)
     lv_obj_add_flag(mic_meter,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(mic_caption,LV_OBJ_FLAG_HIDDEN);
     ghost_motion_init(&motion,esp_random());
     avatar=lv_obj_create(screen);lv_obj_remove_style_all(avatar);
-    lv_obj_set_size(avatar,GHOST_ART_BODY_W,GHOST_ART_BODY_H);lv_obj_set_pos(avatar,GHOST_ART_BODY_X,GHOST_ART_BODY_Y);
+    lv_obj_set_pos(avatar,AVATAR_X,0);lv_obj_set_size(avatar,AVATAR_W,GHOST_ART_BODY_Y+GHOST_ART_BODY_H);
     lv_obj_remove_flag(avatar,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(avatar,LV_OBJ_FLAG_OVERFLOW_VISIBLE);       // hats and arms reach past the body picture
-    lv_obj_t *body=lv_image_create(avatar);lv_image_set_src(body,&body_art);lv_obj_set_pos(body,0,0);
+    lv_obj_t *body=lv_image_create(avatar);lv_image_set_src(body,&body_art);ON_BODY(body,BODY);
     for(int side=0;side<2;side++) {arms[side]=lv_image_create(avatar);lv_image_set_src(arms[side],&arm_art[side][GHOST_ART_ARM_REST]);}
     ON_BODY(arms[0],ARM_L);ON_BODY(arms[1],ARM_R);
     eyes=lv_image_create(avatar);lv_image_set_src(eyes,&eye_art[EYES_AHEAD]);ON_BODY(eyes,EYES);
@@ -509,6 +511,9 @@ static void build_ui(void)
     lv_obj_set_size(talk_button,320,56);lv_obj_align(talk_button,LV_ALIGN_BOTTOM_MID,0,-14);
     lv_obj_set_style_radius(talk_button,22,0);
     lv_obj_add_event_cb(talk_button,user_tap,LV_EVENT_CLICKED,NULL);
+    lv_obj_set_style_recolor_opa(talk_button,LV_OPA_TRANSP,LV_STATE_DISABLED);   // not LVGL's washed-out grey
+    lv_obj_set_style_bg_color(talk_button,lv_color_hex(0x1b1e4a),LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(talk_button,lv_color_hex(0xaeb6e0),LV_STATE_DISABLED);
     talk_label=lv_label_create(talk_button);lv_obj_center(talk_label);
     lv_obj_set_style_text_font(talk_label,&lv_font_montserrat_20,0);
     end_button=lv_button_create(screen);lv_obj_set_size(end_button,120,56);
