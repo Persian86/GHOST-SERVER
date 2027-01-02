@@ -154,3 +154,8 @@ def test_quiet_connections_outlast_the_apps():
     from ghost_server import app
     src = inspect.getsource(app)
     assert int(re.search(r"KEEP_OPEN = (\d+)", src)[1]) > 300 and src.count("timeout_keep_alive=KEEP_OPEN") == src.count("uvicorn.Config(")
+
+
+def test_gemini_can_have_every_outside_camera(pc):
+    store.put("local_eyes_door", False)
+    assert door.describe_visitor(jpeg(), CAM) == "From Gemini." and not pc.sent and pc.cloud == ["gemini"]

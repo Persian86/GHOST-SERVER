@@ -182,8 +182,8 @@ def _ago(seconds: float) -> str:
 
 
 def check_eyes() -> list[dict]:
-    from . import eyes
-    if not eyes.on():
+    from . import bedwatch, eyes
+    if not eyes.on() and not bedwatch.on():
         return []
     err = eyes.last["error"]
     return [_check("Camera pictures on this PC", not err, err or eyes.model(), "On the AI PC: sudo docker start ollama" if err else "")]

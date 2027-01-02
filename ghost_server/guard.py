@@ -463,8 +463,9 @@ def _pick(cams: list[cameras.Cam], names: list[str]) -> list[cameras.Cam]:
 
 
 def _cams(reason: str = "") -> list[cameras.Cam]:
+    from . import bedwatch
     s = settings()
-    cams = [c for c in cameras.all_cameras() if "map" not in (c.name + " " + c.id).lower()]
+    cams = [c for c in cameras.all_cameras() if "map" not in (c.name + " " + c.id).lower() and not bedwatch.private(c)]
     if reason == "night" and s["night_cameras"]:
         return _pick(cams, s["night_cameras"])
     return _pick(cams, s["cameras"])

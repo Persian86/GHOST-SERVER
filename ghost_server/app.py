@@ -94,7 +94,7 @@ async def _lifespan(_app):
           asyncio.create_task(morning.morning_loop()), asyncio.create_task(daily.loop()),
           asyncio.create_task(watering.valve_loop()), asyncio.create_task(health.health_loop()),
           asyncio.create_task(screen_firmware.loop()), asyncio.create_task(app_updates.loop()),
-          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop()), asyncio.create_task(eyes.loop()), asyncio.create_task(local_brain.loop())]
+          asyncio.create_task(childsafe.loop()), asyncio.create_task(newyear.loop()), asyncio.create_task(eyes.loop()), asyncio.create_task(bedwatch.loop()), asyncio.create_task(local_brain.loop())]
     yield
     await camera_media.shutdown()
     for t in bg:
@@ -104,7 +104,7 @@ async def _lifespan(_app):
 app = FastAPI(title="Ghost Server", version=__version__, lifespan=_lifespan)
 from . import away as _away
 from . import background
-from . import childsafe, eyes, local_brain, newyear
+from . import bedwatch, childsafe, eyes, local_brain, newyear
 from . import alarm as _alarm
 from . import battery as _battery
 app.add_middleware(_away.TunnelGuard)          # through Cloudflare: the away phone's API only (away.py)
@@ -658,6 +658,12 @@ def admin_guard_set(body: dict, _: bool = Depends(admin_auth)):
     if "on" in body:
         guard.start("Admin page") if body["on"] else guard.stop("Admin page")
     return {**guard.state(), "settings": guard.settings()}
+
+
+@app.post("/admin/api/bedwatch/check")
+def admin_bedwatch_check(_: bool = Depends(admin_auth)):
+    """What the bedroom watch sees now, in words, and a test alert to the owner's phone."""
+    return bedwatch.check()
 
 
 @app.get("/admin/api/frigate")

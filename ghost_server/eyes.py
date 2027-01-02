@@ -63,7 +63,7 @@ def everything() -> bool:
 
 def its_turn() -> bool:
     """The small model sees poorly in the dark, so Gemini has the nights unless it's been given everything."""
-    return on() and (everything() or bool(store.get("local_eyes_night")) or daytime())
+    return on() and (everything() or (store.get("local_eyes_door") is not False and (bool(store.get("local_eyes_night")) or daytime())))
 
 
 def model() -> str:
@@ -166,8 +166,9 @@ def warm() -> bool:
 
 async def loop(every: float = 300) -> None:
     import asyncio
+    from . import bedwatch
     while True:
-        if on():
+        if on() or bedwatch.on():
             await asyncio.to_thread(warm)
         await asyncio.sleep(every)
 

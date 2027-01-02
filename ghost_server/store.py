@@ -122,6 +122,11 @@ DEFAULTS: dict[str, Any] = {
     "gemini_live_model": "gemini-3.1-flash-live-preview",
     "local_eyes_all": False,               # every camera described on this PC, day and night (eyes.py)
     "local_eyes": False,                   # camera pictures described by a model on this PC (eyes.py)
+    "local_eyes_door": True,               # the front door in daylight; off = Gemini looks at every outside camera
+    "bed_watch": False,                    # tell the owner's phone when somebody is out of bed at night (bedwatch.py)
+    "bed_cameras": "",                     # bedroom cameras: only ever looked at by the model on this PC
+    "bed_from": "22:00",
+    "bed_to": "06:00",
     "local_eyes_night": False,             # after dark too; otherwise Gemini has the nights
     "local_eyes_model": "qwen3-vl:4b-instruct",
     "local_brain_devices": "",             # devices that think on this PC instead of with Gemini (local_brain.py); empty = none
