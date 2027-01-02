@@ -1,0 +1,113 @@
+"""Devices that think on this PC: never Gemini, Claude only for hard questions, and back to Gemini when it's down."""
+from types import SimpleNamespace as NS
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from ghost_server import childsafe, chat, health, live, local_brain as lb, local_commands, pc_speech, store, tools
+from ghost_server.tools import brain
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    store.init(tmp_path / "b.db"); store.put("local_brain_devices", "Den, hub")
+    lb._seen.update(at=-1e9); lb.last.update(error="")
+    f = NS(up=True, have=["gemma4:12b"], say=[], sent=[], ran=[], claude=[], result="Done.")
+
+    def get(url, timeout):
+        if not f.up: raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"models": [{"name": n} for n in f.have]}, request=httpx.Request("GET", url))
+
+    def post(url, json, timeout):
+        if not f.up: raise httpx.ConnectError("down")
+        f.sent.append(json | {"messages": list(json["messages"])}); m = f.say.pop(0)
+        if isinstance(m, Exception): raise m
+        return httpx.Response(200, json={"message": m}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(lb.httpx, "get", get); monkeypatch.setattr(lb.httpx, "post", post)
+    monkeypatch.setattr(tools, "run", lambda n, a, c: (f.ran.append((n, a)), f.result)[1])
+    monkeypatch.setattr(brain, "claude", lambda *a, **k: NS(complete=lambda m, **kw: (f.claude.append((m, kw)), ("Claude says so.", []))[1]))
+    monkeypatch.setattr(local_commands, "run", lambda *a, **k: None if k.get("only_sure") else {"text": "rules", "tool": ""})
+    yield f
+    lb._seen.update(at=-1e9)
+
+
+def call(name, **args): return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+DEV = {"id": "d1", "name": "Hub", "kind": "tablet"}
+
+
+def test_who_it_is_for(pc, monkeypatch):
+    assert lb.on_for(DEV) and not lb.on_for({**DEV, "name": "Phone"})
+    monkeypatch.setattr(childsafe, "level", lambda d: "G"); assert not lb.on_for(DEV), "never with child safety on"
+    monkeypatch.setattr(childsafe, "level", lambda d: "all")
+    pc.have = []; lb._seen.update(at=-1e9); assert not lb.on_for(DEV) and "downloaded" in health.check_local_brain()[0]["detail"]
+    store.put("local_brain_devices", ""); assert not lb.on_for(DEV) and health.check_local_brain() == []
+
+
+def test_uses_a_tool_then_answers(pc):
+    pc.say = [call("weather", city="Here"), {"content": "<think>hm</think>No umbrella needed."}]
+    assert chat.reply(DEV, "Will it rain?", True) == {"text": "No umbrella needed.", "tools": ["weather"]}
+    assert pc.ran == [("weather", {"city": "Here"})] and not pc.claude
+    assert pc.sent[1]["messages"][-1] == {"role": "tool", "tool_name": "weather", "content": "Done."}
+    offered = {t["function"]["name"] for t in pc.sent[0]["tools"]}
+    assert offered <= set(lb.EVERYDAY) and "home_assistant" in offered and pc.sent[0]["think"] is False
+    assert [t["text"] for t in store.recent_turns(5, "d1")][-1] == "No umbrella needed."
+
+
+def test_same_opening_each_time(pc):
+    """The time goes with the question: a changing opening would be read afresh before every answer."""
+    pc.say = [{"content": "a"}, {"content": "b"}]
+    chat.reply(DEV, "one", True); chat.reply(DEV, "two", True)
+    assert pc.sent[0]["messages"][0] == pc.sent[1]["messages"][0] and "It is " in pc.sent[1]["messages"][-1]["content"]
+
+
+def test_hard_question_sends_claude_only_the_question(pc):
+    pc.say = [{"content": "ok"}, call("think_deeply", question="Fix or variable?"), {"content": "Claude reckons fix."}]
+    chat.reply(DEV, "something private", True)
+    assert chat.reply(DEV, "Should I fix it?", True)["tools"] == ["think_deeply"]
+    sent = str(pc.claude[0][0])
+    assert "Fix or variable?" in sent and "private" not in sent and pc.claude[0][1]["timeout"] < 34
+
+
+def test_made_up_tool_is_not_run(pc):
+    pc.say = [call("unlock_everything"), call("security_settings"), {"content": "I can't do that."}]
+    assert chat.reply(DEV, "x")["tools"] == [] and pc.ran == []
+
+
+def test_failure_before_and_after_doing_something(pc):
+    pc.say = [httpx.ReadTimeout("slow")]
+    assert chat.reply(DEV, "hello")["text"] == "Claude says so.", "nothing was done, so Claude answers"
+    pc.claude.clear(); pc.say = [call("lists", action="add"), httpx.ReadTimeout("slow")]
+    out = chat.reply(DEV, "add milk")
+    assert "couldn't finish" in out["text"] and out["tools"] == ["lists"] and not pc.claude, "not done twice"
+
+
+def test_session_and_spoken_request(pc, monkeypatch):
+    from ghost_server import app
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Hub", "tablet")
+    store.x("UPDATE devices SET approved = 1 WHERE id = ?", (did,))
+    asked = []
+    monkeypatch.setattr(live, "credentials", lambda n: (asked.append(n), {"token": "t", "model": "m"})[1])
+
+    async def hear(pcm, **k): return "what's on tonight"
+    async def speak(t, **k): return b"\0\0"
+    monkeypatch.setattr(pc_speech, "transcribe", hear); monkeypatch.setattr(pc_speech, "speak", speak)
+    head = {"Authorization": f"Bearer {key}"}
+    c = TestClient(app.app)
+    s = c.get("/api/v1/session", headers=head).json()
+    assert s["gemini"]["error"] and "token" not in s["gemini"] and s["local_commands"] and not asked, "Google isn't asked for anything"
+    pc.say = [{"content": "Nothing tonight."}]
+    r = c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()
+    assert r["text"] == "Nothing tonight." and r["heard"] == "what's on tonight"
+    pc.up = False; lb._seen.update(at=-1e9)
+    assert c.get("/api/v1/session", headers=head).json()["gemini"]["token"] == "t", "back to Gemini by itself"
+    assert c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()["text"] == "rules"
+
+
+def test_trial_runs_nothing(pc):
+    pc.say = [{"content": "hi"}] + [call(want) if want else {"content": "Hi!"} for _, want in lb.TRIAL]
+    r = lb.trial("other:9b")
+    assert r["right"] == r["of"] == 16 and r["model"] == "other:9b" and pc.ran == [] and {s["model"] for s in pc.sent} == {"other:9b"}
+    assert {w for _, w in lb.TRIAL if w} <= set(lb.EVERYDAY) <= set(tools.TOOLS)

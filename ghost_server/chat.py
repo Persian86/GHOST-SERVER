@@ -44,6 +44,15 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
         if quick is not None:
             store.add_turn(device["id"], "assistant", quick["text"])
             return {"text": quick["text"], "tools": [quick["tool"]] if quick["tool"] else []}
+    from . import local_brain
+    if local_brain.on_for(device):
+        try:
+            out = local_brain.reply(device, text, voice)
+        except local_brain.Down:
+            out = None                              # nothing was done: Claude answers this one
+        if out is not None:
+            store.add_turn(device["id"], "assistant", out["text"])
+            return out
     from .claude import route
     from .tools.brain import claude
     decls = [d for d in tools.declarations("chat") if access.tool_allowed(source,d["name"]) and not childsafe.hidden(source,d["name"])]

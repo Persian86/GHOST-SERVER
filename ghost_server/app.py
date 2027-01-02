@@ -1880,6 +1880,16 @@ async def eyes_compare(_: bool = Depends(admin_auth)):
         raise HTTPException(503, str(e)[:200])
 
 
+@app.post("/admin/api/local-brain/trial")
+async def local_brain_trial(body: dict, _: bool = Depends(admin_auth)):
+    """A model on this PC against everyday requests. No tool is run."""
+    from . import local_brain
+    try:
+        return await asyncio.to_thread(local_brain.trial, str(body.get("model") or "")[:80])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, str(e)[:200])
+
+
 @app.post("/admin/api/test/{what}")
 async def test(what: str, _: bool = Depends(admin_auth)):
     def run():

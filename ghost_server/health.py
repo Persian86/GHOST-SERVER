@@ -189,6 +189,15 @@ def check_eyes() -> list[dict]:
     return [_check("Camera pictures on this PC", not err, err or eyes.model(), "On the AI PC: sudo docker start ollama" if err else "")]
 
 
+def check_local_brain() -> list[dict]:
+    from . import local_brain
+    if not str(store.get("local_brain_devices") or "").strip():
+        return []
+    ok = local_brain.ready()
+    return [_check("Thinking on this PC", ok, local_brain.model() if ok else local_brain._seen["why"] + " Those devices are using Gemini.",
+                   "" if ok else "On the AI PC: sudo docker start ghost-brain")]
+
+
 def check_voice() -> list[dict]:
     """Google retires voice models. Ghost moves on by himself, but it should be known."""
     from . import live
@@ -222,7 +231,7 @@ def run() -> list[dict]:
             error = type(e).__name__
     now = time.time()
     out = (check_home_assistant(states, error) + check_spotify() + check_devices(now, set(hub.conns))
-           + check_quiet() + check_voice() + check_eyes() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
+           + check_quiet() + check_voice() + check_eyes() + check_local_brain() + check_frigate() + check_backup(now) + check_disk() + check_brain() + check_offline())
     return sorted(out, key=lambda c: c["ok"])
 
 

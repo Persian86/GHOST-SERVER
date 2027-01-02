@@ -123,6 +123,9 @@ DEFAULTS: dict[str, Any] = {
     "local_eyes": False,                   # camera pictures described by a model on this PC (eyes.py)
     "local_eyes_night": False,             # after dark too; otherwise Gemini has the nights
     "local_eyes_model": "qwen3-vl:4b-instruct",
+    "local_brain_devices": "",             # devices that think on this PC instead of with Gemini (local_brain.py); empty = none
+    "local_brain_model": "gemma4:12b",
+    "local_brain_url": "http://127.0.0.1:11435",
     "newyear_auto": True,                  # the midnight countdown opens by itself on New Year's Eve (newyear.py)
     "newyear_screens": "",                 # tablets it opens on; empty = all but the bedrooms
     "gemini_live_try": "",                 # devices already on live.NEW while the rest stay on the model above
