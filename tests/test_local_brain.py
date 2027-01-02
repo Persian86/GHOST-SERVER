@@ -244,3 +244,24 @@ def test_what_the_device_can_do_itself(pc, monkeypatch):
     assert lb._run_own(DEV, {"action": "youtube"}) == childsafe.REFUSED and "Nothing was done" in lb._run_own(DEV, {"action": "format_disk"}) and len(sent) == 1
     monkeypatch.setattr(access, "authorize_action", lambda *a: "No."); assert lb._run_own(DEV, {"action": "show_page"}) == "No." and len(sent) == 1
     assert all(t["function"]["name"] != "this_device" for t in lb.to_ollama(lb.offered({**DEV, "id": "gone"})))
+
+
+def test_a_song_asked_for_on_a_tablet_plays_there_unless_somewhere_is_named(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ghost_server import childsafe, local_brain as lb
+    from ghost_server.hub import hub
+    monkeypatch.setitem(hub.conns, "t", NS(capabilities=[{"name": "play_music"}])); monkeypatch.setattr(hub, "is_online", lambda d: d == "t")
+    blocked = []; monkeypatch.setattr(childsafe, "own_blocked", lambda d: blocked)
+    tab, song = {"id": "t", "kind": "tablet"}, {"query": "Powderfinger"}
+    assert lb._plays_here(tab, song) and not lb._plays_here(tab, {**song, "where": "the lounge"}) and not lb._plays_here(tab, {"action": "pause"})
+    assert not lb._plays_here({"id": "p", "kind": "phone"}, song)
+    blocked.append("play_music"); assert not lb._plays_here(tab, song)
+
+
+def test_failing_over_to_slow_hearing_shows_in_the_health_check(tmp_path, monkeypatch):
+    from ghost_server import health, pc_speech, store
+    store.init(tmp_path / "h.db"); monkeypatch.setattr(pc_speech, "failed", {}); monkeypatch.setitem(pc_speech._rest, "ears_url", 0.0)
+    store.put("ears_url", "tcp://127.0.0.1:10301")
+    assert all(c["ok"] for c in health._check_pc_speech())
+    pc_speech._failed("ears_url", RuntimeError("x")); assert [c["ok"] for c in health._check_pc_speech() if "Hearing" in c["name"]] == [False]

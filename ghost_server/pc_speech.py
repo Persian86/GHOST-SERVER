@@ -57,6 +57,12 @@ async def _open(key: str, port: int):
 
 
 _rest = {"ears_url": 0.0, "kokoro_url": 0.0}
+failed: dict[str, tuple[float, str]] = {}        # when each last let us down, for the health check
+
+
+def _failed(key: str, e: Exception) -> None:
+    _rest[key] = time.monotonic() + 60
+    failed[key] = (time.time(), type(e).__name__)
 
 
 def _try(key: str) -> bool:
@@ -68,8 +74,8 @@ async def transcribe(pcm: bytes, timeout: float = 15) -> str:
     if _try("ears_url"):
         try:
             return await _transcribe(pcm, 6, "ears_url", 10301)
-        except Exception:  # noqa: BLE001 — the usual one hears it instead
-            _rest["ears_url"] = time.monotonic() + 60
+        except Exception as e:  # noqa: BLE001 — the usual one hears it instead
+            _failed("ears_url", e)
     return await _transcribe(pcm, timeout, "whisper_url", 10300)
 
 
@@ -127,8 +133,8 @@ async def say(text: str) -> tuple[bytes, int]:
     if _try("kokoro_url"):
         try:
             return await kokoro(text), KOKORO_RATE
-        except Exception:  # noqa: BLE001 — Piper says it instead
-            _rest["kokoro_url"] = time.monotonic() + 60
+        except Exception as e:  # noqa: BLE001 — Piper says it instead
+            _failed("kokoro_url", e)
     return await speak(text), RATE
 
 

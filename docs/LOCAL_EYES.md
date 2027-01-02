@@ -33,4 +33,5 @@ and the owner's phone is told when somebody is out of bed (two looks in a row) o
 never go to Gemini or Claude, and Guard leaves that camera alone. If the model or the camera stops for 10 minutes, the phone is told.
 It can be wrong, especially in the dark, so it isn't a safety device.
 
-Untick "For the front door in daylight" to have Gemini look at every outside camera and keep the model here for bedrooms.
+The looking is done by the model Ghost thinks with (LOCAL_BRAIN.md), not by the small one here. Untick "For the front door in daylight" to have Gemini look at every outside
+camera. The small model is then unloaded, which leaves its memory for hearing and the voice.

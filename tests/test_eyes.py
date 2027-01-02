@@ -159,3 +159,9 @@ def test_quiet_connections_outlast_the_apps():
 def test_gemini_can_have_every_outside_camera(pc):
     store.put("local_eyes_door", False)
     assert door.describe_visitor(jpeg(), CAM) == "From Gemini." and not pc.sent and pc.cloud == ["gemini"]
+
+
+def test_the_small_model_is_unloaded_when_gemini_has_every_camera(pc):
+    store.put("local_eyes_door", False); assert not eyes.needed() and not health.check_eyes()
+    eyes.unload(); assert pc.sent[-1][1]["keep_alive"] == 0
+    store.put("local_eyes_all", True); assert eyes.needed() and eyes.its_turn()

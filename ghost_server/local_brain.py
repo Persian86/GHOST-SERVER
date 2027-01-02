@@ -84,10 +84,15 @@ def warm() -> bool:
         _seen["at"] = -1e9
 
 
+def needed() -> bool:
+    from . import bedwatch
+    return bool(str(store.get("local_brain_devices") or "").strip()) or bedwatch.on()
+
+
 async def loop(every: float = 30) -> None:
     import asyncio
     while True:
-        if str(store.get("local_brain_devices") or "").strip() and not await asyncio.to_thread(ready):
+        if needed() and not await asyncio.to_thread(ready):
             await asyncio.to_thread(warm)
         await asyncio.sleep(every)
 
@@ -129,6 +134,25 @@ def ask(messages: list[dict], decls: list[dict], wait: float, which: str = "", m
     text = re.sub(r"<think>.*?</think>", "", str(m.get("content") or ""), flags=re.S).strip()
     last.update(seconds=round(time.monotonic() - began, 1), error="", at=time.time())
     return text, calls
+
+
+def see(jpeg: bytes, prompt: str, most: int = 120, shape: dict | None = None, wait: float = 20) -> str:
+    """The same model looks at a picture. [shape]: a JSON schema its answer has to follow."""
+    import base64
+
+    from .eyes import shrink
+    try:
+        r = httpx.post(url() + "/api/chat", timeout=httpx.Timeout(wait, connect=2.0), json={
+            "model": model(), "stream": False, "keep_alive": -1, "think": False, **({"format": shape} if shape else {}),
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(shrink(jpeg)).decode()]}],
+            "options": {"num_ctx": CONTEXT, "num_predict": most, "temperature": 0.1}})
+        r.raise_for_status()
+        text = str((r.json().get("message") or {}).get("content") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        raise Down(f"The AI on this PC didn't answer ({type(e).__name__})") from e
+    if not text:
+        raise Down("It said nothing")
+    return text
 
 
 # ── what it's told ───────────────────────────────────────────────────────────
@@ -211,6 +235,15 @@ def _run_own(device: dict, args: dict) -> str:
         return no
     r = hub.call_sync(did, action, given)
     return str(r.get("result")) if r.get("ok") else f"failed: {r.get('error')}"
+
+
+def _plays_here(device: dict, args: dict) -> bool:
+    """A song asked for on a tablet plays on that tablet, unless they named somewhere."""
+    from . import childsafe
+    from .hub import hub
+    did = device.get("id", "")
+    return (device.get("kind") == "tablet" and bool(args.get("query")) and not args.get("where") and str(args.get("action") or "play").lower() == "play"
+            and hub.is_online(did) and "play_music" in {c.get("name") for c in hub.conns[did].capabilities} and "play_music" not in childsafe.own_blocked(did))
 
 
 def offered(device: dict) -> list[dict]:
@@ -313,6 +346,8 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
         for c in calls:
             if c.name not in names:
                 result = f"There's no tool called {c.name}."
+            elif c.name == "speaker_music" and _plays_here(device, c.args):
+                result = _run_own(device, {"action": "play_music", "args": {"query": c.args["query"]}})
             elif c.name == OWN:
                 result = _run_own(device, c.args)
             elif c.name == HARD and voice:

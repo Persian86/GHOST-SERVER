@@ -182,8 +182,8 @@ def _ago(seconds: float) -> str:
 
 
 def check_eyes() -> list[dict]:
-    from . import bedwatch, eyes
-    if not eyes.on() and not bedwatch.on():
+    from . import eyes
+    if not eyes.needed():
         return []
     err = eyes.last["error"]
     return [_check("Camera pictures on this PC", not err, err or eyes.model(), "On the AI PC: sudo docker start ollama" if err else "")]
@@ -191,11 +191,24 @@ def check_eyes() -> list[dict]:
 
 def check_local_brain() -> list[dict]:
     from . import local_brain
-    if not str(store.get("local_brain_devices") or "").strip():
+    if not local_brain.needed():
         return []
     ok = local_brain.ready()
     return [_check("Thinking on this PC", ok, local_brain.model() if ok else local_brain._seen["why"] + " Claude is answering for those devices.",
-                   "" if ok else "On the AI PC: sudo docker start ghost-brain")]
+                   "" if ok else "On the AI PC: sudo docker start ghost-brain")] + _check_pc_speech()
+
+
+def _check_pc_speech() -> list[dict]:
+    """The better hearing and voice fall back quietly, so a slow evening would otherwise be the only sign."""
+    from . import pc_speech
+    out = []
+    for key, name, box in (("ears_url", "Hearing on the graphics card", "ghost-ears"), ("kokoro_url", "Voice on the graphics card", "ghost-voice")):
+        if str(store.get(key) or "").strip():
+            at, why = pc_speech.failed.get(key, (0.0, ""))
+            bad = time.time() - at < 1800
+            out.append(_check(name, not bad, f"It failed {_ago(time.time() - at)} ago ({why}). The slower one took over." if bad else "Working",
+                              f"On the AI PC: sudo docker restart {box}" if bad else ""))
+    return out
 
 
 def check_voice() -> list[dict]:

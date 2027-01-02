@@ -1,6 +1,6 @@
 """Night watch for a bedroom: tells the owner's phone when somebody is out of bed during the hours set.
 
-Only the model on this PC (eyes.ask_local) ever sees these pictures. They are never kept, and never sent to Gemini or Claude,
+Only the model on this PC (local_brain.see) ever sees these pictures. They are never kept, and never sent to Gemini or Claude,
 here or when somebody asks Ghost about that camera. If the model or the camera stops answering, the phone is told that
 nobody is watching, rather than another AI being asked.
 
@@ -14,7 +14,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from . import cameras, eyes, store
+from . import cameras, local_brain, store
 
 EVERY, AGAIN_SOON = 20.0, 5.0            # seconds between looks; sooner when something seems to have changed
 UP_LOOKS, GONE_LOOKS, BACK_LOOKS = 2, 4, 2
@@ -25,6 +25,8 @@ ASK = ("This picture is from a camera in a child's bedroom, often in the dark in
        'Answer with JSON: {"bed": "person" if somebody is lying or sitting in the bed, even mostly under the covers, "empty" if the bed clearly has '
        'nobody in it, otherwise "unsure", "up": true only if a real person is clearly standing, walking or sitting somewhere that is not the bed, '
        'otherwise false}. Toys, dolls, posters, clothes, pillows and shadows are not people.')
+
+SHAPE = {"type": "object", "properties": {"bed": {"type": "string", "enum": ["person", "empty", "unsure"]}, "up": {"type": "boolean"}}, "required": ["bed", "up"]}
 
 
 @dataclass
@@ -74,7 +76,7 @@ def watching(now: float | None = None) -> bool:
 
 def look(cam: cameras.Cam) -> dict:
     """{"bed": person|empty|unsure, "up": bool}, from this PC's model. Anything else it says is an error, never a guess."""
-    d = json.loads(eyes.ask_local(cameras.snapshot(cam, timeout=12), ASK, 60, as_json=True, wait=20))
+    d = json.loads(local_brain.see(cameras.snapshot(cam, timeout=12), ASK, 60, SHAPE))
     if not isinstance(d, dict) or d.get("bed") not in ("person", "empty", "unsure") or not isinstance(d.get("up"), bool):
         raise RuntimeError("its answer made no sense")
     return d
