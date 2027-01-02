@@ -140,7 +140,7 @@ async def _on_this_pc(ws, row, event, current, send_lock, continuous):
     """The same conversation, heard, answered and spoken by the AI on this PC (local_brain.py). Nothing goes to Gemini."""
     import base64
 
-    from . import chat, local_commands, pc_speech, rooms, voices
+    from . import aloud, local_commands, pc_speech, rooms, voices
     did, name = row["id"], row["name"]
     dev = {"id": did, "name": name, "kind": row["kind"]}
     dev["room"] = rooms.device_room(dev)
@@ -168,24 +168,47 @@ async def _on_this_pc(ws, row, event, current, send_lock, continuous):
         said = json.loads(raw).get("type")
         return None if said == "cancel" else said
 
+    async def show(used):
+        """Cards for what was looked up, before he talks about it."""
+        for tool, args in used[:3] if continuous else []:
+            try:
+                card = await asyncio.wait_for(asyncio.to_thread(cards.for_tool, tool, args, store.get("city")), 4)
+                if card:
+                    async with send_lock:
+                        await asyncio.wait_for(ws.send_json(card), 5)
+            except Exception as exc:  # noqa: BLE001 — a card never breaks the spoken answer
+                print(f"[room-voice] card for {tool} skipped: {type(exc).__name__}", flush=True)
+
     async def answer(pcm):
+        """Sends the answer as it's ready → what was heard, and what chat.reply returned."""
         who = asyncio.create_task(asyncio.to_thread(whose, pcm))
         heard = (await pc_speech.transcribe(pcm)).strip()
-        if not heard:
-            await asyncio.wait([who], timeout=1.5)
-            return "", {"text": ""}, b""
-        heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
+        if heard:
+            heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
         await asyncio.wait([who], timeout=1.5)              # child safety goes by who is talking
+        if not heard:
+            return "", {"text": ""}
         if await asyncio.to_thread(local_brain.overheard, dev, heard):
             await asyncio.to_thread(local_brain.ignore, dev, heard)
-            return "", {"text": ""}, b""
-        try:
-            out = await asyncio.to_thread(chat.reply, dev, heard, True)
-        except RuntimeError as e:
-            out = {"text": str(e)[:200]}
+            return "", {"text": ""}
+        out, sent = {"text": ""}, 0
+        async for got in aloud.answer(dev, heard):
+            if isinstance(got, dict):
+                out = got
+                break
+            current()
+            if isinstance(got, list):
+                await show(got)
+                continue
+            sound = pc_speech._resample(*got[:2])[:32000 * MAX_REPLY_AUDIO_SECONDS - sent]
+            if sound and not sent:
+                await event("speaking")
+            sent += len(sound)
+            for i in range(0, len(sound), 2048):
+                async with send_lock:
+                    await asyncio.wait_for(ws.send_bytes(sound[i:i + 2048]), 5)
         local_brain.read_ahead_soon(dev)
-        sound, rate = await pc_speech.say(out["text"])
-        return heard, out, pc_speech._resample(sound, rate)
+        return heard, out
 
     async with asyncio.timeout(MAX_CONVERSATION_SECONDS if continuous else MAX_SESSION_SECONDS):
         await ready()
@@ -210,25 +233,8 @@ async def _on_this_pc(ws, row, event, current, send_lock, continuous):
                     if gone.result() is None:               # cancelled, or it raises because the screen went away
                         return
                     raise ValueError("unexpected control frame")
-                heard, out, sound = await work
+                heard, out = await work
                 current()
-                if continuous:
-                    for tool, args in (out.get("calls") or [])[:3]:
-                        try:
-                            card = await asyncio.wait_for(asyncio.to_thread(cards.for_tool, tool, args, store.get("city")), 4)
-                            if card:
-                                async with send_lock:
-                                    await asyncio.wait_for(ws.send_json(card), 5)
-                        except Exception as exc:  # noqa: BLE001 — a card never breaks the spoken answer
-                            print(f"[room-voice] card for {tool} skipped: {type(exc).__name__}", flush=True)
-                if sound:
-                    await event("speaking")
-                for i in range(0, min(len(sound), 32000 * MAX_REPLY_AUDIO_SECONDS), 2048):
-                    async with send_lock:
-                        await asyncio.wait_for(ws.send_bytes(sound[i:i + 2048]), 5)
-                    if gone.done():
-                        gone.result()
-                        return
             finally:
                 work.cancel()
                 gone.cancel()

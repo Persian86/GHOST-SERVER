@@ -24,7 +24,8 @@ def room_device(device: dict, room: str = "", satellite: str = "") -> dict:
             "kind": "room", "room": room, "hub_id": device["id"]}
 
 
-def reply(device: dict, text: str, voice: bool = False) -> dict:
+def reply(device: dict, text: str, voice: bool = False, say=None) -> dict:
+    """[say] is given each sentence as soon as it's written, when the AI on this PC answers; the reply then has "said"."""
     store.add_turn(device["id"], "user", text)
     from . import access, childsafe, recall
     source = device.get("hub_id") or device["id"]
@@ -47,7 +48,7 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
     from . import local_brain
     if local_brain.on_for(device):
         try:
-            out = local_brain.reply(device, text, voice)
+            out = local_brain.reply(device, text, voice, say)
         except local_brain.Down:
             out = None                              # nothing was done: Claude answers this one
         if out is not None:
