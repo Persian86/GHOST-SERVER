@@ -455,7 +455,8 @@ G_TOOLS = {"news", "run_task", "past_conversations", "conversation_handoff"}
 CHILD_TOOLS = {"standing_rule", "forget", "make_automation", "automations", "guard_mode", "quiet_mode", "create_document"}
 SCREEN = re.compile(r"youtube|open_app|open_link|open_url|open_website|browser|web|look|screenshot|read_screen", re.I)
 # A tablet's own abilities it must not offer or run at G.
-OWN_G = ["youtube", "open_app", "open_link", "look"]
+OWN_G = ["youtube", "open_app", "open_link", "look",
+         "youtube_video", "video_player", "browser_control", "send_message", "computer_control", "file_controller"]      # a PC's
 OWN_PG = ["open_app", "open_link"]
 REFUSED = ("That's above the G limit that's on here right now, so it wasn't done. Say kindly that a grown-up needs to "
            "allow it, and offer something else. If they want it allowed, call grown_up_check.")

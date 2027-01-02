@@ -200,16 +200,34 @@ def own_tool(device: dict) -> dict | None:
     did = device.get("id", "")
     if not hub.is_online(did) or access.limited(did):
         return None
-    return _own(hub.conns[did].capabilities)
+    return _own(_can(did))
+
+
+def _can(did: str) -> list[dict]:
+    """What it can do. A PC also names the things it does only for whoever is sitting at it (look at the screen, undo)."""
+    from .hub import hub
+    conn = hub.conns[did]
+    only = (getattr(conn, "info", None) or {}).get("own_tools")
+    return list(conn.capabilities) + [c for c in (only if isinstance(only, list) else [])[:20] if isinstance(c, dict) and c.get("name")]
+
+
+def _choices(v) -> str:
+    """What an argument may be: its list, or the one written in its description ("play | pause | stop")."""
+    if not isinstance(v, dict):
+        return ""
+    if v.get("enum"):
+        return ": " + "|".join(map(str, v["enum"][:14]))
+    about = " ".join(str(v.get("description") or "").split())
+    return ": " + about[:170] if about.count("|") >= 2 else ""
 
 
 def _own(caps: list[dict]) -> dict | None:
     lines, names = [], []
     for c in caps:
-        if c.get("name") in NOT_OWN:
+        if c.get("name") in NOT_OWN or c.get("name") in EVERYDAY:
             continue
         props = ((c.get("parameters") or {}).get("properties") or {})
-        args = ", ".join(k + (": " + "|".join(map(str, v["enum"][:14])) if isinstance(v, dict) and v.get("enum") else "") for k, v in props.items())
+        args = ", ".join(k + _choices(v) for k, v in props.items())
         about = re.split(r"(?<=[.!?])\s", " ".join(str(c.get("description") or "").split()))[0][:120]
         lines.append(f"- {c['name']}({args}): {about}")
         names.append(c["name"])
@@ -226,14 +244,20 @@ def _run_own(device: dict, args: dict) -> str:
     from .hub import hub
     did, action, given = device["id"], str(args.get("action") or ""), args.get("args")
     given = given if isinstance(given, dict) else {k: v for k, v in args.items() if k not in ("action", "args")}
-    if not hub.is_online(did) or action not in {c.get("name") for c in hub.conns[did].capabilities} or action in NOT_OWN:
+    can = {c.get("name"): c for c in _can(did)} if hub.is_online(did) else {}
+    if action not in can or action in NOT_OWN:
         return f"This device can't '{action}'. Nothing was done."
+    need = [k for k in (can[action].get("parameters") or {}).get("required") or [] if k not in given]
+    if need:
+        about = (can[action].get("parameters") or {}).get("properties") or {}
+        return (f"Nothing was done: {action} needs {', '.join(need)}. " + " ".join(str(can[action].get("description") or "").split())[:600]
+                + " Arguments: " + "; ".join(f"{k}: {(v or {}).get('description', '')}"[:200] for k, v in about.items() if isinstance(v, dict)))
     if action in childsafe.own_blocked(did):
         return childsafe.REFUSED
     no = access.authorize_action(did, "device_action", {"device_id": did, "action": action, "args": given})
     if no:
         return no
-    r = hub.call_sync(did, action, given)
+    r = hub.call_sync(did, action, given, **({"timeout": 30.0, "here": True} if device.get("kind") == "desktop" else {}))
     return str(r.get("result")) if r.get("ok") else f"failed: {r.get('error')}"
 
 
@@ -244,6 +268,22 @@ def _plays_here(device: dict, args: dict) -> bool:
     did = device.get("id", "")
     return (device.get("kind") == "tablet" and bool(args.get("query")) and not args.get("where") and str(args.get("action") or "play").lower() == "play"
             and hub.is_online(did) and "play_music" in {c.get("name") for c in hub.conns[did].capabilities} and "play_music" not in childsafe.own_blocked(did))
+
+
+def put(device: dict, note: str) -> str:
+    """Words for something that came up by itself (the doorbell, a finished job, a greeting): no tools, and not a question
+    anybody asked, so it isn't kept as one."""
+    from .prompt import _now
+    ask_it = [{"role": "system", "content": instruction(device, True)},
+              {"role": "user", "content": f"[It is {_now().strftime('%A %d %B %Y, %I:%M %p')}. This note is from the house, not from a person. Say what it asks you to.]\n{note[:6000]}"}]
+    try:
+        text, _ = ask(ask_it, [], 30)
+        if text:
+            return text
+    except Down:
+        pass
+    from .tools.brain import claude
+    return claude(fast=True).complete(ask_it, timeout=25, max_tokens=400)[0].strip()
 
 
 def offered(device: dict) -> list[dict]:
