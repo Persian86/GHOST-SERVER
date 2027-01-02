@@ -104,7 +104,7 @@ def check_devices(now: float, online: set[str]) -> list[dict]:
     """A tablet or room screen should always be there. A phone or PC only counts once it's been gone for hours."""
     gone, items = [], []
     for d in store.devices():
-        if not d.get("approved", 1):
+        if not d.get("approved", 1) or d.get("kind") == "manager":      # the Ghost PC app: only there while it's open
             continue
         name, seen = str(d.get("name") or d["id"]), float(d.get("last_seen") or 0)
         here = d["id"] in online or (seen and now - seen < SILENT_FOR)

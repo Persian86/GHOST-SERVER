@@ -703,6 +703,8 @@ from .routes_home import router as _home_router  # noqa: E402
 app.include_router(_home_router)
 from .brushing import router as _brushing_router  # noqa: E402
 app.include_router(_brushing_router)
+from .pc import router as _pc_router
+app.include_router(_pc_router)
 
 
 # ── photo frame ──────────────────────────────────────────────────────────────

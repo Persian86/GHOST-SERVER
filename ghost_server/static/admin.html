@@ -472,6 +472,11 @@
           <div class="row" style="margin-top:8px"><button class="b" onclick="awaySave()">Save</button></div>
           <div class="status" id="awayState"></div>
         </div>
+        <div class="card" id="pcCard"><h3>Manage this PC</h3>
+          <div class="muted">The Ghost PC app shows how this PC is going, and can restart containers, back up, update Ghost, and restart or shut down the PC. Only phones ticked here can use it. Everything they do is in the security log.</div>
+          <div id="pcPhones" style="margin-top:8px"></div>
+          <div class="status" id="pcState"></div>
+        </div>
         <div class="card" id="appUpdCard"><h3>Tablet, phone &amp; PC app updates</h3>
           <div class="muted">New builds of the Ghost apps arrive from GitHub, signed with Ghost's app key. Nothing reaches a device until you say so. Android installs an update only if it's signed with the same key as the app already there.</div>
           <div id="appUpdToken" style="margin-top:8px"></div>
@@ -899,6 +904,25 @@ async function alarmSave() {
   try { alarmDraw(await api("/admin/api/alarm", {method: "POST", body: JSON.stringify({panel: $("#alarmPanel").value.trim()})})); }
   catch (e) { $("#alarmState").textContent = e.message; }
 }
+function pcDraw(r) {
+  const box = $("#pcPhones"); box.textContent = r.phones.length ? "" : "No phones have the Ghost PC app yet. Make a pairing code on the Devices page and enter it in the app.";
+  for (const p of r.phones) {
+    const row = document.createElement("div"); row.className = "row";
+    const add = (text, on, off, change) => {
+      const l = document.createElement("label"), t = document.createElement("input");
+      t.type = "checkbox"; t.style.width = "auto"; t.checked = on; t.disabled = off; t.onchange = () => change(t); l.append(t, " " + text); row.append(l);
+    };
+    add(p.name + (p.approved ? "" : " (approve it first)"), p.allowed, !p.approved, t => pcSave({phone: p.id, allowed: t.checked}));
+    add("Away from home too", p.allowed && p.away, !p.allowed, t => pcSave({phone: p.id, allowed: true, away: t.checked}));
+    box.append(row);
+  }
+  if ("helper" in r) $("#pcState").textContent = r.helper || (r.away_ready ? "The PC helper is running." : "The PC helper is running. Set up Away from home to use the app outside the house.");
+}
+async function pcLoad() { try { pcDraw(await api("/admin/api/pc", {passive: true})); } catch (e) {} }
+async function pcSave(body) {
+  try { pcDraw(await api("/admin/api/pc", {method: "POST", body: JSON.stringify(body)})); awayLoad(); }
+  catch (e) { await pcLoad(); $("#pcState").textContent = e.message; }
+}
 async function awayLoad() { try { awayDraw(await api("/admin/api/away", {passive: true})); } catch (e) {} }
 async function awaySave() {
   const body = {url: $("#awayUrl").value.trim(), devices: $("#awayDevices").value.trim()};
@@ -1048,7 +1072,7 @@ async function boot() {
     show("login"); return;
   }
   lockMinutes = Number(s.lock_minutes || 0);
-  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0); setTimeout(awayLoad, 0); setTimeout(alarmLoad, 0);
+  setTimeout(spotifyLoad, 0); setTimeout(roomsLoad, 0); setTimeout(morningLoad, 0); setTimeout(healthLoad, 0); setTimeout(wateringLoad, 0); setTimeout(updateLoad, 0); setTimeout(screenFwLoad, 0); setTimeout(appUpdLoad, 0); setTimeout(frigateLoad, 0); setTimeout(awayLoad, 0); setTimeout(pcLoad, 0); setTimeout(alarmLoad, 0);
   lastUse = Date.now();
   if (!document.querySelector('section[data-tab="Home"]')) regroup();
   try { const t = localStorage.getItem("ghostTab"); if (t && TABS.includes(t)) tab = t; } catch (e) {}
