@@ -8,7 +8,7 @@ import secrets
 import time
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from . import (chat, door, faces, household, live, local_commands, meals, pc_speech, prompt, quiet, security, store, tools,
+from . import (chat, door, faces, household, live, local_brain, local_commands, meals, pc_speech, prompt, quiet, security, store, tools,
                voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
@@ -187,7 +187,10 @@ def key_rotate(request: Request, dev: dict = Depends(device_auth)):
 @router.get("/api/v1/session")
 async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
-    creds = await asyncio.to_thread(live.credentials, d["name"])
+    if local_commands.available() and await asyncio.to_thread(local_brain.on_for, d):
+        creds = {"error": "This device talks to the AI on your own PC.", "local": True}     # the apps then use /local/command
+    else:
+        creds = await asyncio.to_thread(live.credentials, d["name"])
     # phones and tablets hand these on to Gemini as they are
     ready = (lambda t: live.blocking(t, creds.get("model"))) if d["kind"] in ("phone", "tablet") else (lambda t: t)
     out = {
@@ -254,7 +257,12 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         heard = await pc_speech.transcribe(bytes(pcm))
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "Ghost can't hear without the internet: Whisper isn't answering on the AI PC.") from None
-    if heard:
+    if heard and await asyncio.to_thread(local_brain.on_for, dev):
+        try:
+            text = (await asyncio.to_thread(chat.reply, dev, heard, True))["text"]
+        except RuntimeError as e:
+            text = str(e)[:200]
+    elif heard:
         text = (await asyncio.to_thread(local_commands.run, heard, dev))["text"]
         store.add_turn(dev["id"], "user", heard)
         store.add_turn(dev["id"], "assistant", text)
