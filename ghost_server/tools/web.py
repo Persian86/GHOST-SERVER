@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -68,7 +69,23 @@ def web_search(args: dict, ctx: Ctx) -> str:
             + "\n".join(f"- {r['title']}: {r['body'][:220]} ({r['url']})" for r in rows)) if rows else "No results."
 
 
+_said: dict[tuple, tuple[float, str]] = {}
+
+
 def weather_text(city: str, loc: dict | None = None) -> str:
+    """Kept for ten minutes: looking it up takes a couple of seconds, and somebody is waiting."""
+    key = (city.lower(), (loc or {}).get("latitude"), (loc or {}).get("longitude"))
+    at, text = _said.get(key, (-1e9, ""))
+    if time.monotonic() - at > 600:
+        text = _weather_text(city, loc)
+        if "I couldn't find" not in text:
+            if len(_said) > 50:
+                _said.clear()
+            _said[key] = (time.monotonic(), text)
+    return text
+
+
+def _weather_text(city: str, loc: dict | None = None) -> str:
     import httpx
     from ..weather_location import resolve_weather_location, weather_location_label
     loc = loc or resolve_weather_location(city)

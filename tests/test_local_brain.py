@@ -28,6 +28,7 @@ def pc(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "run", lambda n, a, c: (f.ran.append((n, a)), f.result)[1])
     monkeypatch.setattr(brain, "claude", lambda *a, **k: NS(complete=lambda m, **kw: (f.claude.append((m, kw)), ("Claude says so.", []))[1]))
     monkeypatch.setattr(local_commands, "run", lambda *a, **k: None if k.get("only_sure") else {"text": "rules", "tool": ""})
+    f.ahead = []; monkeypatch.setattr(lb, "read_ahead_soon", f.ahead.append); lb._ahead.update(have=None, asking=0)
     yield f
     lb._seen.update(at=-1e9)
 
@@ -48,7 +49,7 @@ def test_who_it_is_for(pc, monkeypatch):
 
 def test_uses_a_tool_then_answers(pc):
     pc.say = [call("weather", city="Here"), {"content": "<think>hm</think>No umbrella needed."}]
-    assert chat.reply(DEV, "Will it rain?", True) == {"text": "No umbrella needed.", "tools": ["weather"]}
+    assert chat.reply(DEV, "Will it rain?", True) == {"text": "No umbrella needed.", "tools": ["weather"], "music_started": False}
     assert pc.ran == [("weather", {"city": "Here"})] and not pc.claude
     assert pc.sent[1]["messages"][-1] == {"role": "tool", "tool_name": "weather", "content": "Done."}
     offered = {t["function"]["name"] for t in pc.sent[0]["tools"]}
@@ -111,3 +112,33 @@ def test_trial_runs_nothing(pc):
     r = lb.trial("other:9b")
     assert r["right"] == r["of"] == 16 and r["model"] == "other:9b" and pc.ran == [] and {s["model"] for s in pc.sent} == {"other:9b"}
     assert {w for _, w in lb.TRIAL if w} <= set(lb.EVERYDAY) <= set(tools.TOOLS)
+
+
+def test_reads_ahead_once_and_never_while_answering(pc):
+    """Its instructions take seconds to read, so that's done before the question, and the question carries straight on from it."""
+    pc.say = [{"content": "Hi."}, {}, {"content": "Yes."}]
+    chat.reply(DEV, "hello", True); assert pc.ahead == [DEV]
+    assert lb.read_ahead(DEV) and not lb.read_ahead(DEV), "nothing new to read"
+    chat.reply(DEV, "again?", True)
+    ahead, asked = pc.sent[1], pc.sent[2]
+    assert asked["messages"][:-1] == ahead["messages"][:-1] and asked["tools"] == ahead["tools"] and ahead["options"]["num_ctx"] == asked["options"]["num_ctx"]
+    assert asked["messages"][-1]["content"].startswith(ahead["messages"][-1]["content"]) and ahead["options"]["num_predict"] == 1
+    lb._ahead["asking"] = 1; assert not lb.read_ahead(DEV)
+
+
+def test_a_song_ends_the_conversation(pc):
+    pc.result = "Playing Dreams on the den speaker."; pc.say = [call("speaker_music", action="play", query="Dreams"), {"content": "Enjoy."}]
+    assert chat.reply(DEV, "put on dreams", True)["music_started"]
+
+
+@pytest.mark.parametrize("said, room, want", [
+    ("Master Bidgen light off.", "Master Bedroom", "master bedroom light off"), ("Master Vision light on.", "Master Bedroom", "master bedroom light on"),
+    ("turn on the lunge lights", "", "turn on the lounge lights"), ("turn on the garage light", "Lounge", "turn on the garage light"),
+    ("Master Bedroom light off.", "", "Master Bedroom light off."), ("turn off the bedrom too light", "", "turn off the bedrom too light"),
+    ("turn off all the lights", "Lounge", "turn off all the lights"), ("play master vision", "Master Bedroom", "play master vision")])
+def test_nearly_heard_room_names(monkeypatch, said, room, want):
+    from ghost_server.tools import home
+    there = {"light.a": "Master Bedroom", "light.b": "Lounge", "light.c": "Bedroom 1", "light.d": "Bedroom 2", "light.e": "Kitchen"}
+    monkeypatch.setattr(home, "places", lambda: {k: (v, "") for k, v in there.items()})
+    monkeypatch.setattr(home, "_states", lambda: [{"entity_id": k, "state": "on", "attributes": {"friendly_name": v + " light"}} for k, v in there.items()])
+    assert local_commands.mend(said, room) == want

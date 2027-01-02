@@ -22,7 +22,6 @@ Press **Test this model** on the admin page, then name one device and try it for
 
 ## Limits for now
 
-- One question for each time you say his name.
 - He speaks in Piper's voice, not his usual one.
 - He can't work the device itself (open an app, change its volume).
 
