@@ -365,6 +365,7 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
     chat = _so_far(device, voice, recall.turns(device, 9)[:-1])
     chat.append({"role": "user", "content": _question(device, text)})
     used: list[str] = []
+    made: list[tuple[str, dict]] = []             # for a small screen's cards
     music = False
     for _ in range(ROUNDS):
         left = until - time.monotonic()
@@ -378,7 +379,7 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
             raise
         if not calls:
             if said:
-                return {"text": said, "tools": used, "music_started": music}
+                return {"text": said, "tools": used, "music_started": music, "calls": made}
             if used:
                 break
             raise Down("It said nothing")
@@ -396,9 +397,10 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
                 result = tools.run(c.name, c.args, tools.Ctx(device["id"], device["name"], "chat", {"room": device.get("room", "")}))
             if c.name in names:
                 used.append(c.name)
+                made.append((c.name, c.args))
                 music = music or music_handoff.starts_music(c.name, c.args, result)
             chat.append({"role": "tool", "tool_name": c.name, "content": result[:4000]})
-    return {"text": "I started on that but couldn't finish my answer. Check it before asking again.", "tools": used, "music_started": music}
+    return {"text": "I started on that but couldn't finish my answer. Check it before asking again.", "tools": used, "music_started": music, "calls": made}
 
 
 # ── trying a model out ───────────────────────────────────────────────────────

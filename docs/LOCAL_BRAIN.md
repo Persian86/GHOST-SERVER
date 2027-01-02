@@ -36,7 +36,7 @@ Without room on a card, use `kokoro-fastapi-cpu:latest` and leave out `--gpus`. 
 ## Limits for now
 
 - He has one of Kokoro's voices, not his usual one.
-- Desktop Ghost can too: add the PC's name. The room screens still talk through Gemini.
+- Desktop Ghost can too: add the PC's name. So can the room screens, by name.
 
 ## Remove
 
