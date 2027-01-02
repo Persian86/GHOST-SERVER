@@ -1,6 +1,9 @@
-idf_component_register(SRCS "ghost_main.c" "ghost_config.c" "ghost_wifi_ui.c" "ghost_wake.c" "ghost_motion.c" "ghost_rules.c" "ghost_art.c" "ghost_ota.c" INCLUDE_DIRS "."
+idf_component_register(SRCS "ghost_main.c" "ghost_config.c" "ghost_wifi_ui.c" "ghost_wake.c" "ghost_motion.c" "ghost_rules.c" "ghost_art_data.S" "ghost_ota.c" INCLUDE_DIRS "."
     REQUIRES esp_wifi esp_event esp_netif nvs_flash esp_http_server esp_http_client
     esp_timer json esp_psram mbedtls app_update esp_app_format)
+# The assembler finds the pictures here, and rebuilds when they change.
+set_source_files_properties("ghost_art_data.S" PROPERTIES
+    COMPILE_OPTIONS "-I${CMAKE_CURRENT_SOURCE_DIR}" OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ghost_art.bin")
 
 # Pack only the English model into the application. Never replace the owner's
 # original model partition or require a new partition table.
