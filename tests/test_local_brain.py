@@ -265,3 +265,11 @@ def test_failing_over_to_slow_hearing_shows_in_the_health_check(tmp_path, monkey
     store.put("ears_url", "tcp://127.0.0.1:10301")
     assert all(c["ok"] for c in health._check_pc_speech())
     pc_speech._failed("ears_url", RuntimeError("x")); assert [c["ok"] for c in health._check_pc_speech() if "Hearing" in c["name"]] == [False]
+
+
+def test_only_a_voice_that_exists_can_be_chosen(tmp_path):
+    from fastapi import HTTPException
+
+    from ghost_server import app
+    app._check_settings({"kokoro_voice": "am_puck"})
+    with pytest.raises(HTTPException): app._check_settings({"kokoro_voice": "nobody"})
