@@ -176,6 +176,9 @@ async def _on_this_pc(ws, row, event, current, send_lock, continuous):
             return "", {"text": ""}, b""
         heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
         await asyncio.wait([who], timeout=1.5)              # child safety goes by who is talking
+        if await asyncio.to_thread(local_brain.overheard, dev, heard):
+            await asyncio.to_thread(local_brain.ignore, dev, heard)
+            return "", {"text": ""}, b""
         try:
             out = await asyncio.to_thread(chat.reply, dev, heard, True)
         except RuntimeError as e:

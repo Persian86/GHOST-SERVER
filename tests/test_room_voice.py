@@ -624,9 +624,9 @@ class Turns(Socket):
 def test_a_screen_talks_to_the_ai_on_this_pc_and_keeps_going_until_thanks(here):
     here.ws = Turns(); got = here.talk(SOUND, STOP)
     kinds = [m["type"] for m in got if isinstance(m, dict)]
-    assert kinds == ["ready", "thinking", "card", "speaking", "done", "ready", "thinking", "card", "speaking", "done"]
-    assert here.asked == [("what's the weather", "Kitchen", True), ("thanks", "Kitchen", True)] and got[-1] == {"type": "done", "follow_up": False}
-    assert sum(m for m in got if isinstance(m, int)) == 2 * 3200 and max(m for m in got if isinstance(m, int)) <= 2048, "16 kHz, in small packets"
+    assert kinds == ["ready", "thinking", "card", "speaking", "done", "ready", "thinking", "done"], "thanks needs no answer"
+    assert here.asked == [("what's the weather", "Kitchen", True)] and got[-1] == {"type": "done", "follow_up": False}
+    assert sum(m for m in got if isinstance(m, int)) == 3200 and max(m for m in got if isinstance(m, int)) <= 2048, "16 kHz, in small packets"
 
 
 def test_silence_ends_it_and_nothing_is_asked(here):

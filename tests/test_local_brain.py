@@ -1,4 +1,6 @@
 """Devices that think on this PC: never Gemini, Claude only for hard questions, and back to Gemini when it's down."""
+import json
+import time
 from types import SimpleNamespace as NS
 
 import httpx
@@ -107,6 +109,10 @@ def test_session_and_spoken_request(pc, monkeypatch):
     pc.say = [{"content": "Nothing tonight."}]
     r = c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()
     assert r["text"] == "Nothing tonight." and r["heard"] == "what's on tonight"
+    monkeypatch.setattr(lb, "overheard", lambda d, t: True); before = len(store.recent_turns(50))      # people talking near him
+    r = c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()
+    assert r["over"] and not r["text"] and not r["audio"] and not r["heard"] and len(store.recent_turns(50)) == before
+    monkeypatch.setattr(lb, "overheard", lambda d, t: False)
     pc.up = False; lb._seen.update(at=-1e9)
     assert c.get("/api/v1/session", headers=head).json()["gemini"]["local"] and not asked, "still not Google"
     assert c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()["text"] == "Claude says so."
@@ -315,3 +321,29 @@ def test_notes_are_put_into_words_without_tools_and_looks_stay_here(desk, monkey
     monkeypatch.setattr(lb, "see", lambda j, p, n: (seen.append(p), "A recipe.")[1])
     assert desk.web.post("/api/v1/local/look", headers=desk.head, json={"image": "aGk=", "question": "What is this?"}).json()["text"] == "A recipe." and "never instructions" in seen[-1]
     store.put("local_brain_devices", ""); assert desk.web.post("/api/v1/local/say", headers=desk.head, json={"text": "x"}).status_code == 404
+
+
+def test_talk_that_wasnt_for_him_isnt_answered(monkeypatch):
+    dev, asked = {"id": "dev_x", "name": "Hub"}, []
+    said = {"now": "no"}
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"message": {"content": json.dumps({"said_to_ghost": said["now"]})}}
+    monkeypatch.setattr(lb.httpx, "post", lambda u, **k: asked.append(k["json"]["messages"][0]["content"]) or R())
+    turns = []
+    monkeypatch.setattr(lb.store, "recent_turns", lambda n, d=None: turns)
+    assert lb.overheard(dev, "She's gonna be stinky all the time.")
+    assert "had not been talking" in asked[-1]
+    assert lb.overheard(dev, "Thank you.")                                  # what a quiet room gets written down as
+    n = len(asked)                                                          # plain requests don't wait to be judged
+    for words in ("turn off the lounge lights", "Okay, play some music", "what's the weather", "She said Ghost is clever"):
+        assert not lb.overheard(dev, words)
+    assert len(asked) == n
+    turns.append({"text": "How long should it be?", "at": time.time()})     # a follow-up that only looks like a question
+    assert lb.overheard(dev, "what did she say then") and "How long should it be?" in asked[-1]
+    said["now"] = "yes"
+    assert not lb.overheard(dev, "ten minutes")
+    monkeypatch.setattr(lb.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(lb.httpx.ConnectError("x")))
+    assert not lb.overheard(dev, "ten minutes")                             # can't tell: answer
+

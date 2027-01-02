@@ -155,6 +155,51 @@ def see(jpeg: bytes, prompt: str, most: int = 120, shape: dict | None = None, wa
     return text
 
 
+# ── was that meant for him? ──────────────────────────────────────────────────
+JUST_TALKED = 30                            # s: still the same conversation
+_ORDER = re.compile(r"(?:(?:ok|okay|hey|please|can you|could you|and|now)\W+)*(?:turn|switch|play|pause|resume|stop|set|start|open|close|volume|next|skip|"
+                    r"lights?|remind|add|show|cancel|dim|mute|unmute|louder|quieter|lock|unlock)\b", re.I)
+_ASKED = re.compile(r"(?:what|who|when|where|why|how|is|are|will|does|do|can|could|tell|find|call|good (?:morning|evening|night))\b", re.I)
+_THANKS = re.compile(r"(?:(?:ok|okay|great|cool|right|no)\W+)*(?:thanks?(?: you)?|cheers|bye(?: bye)?|goodbye)(?: (?:so|very) much| a lot)?\W*", re.I)
+MEANT = """A home assistant called Ghost has an open microphone. It heard the words below, perhaps from a person talking to it, perhaps from people talking to each other, a phone call or the TV.
+{last}
+Words heard: "{heard}"
+
+Were these words said to Ghost?
+"yes": a question, request or instruction an assistant could act on, a greeting, asking if it's there, a remark that the room is too hot, cold, dark or loud, someone telling it how they feel, or an answer to what Ghost just asked, even one word.
+"no": people chatting, a story, a remark about other people, song or TV words, or a broken-off fragment that asks Ghost for nothing."""
+
+
+def overheard(device: dict, heard: str) -> bool:
+    """Words the microphone picked up that weren't for him: he may have woken to a sound-alike, and he listens on after
+    an answer. Not being able to tell means he answers."""
+    words = heard.strip()
+    if re.search(r"\bghost\b", words, re.I) or _ORDER.match(words):
+        return False
+    before = [t for t in store.recent_turns(1, device["id"]) if time.time() - t["at"] < JUST_TALKED]
+    if _THANKS.fullmatch(words):                            # also what a silent room gets written down as
+        return True
+    if not before and _ASKED.match(words):
+        return False
+    last = f'Ghost had just said: "{before[0]["text"][:300]}"' if before else "Ghost had not been talking."
+    try:
+        r = httpx.post(url() + "/api/chat", timeout=httpx.Timeout(3, connect=1.0), json={
+            "model": model(), "stream": False, "keep_alive": -1, "think": False,
+            "format": {"type": "object", "properties": {"said_to_ghost": {"type": "string", "enum": ["yes", "no"]}}, "required": ["said_to_ghost"]},
+            "messages": [{"role": "user", "content": MEANT.format(last=last, heard=words[:500])}],
+            "options": {"num_ctx": CONTEXT, "num_predict": 20, "temperature": 0}})
+        r.raise_for_status()
+        return json.loads(r.json()["message"]["content"])["said_to_ghost"] == "no"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ignore(device: dict, heard: str) -> None:
+    """Not answered and not remembered. What the child watch looks for doesn't depend on this guess."""
+    from . import childwatch
+    childwatch.heard(device["id"], "user", heard)
+
+
 # ── what it's told ───────────────────────────────────────────────────────────
 def instruction(device: dict, voice: bool) -> str:
     """The same words every time for a device. The time and who's there go with the question instead: anything that changes
