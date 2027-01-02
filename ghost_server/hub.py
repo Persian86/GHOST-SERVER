@@ -91,14 +91,15 @@ class Hub:
             self.detach(device_id, c.ws)
             return False
 
-    async def call(self, device_id: str, tool: str, args: dict, timeout: float = 20.0) -> dict:
+    async def call(self, device_id: str, tool: str, args: dict, timeout: float = 20.0, here: bool = False) -> dict:
+        """[here]: it was asked for by somebody talking to that very device, not by another one."""
         if device_id not in self.conns:
             return {"ok": False, "error": "that device is offline", "delivery": "not_sent"}
         cid = "c_" + secrets.token_hex(6)
         fut = asyncio.get_running_loop().create_future()
         self.pending[cid] = fut
         self.pending_owner[cid] = device_id
-        if not await self.send(device_id, {"type": "call", "id": cid, "tool": tool, "args": args or {}}):
+        if not await self.send(device_id, {"type": "call", "id": cid, "tool": tool, "args": args or {}, **({"here": True} if here else {})}):
             self.pending.pop(cid, None)
             self.pending_owner.pop(cid, None)
             return {"ok": False, "error": "could not confirm delivery to that device", "delivery": "unknown"}
@@ -117,10 +118,10 @@ class Hub:
         return n
 
     # ── bridges for worker threads ──────────────────────────────────────────
-    def call_sync(self, device_id: str, tool: str, args: dict, timeout: float = 20.0) -> dict:
+    def call_sync(self, device_id: str, tool: str, args: dict, timeout: float = 20.0, here: bool = False) -> dict:
         if self.loop is None:
             return {"ok": False, "error": "no devices have connected yet"}
-        fut = asyncio.run_coroutine_threadsafe(self.call(device_id, tool, args, timeout), self.loop)
+        fut = asyncio.run_coroutine_threadsafe(self.call(device_id, tool, args, timeout, here), self.loop)
         try:
             return fut.result(timeout + 2)
         except Exception as e:

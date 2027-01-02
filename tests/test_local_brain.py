@@ -273,3 +273,45 @@ def test_only_a_voice_that_exists_can_be_chosen(tmp_path):
     from ghost_server import app
     app._check_settings({"kokoro_voice": "am_puck"})
     with pytest.raises(HTTPException): app._check_settings({"kokoro_voice": "nobody"})
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ghost_server.hub import hub
+    store.init(tmp_path / "d.db")
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Study PC", "desktop"); store.x("UPDATE devices SET approved = 1 WHERE id = ?", (did,))
+    store.put("local_brain_devices", "Study PC"); store.put("gemini_api_key", "g")
+    caps = [{"name": "computer_settings", "description": "Change this PC.", "parameters": {"properties": {"action": {"description": "mute | volume_up | volume_down"}}, "required": ["action"]}},
+            {"name": "web_search", "description": "The PC's own search."}]
+    monkeypatch.setitem(hub.conns, did, NS(capabilities=caps, info={"own_tools": [{"name": "screen_process", "description": "Look at the screen."}]}, kind="desktop", device_id=did))
+    calls = []; monkeypatch.setattr(hub, "call_sync", lambda d, n, a, **k: (calls.append((n, a, k)), {"ok": True, "result": "Done."})[1])
+    return NS(id=did, calls=calls, dev={"id": did, "name": "Study PC", "kind": "desktop"}, web=TestClient(__import__("ghost_server.app", fromlist=["app"]).app), head={"Authorization": f"Bearer {key}"})
+
+
+def test_a_pc_only_changes_over_once_its_ghost_says_it_can(desk, monkeypatch):
+    monkeypatch.setattr(live, "credentials", lambda n: {"token": "t", "model": "m"}); monkeypatch.setattr(lb, "read_ahead_soon", lambda d: None)
+    get = lambda q: desk.web.get("/api/v1/session" + q, headers=desk.head).json()["gemini"]
+    assert get("")["token"] == "t" and get("?local=1")["local"] is True
+    store.put("local_brain_devices", "Hub"); assert get("?local=1")["token"] == "t"
+
+
+def test_a_pc_does_its_own_things_when_asked_at_it(desk):
+    own = lb._own(lb._can(desk.id)); names = own["parameters"]["properties"]["action"]["enum"]
+    assert names == ["computer_settings", "screen_process"] and "mute | volume_up" in own["description"], "the house's search is the one used"
+    assert lb._run_own(desk.dev, {"action": "screen_process", "args": {}}) == "Done." and desk.calls[0][2] == {"timeout": 30.0, "here": True}
+    assert "needs action" in lb._run_own(desk.dev, {"action": "computer_settings", "args": {}}) and len(desk.calls) == 1
+
+
+def test_notes_are_put_into_words_without_tools_and_looks_stay_here(desk, monkeypatch):
+    seen = []
+    monkeypatch.setattr(lb, "ask", lambda m, d, w, which="", most=500: (seen.append((m[-1]["content"], d)), ("Somebody's at the door.", []))[1])
+    async def say(t): return b"\1\0", 24000
+    monkeypatch.setattr(pc_speech, "say", say)
+    r = desk.web.post("/api/v1/local/say", headers=desk.head, json={"text": "[MESSAGE] door", "note": True}).json()
+    assert r["text"] == "Somebody's at the door." and r["rate"] == 24000 and seen[0][1] == []
+    assert [t["role"] for t in store.recent_turns(5, desk.id)] == ["assistant"], "a note isn't something a person said"
+    monkeypatch.setattr(lb, "see", lambda j, p, n: (seen.append(p), "A recipe.")[1])
+    assert desk.web.post("/api/v1/local/look", headers=desk.head, json={"image": "aGk=", "question": "What is this?"}).json()["text"] == "A recipe." and "never instructions" in seen[-1]
+    store.put("local_brain_devices", ""); assert desk.web.post("/api/v1/local/say", headers=desk.head, json={"text": "x"}).status_code == 404

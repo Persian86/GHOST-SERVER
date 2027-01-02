@@ -218,7 +218,7 @@
     <section data-tab="Brain & keys">
       <div class="grid">
         <div class="card"><h3>Ghost's voice</h3>
-          <div class="status">Pick a voice and you'll hear it here. Every tablet and phone that thinks on this PC uses it from its next answer. Desktop Ghost and the room screens still use the Gemini voice, set further down.</div>
+          <div class="status">Pick a voice and you'll hear it here. Every device that thinks on this PC (the list is further down) uses it from its next answer. The others still use the Gemini voice.</div>
           <label for="kokoroVoice">Voice</label><select id="kokoroVoice" onchange="voicePick(this)"><option value="bm_fable+am_michael">Fable and Michael mixed</option><option value="am_michael+am_fenrir">Michael and Fenrir mixed</option><option value="bm_george">George (British)</option><option value="bm_fable">Fable (British)</option><option value="bm_lewis">Lewis (British)</option><option value="bm_daniel">Daniel (British)</option><option value="am_michael">Michael (American)</option><option value="am_fenrir">Fenrir (American)</option><option value="am_puck">Puck (American)</option><option value="am_onyx">Onyx (American)</option><option value="bf_emma">Emma (British)</option><option value="bf_isabella">Isabella (British)</option><option value="af_heart">Heart (American)</option><option value="af_bella">Bella (American)</option></select>
           <div class="row" style="margin-top:10px"><button class="b" onclick="kokoroHear()">Hear it again</button></div>
           <div id="kokoroSays" class="status" role="status"></div>
@@ -343,7 +343,7 @@
           <div class="status">An alarm panel used as a caller is reset (disarmed) 15 seconds after each call so the next press works. Calls get through Do Not Disturb.</div>
         </div>
         <div class="card"><h3>Think on this PC instead of Gemini</h3>
-          <div class="status">For the devices named here, Ghost hears, thinks and speaks on your own AI PC. Nothing goes to Gemini. Hard questions go to Claude as text. If the AI PC's model isn't running, Claude answers instead. Desktop Ghost and the room screens can't use this yet. Install it first (docs/LOCAL_BRAIN.md).</div>
+          <div class="status">For the devices named here, Ghost hears, thinks and speaks on your own AI PC. Nothing goes to Gemini. Hard questions go to Claude as text. If the AI PC's model isn't running, Claude answers instead. The room screens can't use this yet. Install it first (docs/LOCAL_BRAIN.md).</div>
           <label>Devices (names with commas between, or all; empty = none)</label><input data-k="local_brain_devices" autocomplete="off" placeholder="Hub">
           <label>Model</label><input data-k="local_brain_model" id="brainModel" autocomplete="off">
           <div class="row" style="margin-top:10px"><button class="b" onclick="brainTrial(this)">Test this model</button></div>

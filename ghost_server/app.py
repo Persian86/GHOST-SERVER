@@ -1755,6 +1755,10 @@ def _apply_settings(body: dict, request: Request, how: str = "Settings changed")
         news_feed.forget()
     if "child_safety" in changed:
         childsafe.push_all()
+    if "local_brain_devices" in changed:
+        for conn in list(hub.conns.values()):
+            if conn.kind == "desktop":                       # it holds one long conversation: start it again the other way
+                hub.send_sync(conn.device_id, {"type": "engine"})
     if "handoff_enabled" in changed:
         from . import handoff
         handoff.clear()
