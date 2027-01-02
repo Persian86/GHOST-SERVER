@@ -660,6 +660,12 @@ def admin_guard_set(body: dict, _: bool = Depends(admin_auth)):
     return {**guard.state(), "settings": guard.settings()}
 
 
+@app.get("/admin/api/bedwatch")
+def admin_bedwatch(_: bool = Depends(admin_auth)):
+    """What the bedroom watch has seen lately, in words."""
+    return {"watching": bedwatch.watching(), "lately": bedwatch.lately()}
+
+
 @app.post("/admin/api/bedwatch/check")
 def admin_bedwatch_check(_: bool = Depends(admin_auth)):
     """What the bedroom watch sees now, in words, and a test alert to the owner's phone."""
