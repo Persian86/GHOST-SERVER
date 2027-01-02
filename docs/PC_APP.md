@@ -17,6 +17,13 @@ It can start, stop and restart containers, show their logs, back up, update Ghos
 
 After an update that changes `pc_helper.py`, run step 1's command again.
 
+## App updates
+
+Merging to main in the Ghost-PC repository builds and signs a new app (its README says how to set the key up once). Ghost Server collects it
+like the other Ghost apps: on the admin page, under **Tablet, phone & PC app updates**, press **Update to build …**, or leave automatic updates on.
+The GitHub token saved there must be allowed to read the Ghost-PC repository. The app looks when it's opened and every half hour while it's open.
+The first update needs a tap; after that Android lets the app update itself when you leave it.
+
 ## Limits
 
 - The app reaches the PC through Ghost Server and the tunnel. If either is down, it can't connect, so it can restart those two but not stop them.

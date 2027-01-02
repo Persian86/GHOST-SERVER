@@ -1,4 +1,4 @@
-"""Updates for the Ghost apps (tablet, bedroom hub, phone, and the Windows desktop app).
+"""Updates for the Ghost apps (tablet, bedroom hub, phone, the Ghost PC app, and the Windows desktop app).
 
 Each app's GitHub build signs a release APK with Ghost's permanent app key and publishes it as a
 release (tag app-<versionCode>) on its own private repository. Ghost Server reads those releases
@@ -32,6 +32,7 @@ APPS = [
     {"id": "phone", "name": "Phone app", "repo": "Persian86/Ghost-Android-Mobile-Agent", "package": "com.adam.ghostagent"},
     {"id": "desktop", "name": "Desktop app", "repo": "Persian86/DESK-TOP-AI", "package": "com.adam.ghostdesktop",
      "ext": "exe"},
+    {"id": "pc", "name": "Ghost PC app", "repo": "Persian86/Ghost-PC", "package": "com.adam.ghostpc"},
 ]
 TOKEN = "github_app_token"           # read-only token for the private app repositories
 APPROVED = "app_update_approved"     # {package: version_code}

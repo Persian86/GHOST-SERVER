@@ -202,3 +202,22 @@ def test_the_desktop_app_gets_a_windows_installer_the_same_way(env, monkeypatch)
     assert c.get(o["path"], headers=h).content == exe
     assert c.get(o["path"].replace(".exe", ".apk"), headers=h).status_code == 404
     assert c.get(o["path"]).status_code == 401
+
+
+def test_the_pc_app_gets_its_updates_away_from_home_too(env):
+    from ghost_server import app as appmod, away, pc
+    store.put("approve_new_devices", False)
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Alex PC app", "manager")
+    pc.allow(did, True, True)
+    meta, apk = build(code=30000001, package="com.adam.ghostpc")
+    d = env / "apps" / "com.adam.ghostpc" / "30000001"
+    d.mkdir(parents=True)
+    (d / "app.apk").write_bytes(apk)
+    (d / "app.json").write_text(json.dumps(meta))
+    c, h = TestClient(appmod.app), {"Authorization": f"Bearer {key}", "Cf-Connecting-Ip": "203.0.113.9"}
+    ask = lambda code: c.get("/api/v1/app-update", params={"package": "com.adam.ghostpc", "version_code": code}, headers=h).json()
+    assert ask(1) == {}                                     # not approved yet
+    store.put(au.APPROVED, {"com.adam.ghostpc": 30000001})
+    offer = ask(1)
+    assert offer["sha256"] == meta["sha256"] and c.get(offer["path"], headers=h).content == apk
+    assert ask(30000001) == {}
