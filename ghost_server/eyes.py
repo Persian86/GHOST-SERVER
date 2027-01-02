@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -24,6 +25,9 @@ REST = 120.0                             # after a failure, how long until it's 
 last = {"by": "", "seconds": 0.0, "error": "", "at": 0.0}
 _rest_until = 0.0
 _one = threading.Lock()                  # one picture at a time: the card is shared
+
+
+_NOBODY = re.compile(r"\b(can't|cannot|can not|don't|do not) see (any|a person|somebody|someone)|\b(nobody|no ?one|no people|no person|no adults?)\b", re.I)
 
 
 class Busy(RuntimeError):
@@ -128,8 +132,8 @@ def look(jpeg: bytes, prompt: str, max_tokens: int, fast: bool = True, simple: s
         try:
             text = ask_local(jpeg, simple or prompt, max_tokens, as_json=good is not None)
             last.update(by="local", seconds=round(time.monotonic() - began, 1), error="", at=time.time())
-            if good is None or good(text):
-                return text
+            if good(text) if good else not _NOBODY.search(text):
+                return text                       # a detector saw somebody, so "nobody" means it missed them: ask the next one
         except Busy:
             pass                                  # Gemini takes this one; the next can come here again
         except Exception as e:  # noqa: BLE001

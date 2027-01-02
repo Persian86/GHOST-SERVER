@@ -136,3 +136,21 @@ def test_every_camera_here_and_never_gemini(tmp_path, monkeypatch):
     monkeypatch.setattr(eyes, "ask_local", down)
     monkeypatch.setattr(brain, "claude", lambda **k: type("C", (), {"complete": lambda self, m, **kw: ("Claude saw", [])})())
     assert eyes.look(b"x", "who?", 60, here=False) == "Claude saw"
+
+
+def test_missing_somebody_asks_the_next_one(tmp_path, monkeypatch):
+    """It said "I can't see anyone" of a courier a detector had already found."""
+    from ghost_server import eyes, store
+    store.init(tmp_path / "e.db"); store.put("local_eyes", True); store.put("local_eyes_night", True)
+    monkeypatch.setattr(eyes, "_rest_until", 0.0); monkeypatch.setattr(eyes, "cloud", lambda *a, **k: "a courier")
+    for said, used in (("I can't see anyone.", "a courier"), ("There is no one visible.", "a courier"), ("Nobody is there.", "a courier"),
+                       ("One adult in a black shirt, carrying nothing.", None), ("A man in a red cap with nothing in his hands.", None)):
+        monkeypatch.setattr(eyes, "ask_local", lambda *a, _s=said, **k: _s)
+        assert eyes.look(b"x", "who?", 60) == (used or said)
+
+
+def test_quiet_connections_outlast_the_apps():
+    import inspect, re
+    from ghost_server import app
+    src = inspect.getsource(app)
+    assert int(re.search(r"KEEP_OPEN = (\d+)", src)[1]) > 300 and src.count("timeout_keep_alive=KEEP_OPEN") == src.count("uvicorn.Config(")
