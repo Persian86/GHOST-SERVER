@@ -228,7 +228,7 @@ def overview() -> dict:
     for app in APPS:
         lat, t = latest(app["package"]), target(app["package"])
         devices = [{"id": did, "name": names.get(did, did), "version_code": v.get("version_code"),
-                    "can_install": v.get("can_install", True), "problem": v.get("problem", ""), "seen": v.get("at") or 0,
+                    "can_install": v.get("can_install", True), "problem": "" if lat and (v.get("version_code") or 0) >= lat["version_code"] else v.get("problem", ""), "seen": v.get("at") or 0,
                     "updating_to": t["version_code"] if t and t["version_code"] > (v.get("version_code") or 0) else 0}
                    for did, v in s.items() if v.get("package") == app["package"] and did in names]
         apps.append({**app, "latest": lat, "approved": approved.get(app["package"]) or 0, "devices": devices,
