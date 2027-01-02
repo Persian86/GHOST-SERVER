@@ -100,8 +100,9 @@ def _resample(pcm: bytes, src: int) -> bytes:
 
 
 KOKORO_RATE = 24000
-# id: what it's called on the admin page
-KOKORO = {"bm_george": "George (British)", "bm_fable": "Fable (British)", "bm_lewis": "Lewis (British)", "bm_daniel": "Daniel (British)",
+KOKORO_SPEED = 1.05
+# id: what it's called on the admin page. Two with a + are mixed half and half, and the first one's accent is used.
+KOKORO = {"bm_fable+am_michael": "Fable and Michael mixed", "am_michael+am_fenrir": "Michael and Fenrir mixed", "bm_george": "George (British)", "bm_fable": "Fable (British)", "bm_lewis": "Lewis (British)", "bm_daniel": "Daniel (British)",
           "am_michael": "Michael (American)", "am_fenrir": "Fenrir (American)", "am_puck": "Puck (American)", "am_onyx": "Onyx (American)",
           "bf_emma": "Emma (British)", "bf_isabella": "Isabella (British)", "af_heart": "Heart (American)", "af_bella": "Bella (American)"}
 
@@ -110,10 +111,10 @@ async def kokoro(text: str, voice: str = "", timeout: float = 12) -> bytes:
     """Words → 24 kHz mono 16-bit audio in Kokoro's voice."""
     name = voice or str(store.get("kokoro_voice") or "")
     if name not in KOKORO:
-        name = "bm_george"
+        name = next(iter(KOKORO))
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=1.5)) as c:
         r = await c.post(str(store.get("kokoro_url")).rstrip("/") + "/v1/audio/speech", json={
-            "model": "kokoro", "input": text, "voice": name, "response_format": "pcm", "stream": False})
+            "model": "kokoro", "input": text, "voice": name, "lang_code": name[0], "speed": KOKORO_SPEED, "response_format": "pcm", "stream": False})
         r.raise_for_status()
     pcm = r.content[:KOKORO_RATE * 2 * 60]
     if len(pcm) < 1000:

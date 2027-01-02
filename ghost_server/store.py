@@ -172,7 +172,7 @@ DEFAULTS: dict[str, Any] = {
     "conversation_days": 90,                                # older conversations are deleted; 0 = keep them all
     "local_commands": True,                                 # simple commands without the AI (and without the internet)
     "ears_url": "127.0.0.1:10301",                          # a better Whisper and the Kokoro voice, used first if they're running
-    "kokoro_url": "http://127.0.0.1:8880", "kokoro_voice": "bm_george",
+    "kokoro_url": "http://127.0.0.1:8880", "kokoro_voice": "bm_fable+am_michael",
     "whisper_url": "", "piper_url": "",                     # speech on the AI PC; blank = this machine (10300 / 10200)
     "calendar_add_to": "",                                  # Home Assistant calendar for new events (blank = the only one)
     "faces_enabled": False,                                 # Visual ID: recognise people set up on the admin page
