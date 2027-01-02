@@ -180,14 +180,9 @@ def unload() -> None:
 
 async def loop(every: float = 300) -> None:
     import asyncio
-    loaded = True                                 # it may be, from before a restart
     while True:
-        if needed():
-            await asyncio.to_thread(warm)
-            loaded = True
-        elif loaded:
-            await asyncio.to_thread(unload)
-            loaded = False
+        if on():
+            await asyncio.to_thread(warm if needed() else unload)       # "Compare" may have loaded it since
         await asyncio.sleep(every)
 
 
