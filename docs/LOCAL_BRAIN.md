@@ -5,7 +5,8 @@ a free model in [Ollama](https://ollama.com) and spoken by Piper, all on the AI 
 text: just the question. Web search, weather, news and music still use the internet.
 
 Order: plain commands by rules, then the model here, which can hand a question to Claude. If it isn't running, the device goes back to
-Gemini. Devices with child safety on stay on Gemini.
+Gemini. With child safety on, its rules
+go in front of every question until an adult is recognised.
 
 ## Install (on the AI PC)
 
