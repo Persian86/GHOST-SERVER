@@ -61,9 +61,14 @@ def everything() -> bool:
     return on() and bool(store.get("local_eyes_all"))
 
 
+def needed() -> bool:
+    """Has it anything to look at? If Gemini has every outside camera it isn't loaded, and the card's memory is free for hearing."""
+    return on() and (everything() or store.get("local_eyes_door") is not False)
+
+
 def its_turn() -> bool:
     """The small model sees poorly in the dark, so Gemini has the nights unless it's been given everything."""
-    return on() and (everything() or (store.get("local_eyes_door") is not False and (bool(store.get("local_eyes_night")) or daytime())))
+    return needed() and (everything() or bool(store.get("local_eyes_night")) or daytime())
 
 
 def model() -> str:
@@ -164,12 +169,25 @@ def warm() -> bool:
         return False
 
 
+def unload() -> None:
+    """Give the card's memory back."""
+    last["error"] = ""
+    try:
+        httpx.post(URL + "/api/generate", timeout=30, json={"model": model(), "keep_alive": 0})
+    except Exception:  # noqa: BLE001 — it isn't running, so nothing is loaded
+        pass
+
+
 async def loop(every: float = 300) -> None:
     import asyncio
-    from . import bedwatch
+    loaded = True                                 # it may be, from before a restart
     while True:
-        if on() or bedwatch.on():
+        if needed():
             await asyncio.to_thread(warm)
+            loaded = True
+        elif loaded:
+            await asyncio.to_thread(unload)
+            loaded = False
         await asyncio.sleep(every)
 
 

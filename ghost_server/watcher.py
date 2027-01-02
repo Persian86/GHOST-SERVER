@@ -86,7 +86,7 @@ def blend(bg: list[float], cur: list[float], rate: float = 0.08) -> list[float]:
 # ── the smart part: is it worth telling anyone? ──────────────────────────────
 def judge(w: Watch, jpeg: bytes) -> dict:
     """An AI looks at the frame. Returns {"alert": bool, "summary": str}."""
-    from . import bedwatch, eyes
+    from . import bedwatch, eyes, local_brain
     from .tools.brain import claude
     earlier = "; ".join(f"{time.strftime('%I:%M %p', time.localtime(t))}: {s}" for t, s in w.recent[-4:]) or "nothing yet"
     focus = w.look_for or "people, vehicles arriving or leaving, deliveries/parcels, animals, anything unusual"
@@ -106,7 +106,7 @@ def judge(w: Watch, jpeg: bytes) -> dict:
                   'Answer with JSON: {"alert": true or false, "urgent": true or false, "summary": "..."}')
         text = eyes.look(jpeg, prompt, 200, fast=False, simple=simple, good=eyes.usable)
     elif bedwatch.private(w.cam):   # a bedroom: never leaves this PC
-        text = eyes.ask_local(jpeg, prompt, 200, as_json=True, wait=20)
+        text = local_brain.see(jpeg, prompt, 200)
     else:
         text, _ = claude(fast=False).complete([{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {
             "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}]}], max_tokens=200)

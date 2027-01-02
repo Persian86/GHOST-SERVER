@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ghost_server import bedwatch as bw, cameras, eyes, guard, security, store, watcher
+from ghost_server import bedwatch as bw, cameras, eyes, guard, local_brain, security, store, watcher
 from ghost_server.tools import brain
 
 CAM = cameras.Cam("camera.nursery", "Nursery", "ha")
@@ -24,7 +24,7 @@ def room(tmp_path, monkeypatch):
     def ask(*a, **k):
         if isinstance(got["says"], Exception): raise got["says"]
         return got["says"]
-    monkeypatch.setattr(eyes, "ask_local", ask)
+    monkeypatch.setattr(local_brain, "see", ask)
     yield got
     bw.rooms.clear(); bw._waiting.clear()
 
@@ -89,3 +89,13 @@ def test_asking_about_or_watching_that_camera_stays_here_too(room):
     room["says"] = '{"alert": true, "summary": "Somebody is up."}'
     assert watcher.judge(watcher.Watch("x", CAM, 0, "", [], ""), b"jpeg")["alert"]
     store.put("bed_watch", False); assert bw.private(CAM) and CAM not in guard._cams()
+
+
+def test_the_model_that_looks_is_the_one_that_thinks_and_must_answer_in_full(tmp_path, monkeypatch):
+    import httpx
+    store.init(tmp_path / "s.db"); sent = []
+    def post(url, timeout, json):
+        sent.append((url, json)); return httpx.Response(200, json={"message": {"content": '{"bed": "person", "up": false}'}}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(local_brain.httpx, "post", post); monkeypatch.setattr(eyes, "shrink", lambda j: j); monkeypatch.setattr(cameras, "snapshot", lambda c, timeout=15: b"jpeg")
+    assert bw.look(CAM) == IN
+    url, body = sent[0]; assert url.startswith("http://127.0.0.1:11435") and body["format"]["required"] == ["bed", "up"] and body["options"]["num_ctx"] == local_brain.CONTEXT
