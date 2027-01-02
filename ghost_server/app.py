@@ -1726,6 +1726,10 @@ def _check_settings(body: dict) -> None:
     for k, what in (("child_safety", "Child safety"), ("child_watch", "Child alerts")):
         if k in body and type(body[k]) is not bool:
             raise HTTPException(400, f"{what} must be on or off")
+    if "kokoro_voice" in body:
+        from . import pc_speech
+        if body["kokoro_voice"] not in pc_speech.KOKORO:
+            raise HTTPException(400, "No such voice")
     if "handoff_enabled" in body and type(body["handoff_enabled"]) is not bool:
         raise HTTPException(400,"Conversation handoff must be on or off")
     if "camera_webrtc_enabled" in body and type(body["camera_webrtc_enabled"]) is not bool:
