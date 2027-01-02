@@ -171,6 +171,8 @@ DEFAULTS: dict[str, Any] = {
     "recall_hours": 24,                                     # how long Ghost carries on a conversation; each line is forgotten this long after it was said (recall.py)
     "conversation_days": 90,                                # older conversations are deleted; 0 = keep them all
     "local_commands": True,                                 # simple commands without the AI (and without the internet)
+    "ears_url": "127.0.0.1:10301",                          # a better Whisper and the Kokoro voice, used first if they're running
+    "kokoro_url": "http://127.0.0.1:8880", "kokoro_voice": "bm_george",
     "whisper_url": "", "piper_url": "",                     # speech on the AI PC; blank = this machine (10300 / 10200)
     "calendar_add_to": "",                                  # Home Assistant calendar for new events (blank = the only one)
     "faces_enabled": False,                                 # Visual ID: recognise people set up on the admin page

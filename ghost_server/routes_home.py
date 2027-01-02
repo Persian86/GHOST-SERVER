@@ -23,6 +23,13 @@ router = APIRouter()
 @router.get("/api/v1/speech")
 async def speech_get(text: str = "", voice: str = "", dev: dict = Depends(device_auth)):
     from . import speech
+    if not voice and text.strip() and local_brain.chosen(dev["name"]) and pc_speech._try("kokoro_url"):
+        try:                                                # the voice it answers in, and nothing goes to Google
+            said = await pc_speech.kokoro(" ".join(text.split())[:speech.MAX_CHARS])
+            return Response(speech.wav(said, pc_speech.KOKORO_RATE), media_type="audio/wav",
+                            headers={"Cache-Control": "private, no-store", "X-Ghost-Voice": "kokoro"})
+        except Exception:  # noqa: BLE001 — the usual voice says it
+            pass
     try:
         audio = await asyncio.to_thread(speech.make, text, voice)
     except ValueError as e:
@@ -276,10 +283,11 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
     else:
         text = "Sorry, I didn't catch that."
     try:
-        audio = base64.b64encode(await pc_speech.speak(text)).decode()
+        sound, rate = await pc_speech.say(text)
+        audio = base64.b64encode(sound).decode()
     except Exception:  # noqa: BLE001 — the words still show on screen
-        audio = ""
-    return {"heard": heard, "text": text, "audio": audio, "rate": pc_speech.RATE, "over": over}
+        audio, rate = "", pc_speech.RATE
+    return {"heard": heard, "text": text, "audio": audio, "rate": rate, "over": over}
 
 
 @router.post("/api/v1/voice-timing")

@@ -1880,6 +1880,21 @@ async def eyes_compare(_: bool = Depends(admin_auth)):
         raise HTTPException(503, str(e)[:200])
 
 
+@app.post("/admin/api/kokoro/hear")
+async def kokoro_hear(body: dict, _: bool = Depends(admin_auth)):
+    """A sentence in one of the voices on this PC, before choosing it."""
+    import base64
+    from . import pc_speech, speech
+    voice = str(body.get("voice") or "")
+    if voice not in pc_speech.KOKORO:
+        raise HTTPException(400, "No such voice")
+    try:
+        said = await pc_speech.kokoro("Hi, I'm Ghost. It's twenty two degrees and clear, and the front door is locked.", voice)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Kokoro isn't answering on the AI PC ({type(e).__name__}).")
+    return {"wav": base64.b64encode(speech.wav(said, pc_speech.KOKORO_RATE)).decode()}
+
+
 @app.post("/admin/api/local-brain/trial")
 async def local_brain_trial(body: dict, _: bool = Depends(admin_auth)):
     """A model on this PC against everyday requests. No tool is run."""
