@@ -169,3 +169,27 @@ def test_parsing():
     assert [x["path"] for x in d] == ["/"] and d[0]["used"] > 0
     assert h.parse_gpus("[Insufficient Permissions]") == []
     assert h.parse_processes("1 200.0 1000 python3 \n2 0.0 1 ps\n", 4) == [{"pid": 1, "cpu": 50.0, "mem": 1024000, "name": "python3"}]
+
+
+def test_waking_it_over_the_network(env, helper, monkeypatch):
+    h = load_helper()
+    assert h.parse_wol("\tSupports Wake-on: pumbg\n\tWake-on: d\n") == (True, False)
+    assert h.parse_wol("\tSupports Wake-on: pumbg\n\tWake-on: g\n") == (True, True)
+    assert h.parse_wol("\tSupports Wake-on: d\n") == (False, False) and h.parse_wol("") == (False, False)
+    routes = "Iface Destination Gateway Flags RefCnt Use Metric Mask\ndocker0 000011AC 0 1 0 0 0 0000FFFF\nenp5s0 00000000 0150A8C0 3 0 0 100 00000000\n"
+    assert h.main_card(routes) == "enp5s0" and h.main_card("") == ""
+    monkeypatch.setattr(h, "main_card", lambda: "enp5s0")
+    monkeypatch.setattr(h, "read", lambda p: "AA:BB:CC:00:11:22\n")
+    monkeypatch.setattr(h.os.path, "exists", lambda p: p.endswith("/device"))
+    monkeypatch.setattr(h.shutil, "which", lambda n: "/sbin/ethtool")
+    card = {"wol": "d"}
+    def run(args, timeout=15):
+        if args[:2] == ["ethtool", "-s"]: card["wol"] = args[4]
+        if args[0] == "ip": return json.dumps([{"addr_info": [{"scope": "global", "local": "192.0.2.10", "prefixlen": 24}]}])
+        return f"\tSupports Wake-on: pumbg\n\tWake-on: {card['wol']}\n"
+    monkeypatch.setattr(h, "run", run)
+    assert h.wake_ready()["on"] is False                       # looking never changes anything
+    assert h.wake_ready(True) == {"mac": "aa:bb:cc:00:11:22", "broadcast": "192.0.2.255", "on": True, "why": ""}
+    c, (did, k), _ = env
+    pc.allow(did, True)
+    assert set(c.get("/api/v1/pc", headers=key(k)).json()["wake"]) == {"mac", "broadcast", "on", "why"}

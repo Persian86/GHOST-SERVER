@@ -17,6 +17,16 @@ It can start, stop and restart containers, show their logs, back up, update Ghos
 
 After an update that changes `pc_helper.py`, run step 1's command again.
 
+## Turning it on over the network
+
+The helper switches Wake-on-LAN on at every start, and the app remembers the PC's network card. Nothing on a PC that's off can hear the
+tunnel, so something at home has to send the signal:
+
+- **On home Wi-Fi:** the app's **Turn on the PC** button sends it.
+- **Away:** the router, or anything else at home that stays on. A Firewalla does: its app, **Devices → the PC → Status → Wake Up**.
+
+The PC needs its network cable, and in its BIOS *Wake on LAN* (or *Power on by PCI-E*) on and *ErP* off. Try it at home before relying on it.
+
 ## App updates
 
 Merging to main in the Ghost-PC repository builds and signs a new app (its README says how to set the key up once). Ghost Server collects it
@@ -27,7 +37,7 @@ The first update needs a tap; after that Android lets the app update itself when
 ## Limits
 
 - The app reaches the PC through Ghost Server and the tunnel. If either is down, it can't connect, so it can restart those two but not stop them.
-- After **Shut down**, someone has to press the PC's power button.
+- After **Shut down**, the PC can only be turned on over its network cable (below) or with its power button.
 - If the PC's system drive is encrypted, a restart waits for its password at the PC. The app warns before restarting.
 
 ## Remove

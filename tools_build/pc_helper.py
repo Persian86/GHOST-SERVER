@@ -15,6 +15,7 @@ itself lists it, and nothing it's sent is ever passed to a shell.
 from __future__ import annotations
 
 import collections
+import ipaddress
 import json
 import os
 import re
@@ -207,6 +208,53 @@ def about() -> dict:
             "cpu": re.sub(r"\s+", " ", cpu[1]).strip() if cpu else "", "cores": os.cpu_count() or 1, "encrypted": encrypted()}
 
 
+# ── turning it on over the network (Wake-on-LAN) ─────────────────────────────
+def parse_wol(text: str) -> tuple[bool, bool]:
+    """(the card can, it's switched on), from `ethtool <card>`. "g" is the magic packet."""
+    can = re.search(r"Supports Wake-on:\s*(\S+)", text)
+    on = re.search(r"^\s*Wake-on:\s*(\S+)", text, re.M)
+    return bool(can and "g" in can[1]), bool(on and "g" in on[1])
+
+
+def main_card(routes: str | None = None) -> str:
+    """The network card the PC reaches the house with."""
+    for line in (read("/proc/net/route") if routes is None else routes).splitlines()[1:]:
+        v = line.split()
+        if len(v) > 7 and v[1] == "00000000" and v[7] == "00000000":
+            return v[0]
+    return ""
+
+
+def broadcast(card: str) -> str:
+    try:
+        for a in json.loads(run(["ip", "-j", "-4", "addr", "show", "dev", card]))[0]["addr_info"]:
+            if a.get("scope") == "global":
+                return str(ipaddress.ip_interface(f"{a['local']}/{a['prefixlen']}").network.broadcast_address)
+    except (ValueError, KeyError, IndexError):
+        pass
+    return ""
+
+
+def wake_ready(switch_on: bool = False) -> dict:
+    """What a phone needs to wake this PC, and whether it would work. [switch_on] asks the card to listen for it
+    while the PC is off; the card forgets that, so it's asked at every start and before every shutdown."""
+    card = main_card()
+    mac = read(f"/sys/class/net/{card}/address").strip().lower() if card else ""
+    if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) or not os.path.exists(f"/sys/class/net/{card}/device"):
+        return {"mac": "", "broadcast": "", "on": False, "why": "The PC's network card wasn't found."}
+    out = {"mac": mac, "broadcast": broadcast(card), "on": False, "why": ""}
+    if os.path.exists(f"/sys/class/net/{card}/wireless"):
+        return {**out, "why": "The PC is on Wi-Fi. Waking it needs its network cable."}
+    if not shutil.which("ethtool"):
+        return {**out, "why": "On the AI PC run: sudo apt install ethtool"}
+    can, on = parse_wol(run(["ethtool", card]))
+    if can and not on and switch_on:
+        run(["ethtool", "-s", card, "wol", "g"])
+        can, on = parse_wol(run(["ethtool", card]))
+    return {**out, "on": on, "why": "" if on else "The network card didn't turn Wake-on-LAN on." if can else
+            "The network card doesn't offer Wake-on-LAN. It may be switched off in the PC's BIOS."}
+
+
 def unit_there(unit: str) -> bool:
     return bool(run(["systemctl", "cat", unit]))
 
@@ -222,6 +270,7 @@ class Readings:
         self.history: collections.deque = collections.deque(maxlen=HISTORY)
         self.looked = 0.0
         self.about = about()
+        self.wol = wake_ready()
         self.wake = threading.Event()
         self.lock = threading.Lock()
 
@@ -277,7 +326,7 @@ class Readings:
             self.slow = {**self.slow, "containers": containers(False)}
         if not self.now:
             self.sample(0.2)
-        return {"ok": True, "version": VERSION, "about": self.about, **self.now, **self.slow, "history": list(self.history),
+        return {"ok": True, "version": VERSION, "about": self.about, "wake": self.wol, **self.now, **self.slow, "history": list(self.history),
                 "can": {"backup": unit_there("ghost-backup.service")},
                 "backing_up": run(["systemctl", "show", "-p", "ActiveState", "--value", "ghost-backup.service"]).strip() == "activating"}
 
@@ -346,6 +395,7 @@ def act(do: str, target="") -> dict:
         later(["systemctl", "reboot"])
         return {"ok": True, "message": "Restarting the PC."}
     if do == "shutdown":
+        wake_ready(True)
         later(["systemctl", "poweroff"])
         return {"ok": True, "message": "Shutting down the PC."}
     raise ValueError("That isn't something the PC helper can do.")
@@ -394,6 +444,7 @@ def handle(conn: socket.socket, readings: Readings) -> None:
 
 
 def serve() -> None:
+    wake_ready(True)
     readings = Readings()
     threading.Thread(target=readings.loop, daemon=True).start()
     threading.Thread(target=readings.slow_loop, daemon=True).start()
