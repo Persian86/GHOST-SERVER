@@ -120,6 +120,7 @@ DEFAULTS: dict[str, Any] = {
     "google_maps_key": "",                 # Maps JavaScript API key for the live family map (optional)
     "gemini_api_key": "",
     "gemini_live_model": "gemini-3.1-flash-live-preview",
+    "local_eyes_all": False,               # every camera described on this PC, day and night (eyes.py)
     "local_eyes": False,                   # camera pictures described by a model on this PC (eyes.py)
     "local_eyes_night": False,             # after dark too; otherwise Gemini has the nights
     "local_eyes_model": "qwen3-vl:4b-instruct",

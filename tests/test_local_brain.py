@@ -108,15 +108,15 @@ def test_session_and_spoken_request(pc, monkeypatch):
     r = c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()
     assert r["text"] == "Nothing tonight." and r["heard"] == "what's on tonight"
     pc.up = False; lb._seen.update(at=-1e9)
-    assert c.get("/api/v1/session", headers=head).json()["gemini"]["token"] == "t", "back to Gemini by itself"
-    assert c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()["text"] == "rules"
+    assert c.get("/api/v1/session", headers=head).json()["gemini"]["local"] and not asked, "still not Google"
+    assert c.post("/api/v1/local/command", headers=head, content=b"\0\0" * 4000).json()["text"] == "Claude says so."
 
 
 def test_trial_runs_nothing(pc):
     pc.say = [{"content": "hi"}] + [call(want) if want else {"content": "Hi!"} for _, want in lb.TRIAL]
     r = lb.trial("other:9b")
-    assert r["right"] == r["of"] == 16 and r["model"] == "other:9b" and pc.ran == [] and {s["model"] for s in pc.sent} == {"other:9b"}
-    assert {w for _, w in lb.TRIAL if w} <= set(lb.EVERYDAY) <= set(tools.TOOLS)
+    assert r["right"] == r["of"] == 23 and r["model"] == "other:9b" and pc.ran == [] and {s["model"] for s in pc.sent} == {"other:9b"}
+    assert {w for _, w in lb.TRIAL if w} - {lb.OWN} <= set(lb.EVERYDAY) <= set(tools.TOOLS)
 
 
 def test_reads_ahead_once_and_never_while_answering(pc):
@@ -218,3 +218,29 @@ def test_mixed_voice_and_every_choice_is_on_the_page(pc, monkeypatch):
     assert [(s["voice"], s["lang_code"]) for s in sent] == [("bm_fable+am_michael", "b")] * 2 + [("am_puck", "a")]
     page = (pathlib.Path(app.__file__).parent / "static" / "admin.html").read_text()
     assert all(f'<option value="{v}">' in page for v in pc_speech.KOKORO)
+
+
+def test_all_devices_and_a_changed_size(pc):
+    store.put("local_brain_devices", "All"); assert lb.chosen("Anything") and not lb.chosen("")
+    import httpx as h
+    lb._seen.update(at=-1e9)
+    lb.httpx.get = lambda url, timeout: h.Response(200, json={"models": [{"name": "gemma4:12b", "context_length": 4096}]}, request=h.Request("GET", url))
+    assert not lb.ready(), "it would load again at the first question"
+
+
+def test_what_the_device_can_do_itself(pc, monkeypatch):
+    from ghost_server import access
+    from ghost_server.hub import hub
+    caps = [{"name": "show_page", "description": "Show a page. Always.", "parameters": {"type": "OBJECT", "properties": {"page": {"type": "STRING", "enum": ["spotify", "map"]}}}},
+            {"name": "youtube", "description": "Videos."}, {"name": "set_timer", "description": "Timer."}]
+    sent = []
+    monkeypatch.setattr(hub, "is_online", lambda d: d == "d1"); monkeypatch.setitem(hub.conns, "d1", type("C", (), {"capabilities": caps, "info": {}, "name": "Hub", "kind": "tablet", "id": "d1"})())
+    monkeypatch.setattr(hub, "call_sync", lambda d, n, a: (sent.append((n, a)), {"ok": True, "result": "Shown."})[1])
+    pc.say = [call("this_device", action="show_page", args={"page": "spotify"}), {"content": "There you go."}]
+    assert chat.reply(DEV, "show spotify", True)["tools"] == ["this_device"] and sent == [("show_page", {"page": "spotify"})]
+    own = [t["function"] for t in pc.sent[0]["tools"] if t["function"]["name"] == "this_device"][0]
+    assert "show_page(page: spotify|map): Show a page." in own["description"] and "set_timer" not in own["description"]
+    monkeypatch.setattr(childsafe, "level", lambda d: "G"); monkeypatch.setattr(childsafe, "own_blocked", lambda d: ["youtube"])
+    assert lb._run_own(DEV, {"action": "youtube"}) == childsafe.REFUSED and "Nothing was done" in lb._run_own(DEV, {"action": "format_disk"}) and len(sent) == 1
+    monkeypatch.setattr(access, "authorize_action", lambda *a: "No."); assert lb._run_own(DEV, {"action": "show_page"}) == "No." and len(sent) == 1
+    assert all(t["function"]["name"] != "this_device" for t in lb.to_ollama(lb.offered({**DEV, "id": "gone"})))

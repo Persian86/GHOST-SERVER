@@ -23,13 +23,13 @@ router = APIRouter()
 @router.get("/api/v1/speech")
 async def speech_get(text: str = "", voice: str = "", dev: dict = Depends(device_auth)):
     from . import speech
-    if not voice and text.strip() and local_brain.chosen(dev["name"]) and pc_speech._try("kokoro_url"):
+    if not voice and text.strip() and local_brain.chosen(dev["name"]):
         try:                                                # the voice it answers in, and nothing goes to Google
             said = await pc_speech.kokoro(" ".join(text.split())[:speech.MAX_CHARS])
             return Response(speech.wav(said, pc_speech.KOKORO_RATE), media_type="audio/wav",
                             headers={"Cache-Control": "private, no-store", "X-Ghost-Voice": "kokoro"})
-        except Exception:  # noqa: BLE001 — the usual voice says it
-            pass
+        except Exception:  # noqa: BLE001 — the device says it in its own voice
+            raise HTTPException(503, "The voice on this PC isn't answering.") from None
     try:
         audio = await asyncio.to_thread(speech.make, text, voice)
     except ValueError as e:
@@ -194,7 +194,7 @@ def key_rotate(request: Request, dev: dict = Depends(device_auth)):
 @router.get("/api/v1/session")
 async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
-    if d["kind"] in ("phone", "tablet") and local_commands.available() and await asyncio.to_thread(local_brain.on_for, d):
+    if d["kind"] in ("phone", "tablet") and local_commands.available() and local_brain.chosen(d["name"]) and not access.limited(d["id"]):
         creds = {"error": "This device talks to the AI on your own PC.", "local": True}     # the apps then use /local/command
         local_brain.read_ahead_soon(d)                      # they're about to speak
     else:
@@ -275,7 +275,7 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "Ghost can't hear without the internet: Whisper isn't answering on the AI PC.") from None
     over = False
-    if heard and await asyncio.to_thread(local_brain.on_for, dev):
+    if heard and local_brain.chosen(dev["name"]) and not access.limited(dev["id"]):      # Claude answers if the model here is down
         from .room_voice import conversation_over
         dev = {**dev, "room": dev.get("room") or rooms.device_room(dev)}
         heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])

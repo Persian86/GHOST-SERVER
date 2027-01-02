@@ -405,7 +405,7 @@ def check() -> dict:
     if eyes.on() and not eyes.its_turn():
         add("Describing visitors", True, ("Gemini" if spare.ready() else "Claude") + ", because it's dark. This PC does it in daylight.")
     elif eyes.on():
-        add("Describing visitors", not eyes.last["error"], f"{eyes.last['error']} {'Gemini' if spare.ready() else 'Claude'} describes them for now."
+        add("Describing visitors", not eyes.last["error"], f"{eyes.last['error']} {'Gemini' if spare.ready() and not eyes.everything() else 'Claude'} describes them for now."
             if eyes.last["error"] else "On this PC, by " + eyes.model() + ".")
     elif store.get("door_watch") and claude.status().get("out_of_credit"):
         add("Describing visitors", spare.ready(), "Claude's credit has run out, so Gemini describes them for now." if spare.ready()
