@@ -26,7 +26,14 @@ def pc(tmp_path, monkeypatch):
         f.sent.append(json | {"messages": list(json.get("messages", []))}); m = f.say.pop(0)
         if isinstance(m, Exception): raise m
         return httpx.Response(200, json={"message": m}, request=httpx.Request("POST", url))
+    class Stream:                                       # the same answers, as they come when he's speaking
+        def __init__(self, method, url, timeout, json): self.r = post(url, json, timeout)
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def raise_for_status(self): pass
+        def iter_lines(self): yield json.dumps(self.r.json() | {"done": True})
     monkeypatch.setattr(lb.httpx, "get", get); monkeypatch.setattr(lb.httpx, "post", post)
+    monkeypatch.setattr(lb.httpx, "stream", Stream)
     monkeypatch.setattr(tools, "run", lambda n, a, c: (f.ran.append((n, a)), f.result)[1])
     monkeypatch.setattr(brain, "claude", lambda *a, **k: NS(complete=lambda m, **kw: (f.claude.append((m, kw)), ("Claude says so.", []))[1]))
     monkeypatch.setattr(local_commands, "run", lambda *a, **k: None if k.get("only_sure") else {"text": "rules", "tool": ""})
@@ -340,10 +347,11 @@ def test_talk_that_wasnt_for_him_isnt_answered(monkeypatch):
     for words in ("turn off the lounge lights", "Okay, play some music", "what's the weather", "She said Ghost is clever"):
         assert not lb.overheard(dev, words)
     assert len(asked) == n
-    turns.append({"text": "How long should it be?", "at": time.time()})     # a follow-up that only looks like a question
+    turns.append({"role": "assistant", "text": "How long should it be?", "at": time.time()})     # a follow-up that only looks like a question
     assert lb.overheard(dev, "what did she say then") and "How long should it be?" in asked[-1]
+    n = len(asked); assert not lb.overheard(dev, "ten minutes") and len(asked) == n      # short enough to be the answer
     said["now"] = "yes"
-    assert not lb.overheard(dev, "ten minutes")
+    assert not lb.overheard(dev, "about ten minutes or so")
     monkeypatch.setattr(lb.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(lb.httpx.ConnectError("x")))
-    assert not lb.overheard(dev, "ten minutes")                             # can't tell: answer
+    assert not lb.overheard(dev, "about ten minutes or so")                             # can't tell: answer
 

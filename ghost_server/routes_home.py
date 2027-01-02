@@ -4,10 +4,12 @@ Included by app.py at the same place these routes always were, so the route orde
 from __future__ import annotations
 import asyncio
 import base64
+import json
 import secrets
 import time
+from collections.abc import AsyncIterator
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from . import (chat, door, faces, household, live, local_brain, local_commands, meals, pc_speech, prompt, quiet, rooms, security, store, tools,
                voice_timing, voices)
 from fastapi import APIRouter
@@ -258,9 +260,10 @@ def _whose_voice(pcm: bytes, did: str) -> None:
 
 
 @router.post("/api/v1/local/command")
-async def local_command(request: Request, dev: dict = Depends(device_auth)):
+async def local_command(request: Request, stream: bool = False, dev: dict = Depends(device_auth)):
     """A spoken command when Gemini can't be reached: 16 kHz mono 16-bit audio in; what was heard, a short
-    answer and its audio out. Heard, understood and spoken entirely on the AI PC."""
+    answer and its audio out. Heard, understood and spoken entirely on the AI PC.
+    With ?stream=1 the answer is lines of JSON as they're ready: {heard}, any number of {audio, rate}, then {text, over, music, done}."""
     if not local_commands.available():
         raise HTTPException(404, "Local commands are switched off")
     pcm = bytearray()
@@ -275,7 +278,25 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         heard = await pc_speech.transcribe(bytes(pcm))
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "Ghost can't hear without the internet: Whisper isn't answering on the AI PC.") from None
-    over = music = False
+    parts = _command(dev, heard, who)
+    if stream:
+        async def lines():
+            async for p in parts:
+                yield json.dumps(p) + "\n"
+        return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    out, sound, rate = {}, [], pc_speech.RATE
+    async for p in parts:
+        if "audio" in p:
+            sound.append(base64.b64decode(p["audio"]))
+            rate = p["rate"]
+        else:
+            out.update(p)
+    out.pop("done", None)
+    return {**out, "audio": base64.b64encode(b"".join(sound)).decode(), "rate": rate}
+
+
+async def _command(dev: dict, heard: str, who) -> AsyncIterator[dict]:
+    from . import aloud
     if heard and local_brain.chosen(dev["name"]) and not access.limited(dev["id"]):      # Claude answers if the model here is down
         from .room_voice import conversation_over
         dev = {**dev, "room": dev.get("room") or rooms.device_room(dev)}
@@ -284,21 +305,28 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
             await asyncio.wait([who], timeout=1.5)          # child safety goes by who is talking
         if await asyncio.to_thread(local_brain.overheard, dev, heard):
             await asyncio.to_thread(local_brain.ignore, dev, heard)
-            return {"heard": "", "text": "", "over": True, "music": False, "audio": "", "rate": pc_speech.RATE}
-        try:
-            out = await asyncio.to_thread(chat.reply, dev, heard, True)
-            text, music = out["text"], bool(out.get("music_started"))
-            over = music or conversation_over(heard)
-        except RuntimeError as e:
-            text = str(e)[:200]
+            yield {"heard": "", "text": "", "over": True, "music": False, "done": True}
+            return
+        yield {"heard": heard}
+        out: dict = {"text": ""}
+        async for got in aloud.answer(dev, heard):
+            if isinstance(got, dict):
+                out = got
+            elif isinstance(got, tuple):
+                yield {"audio": base64.b64encode(got[0]).decode(), "rate": got[1]}
         local_brain.read_ahead_soon(dev)
-    elif heard:
+        music = bool(out.get("music_started"))
+        yield {"text": out["text"], "over": music or conversation_over(heard), "music": music, "done": True}
+        return
+    text = "Sorry, I didn't catch that."
+    if heard:
         text = (await asyncio.to_thread(local_commands.run, heard, dev))["text"]
         store.add_turn(dev["id"], "user", heard)
         store.add_turn(dev["id"], "assistant", text)
-    else:
-        text = "Sorry, I didn't catch that."
-    return {"heard": heard, "text": text, "over": over, "music": music, **await _spoken(text)}
+    yield {"heard": heard}
+    if (got := await _spoken(text))["audio"]:
+        yield got
+    yield {"text": text, "over": False, "music": False, "done": True}
 
 
 async def _spoken(text: str) -> dict:

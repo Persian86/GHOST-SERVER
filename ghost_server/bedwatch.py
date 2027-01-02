@@ -162,6 +162,8 @@ async def loop() -> None:
     while True:
         try:
             wait = await asyncio.to_thread(once)
+            if rooms:
+                await asyncio.to_thread(local_brain.again)
         except Exception as e:  # noqa: BLE001
             print(f"[Ghost Server] bedroom watch: {type(e).__name__}")
             wait = EVERY

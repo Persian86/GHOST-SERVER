@@ -110,14 +110,40 @@ def to_ollama(decls: list[dict]) -> list[dict]:
             for d in tools.to_claude(decls)]
 
 
-def ask(messages: list[dict], decls: list[dict], wait: float, which: str = "", most: int = 500) -> tuple[str, list[FunctionCall]]:
-    began = time.monotonic()
-    try:
-        r = httpx.post(url() + "/api/chat", timeout=httpx.Timeout(max(1.0, wait), connect=2.0), json={
-            "model": which or model(), "stream": False, "keep_alive": -1, "think": False, "messages": messages, "tools": to_ollama(decls),
-            "options": {"num_ctx": CONTEXT, "num_predict": most, "temperature": 0.3}})
+def _streamed(body: dict, wait: float, write) -> dict:
+    """The whole message, with its words given to [write] as they come."""
+    until, words, calls = time.monotonic() + wait, [], []
+    with httpx.stream("POST", url() + "/api/chat", timeout=httpx.Timeout(max(1.0, wait), connect=2.0), json=body | {"stream": True}) as r:
         r.raise_for_status()
-        m = r.json().get("message") or {}
+        for line in r.iter_lines():
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            if d.get("error"):
+                raise RuntimeError("it stopped")
+            m = d.get("message") or {}
+            calls += m.get("tool_calls") or []
+            if m.get("content"):
+                words.append(m["content"])
+                write(m["content"])
+            if d.get("done"):
+                return {"content": "".join(words), "tool_calls": calls}
+            if time.monotonic() > until:
+                break
+    raise TimeoutError("it didn't finish")
+
+
+def ask(messages: list[dict], decls: list[dict], wait: float, which: str = "", most: int = 500, write=None) -> tuple[str, list[FunctionCall]]:
+    began = time.monotonic()
+    body = {"model": which or model(), "stream": False, "keep_alive": -1, "think": False, "messages": messages, "tools": to_ollama(decls),
+            "options": {"num_ctx": CONTEXT, "num_predict": most, "temperature": 0.3}}
+    try:
+        if write:
+            m = _streamed(body, wait, write)
+        else:
+            r = httpx.post(url() + "/api/chat", timeout=httpx.Timeout(max(1.0, wait), connect=2.0), json=body)
+            r.raise_for_status()
+            m = r.json().get("message") or {}
     except Exception as e:  # noqa: BLE001
         last.update(error=f"{type(e).__name__}", at=time.time())
         raise Down(f"The AI on this PC didn't answer ({type(e).__name__})") from e
@@ -159,7 +185,7 @@ def see(jpeg: bytes, prompt: str, most: int = 120, shape: dict | None = None, wa
 JUST_TALKED = 30                            # s: still the same conversation
 _ORDER = re.compile(r"(?:(?:ok|okay|hey|please|can you|could you|and|now)\W+)*(?:turn|switch|play|pause|resume|stop|set|start|open|close|volume|next|skip|"
                     r"lights?|remind|add|show|cancel|dim|mute|unmute|louder|quieter|lock|unlock)\b", re.I)
-_ASKED = re.compile(r"(?:what|who|when|where|why|how|is|are|will|does|do|can|could|tell|find|call|good (?:morning|evening|night))\b", re.I)
+_ASKED = re.compile(r"(?:i(?:'m|’m| am) home|i (?:want|need)|we(?:'ve|’ve)? (?:run out|need)|we(?:'re|’re) out of|what|who|when|where|why|how|is|are|will|does|do|can|could|tell|find|call|good (?:morning|evening|night))\b", re.I)
 _THANKS = re.compile(r"(?:(?:ok|okay|great|cool|right|no)\W+)*(?:thanks?(?: you)?|cheers|bye(?: bye)?|goodbye)(?: (?:so|very) much| a lot)?\W*", re.I)
 MEANT = """A home assistant called Ghost has an open microphone. It heard the words below, perhaps from a person talking to it, perhaps from people talking to each other, a phone call or the TV.
 {last}
@@ -181,6 +207,9 @@ def overheard(device: dict, heard: str) -> bool:
         return True
     if not before and _ASKED.match(words):
         return False
+    asked = before[0]["text"].rstrip() if before and before[0]["role"] == "assistant" else ""
+    if asked.endswith("?") and not re.search(r"anything|help|\belse\b", asked, re.I) and len(words.split()) <= 3:
+        return False                                        # he asked, and that's short enough to be the answer
     last = f'Ghost had just said: "{before[0]["text"][:300]}"' if before else "Ghost had not been talking."
     try:
         r = httpx.post(url() + "/api/chat", timeout=httpx.Timeout(3, connect=1.0), json={
@@ -364,6 +393,7 @@ def _so_far(device: dict, voice: bool, turns: list[dict]) -> list[dict]:
 
 
 _ahead = {"have": None, "asking": 0}
+_last: dict = {"device": None}               # who it talked to last
 _ahead_lock = threading.Lock()
 
 
@@ -385,24 +415,41 @@ def read_ahead(device: dict) -> bool:
         return False
 
 
+def again() -> None:
+    """It has just done something else (looked at a bedroom), and lost its place. Back to whoever it talked to last."""
+    if _last["device"] and ready():
+        _ahead["have"] = None
+        read_ahead(_last["device"])
+
+
 def read_ahead_soon(device: dict) -> None:
     threading.Thread(target=read_ahead, args=(dict(device),), daemon=True, name="read-ahead").start()
 
 
-def reply(device: dict, text: str, voice: bool = False) -> dict:
+def reply(device: dict, text: str, voice: bool = False, say=None) -> dict:
     """→ {"text", "tools"}. Raises Down only when nothing has been done yet."""
     with _ahead_lock:
         _ahead["asking"] += 1
         _ahead["have"] = None
     try:
-        return _reply(device, text, voice)
+        _last["device"] = dict(device)
+        return _reply(device, text, voice, say)
     finally:
         with _ahead_lock:
             _ahead["asking"] -= 1
 
 
-def _reply(device: dict, text: str, voice: bool) -> dict:
+# "I'll add milk to the list" with no tool called: nothing has been done
+_PROMISE = re.compile(r"\bI(?:'ll|’ll|'ve|’ve| will| have)\s+(?:now |just |also |gone ahead and |go ahead and )?(?:add|set|sav|turn|remind|put|remember|not(?:e|ed)\b|"
+                      r"creat|schedul|start|play|open|clos|send|sent|cancel|delet|remov|updat|lock|unlock|switch|stop|paus)", re.I)
+_NOTHING_DONE = ("[No tool ran, so nothing has been done. If they asked for something to be done, call the tool for it now. "
+                 "If there's no tool for it, tell them you can't.]")
+SLOW = {HARD: "Let me think about that.", "web_search": "Let me look that up."}      # said at once, before a tool that takes a while
+
+
+def _reply(device: dict, text: str, voice: bool, say=None) -> dict:
     from . import music_handoff, recall
+    from .aloud import Sentences
     until = time.monotonic() + (VOICE_LIMIT if voice else TEXT_LIMIT)
     did = device.get("hub_id") or device["id"]
     decls = offered(device)
@@ -411,25 +458,35 @@ def _reply(device: dict, text: str, voice: bool) -> dict:
     chat.append({"role": "user", "content": _question(device, text)})
     used: list[str] = []
     made: list[tuple[str, dict]] = []             # for a small screen's cards
-    music = False
+    music = warned = False
+    spoken = lambda s: say(s, made) if say else None  # noqa: E731
     for _ in range(ROUNDS):
         left = until - time.monotonic()
         if left < 2:
             break
+        empty = []                                  # a promise, held back until it's true
+        flow = Sentences(lambda s: empty.append(s) if not used and not warned and (empty or _PROMISE.search(s)) else spoken(s))
         try:
-            said, calls = ask(chat, decls, left)
+            said, calls = ask(chat, decls, left, write=flow.add) if say else ask(chat, decls, left)
         except Down:
             if used:
                 break
             raise
         if not calls:
+            if said and not used and not warned and _PROMISE.search(said):
+                warned = True
+                chat += [{"role": "assistant", "content": said}, {"role": "user", "content": _NOTHING_DONE}]
+                continue
             if said:
-                return {"text": said, "tools": used, "music_started": music, "calls": made}
+                flow.finish()
+                return {"text": said, "tools": used, "music_started": music, "calls": made, **({"said": True} if say else {})}
             if used:
                 break
             raise Down("It said nothing")
         chat.append({"role": "assistant", "content": said, "tool_calls": [{"function": {"name": c.name, "arguments": c.args}} for c in calls]})
         for c in calls:
+            if c.name in SLOW and c.name in names and not {*SLOW} & {*used}:
+                spoken(SLOW[c.name])
             if c.name not in names:
                 result = f"There's no tool called {c.name}."
             elif c.name == "speaker_music" and _plays_here(device, c.args):

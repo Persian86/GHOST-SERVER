@@ -598,7 +598,7 @@ def here(monkeypatch):
     f = NS(row=row, ws=Socket(), says=["what's the weather", "thanks"], asked=[], out={"text": "Sunny.", "calls": [("weather", {})]})
     async def hear(pcm, **k): return f.says.pop(0)
     async def say(text): return b"\1\0" * 2400, 24000
-    def reply(dev, text, spoken): f.asked.append((text, dev["room"], spoken)); return f.out
+    def reply(dev, text, spoken, say=None): f.asked.append((text, dev["room"], spoken)); return f.out
     monkeypatch.setattr(pc_speech, "transcribe", hear); monkeypatch.setattr(pc_speech, "say", say); monkeypatch.setattr(chat, "reply", reply)
     monkeypatch.setattr(voice.cards, "for_tool", lambda n, a, c: {"type": "card", "kind": n})
 
