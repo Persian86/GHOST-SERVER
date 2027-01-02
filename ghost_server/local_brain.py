@@ -47,18 +47,41 @@ def chosen(name: str) -> bool:
 
 
 def ready() -> bool:
-    """Is it running, with the model downloaded? Remembered for half a minute."""
+    """Is it running, with the model loaded? Loading takes minutes after a restart, and nobody should wait through that.
+    Remembered for half a minute."""
     now, want = time.monotonic(), (url(), model())
     if _seen["for"] != want or now - _seen["at"] > 30:
         ok, why = False, "It isn't running on the AI PC."
         try:
-            have = [str(m.get("name")) for m in httpx.get(want[0] + "/api/tags", timeout=1.5).json().get("models") or []]
-            ok = want[1] in have or want[1] + ":latest" in have
-            why = "" if ok else f"{want[1]} hasn't been downloaded."
+            def has(what: str) -> bool:
+                have = [str(m.get("name")) for m in httpx.get(f"{want[0]}/api/{what}", timeout=1.5).json().get("models") or []]
+                return want[1] in have or want[1] + ":latest" in have
+            ok = has("ps")
+            why = "" if ok else "It's still loading." if has("tags") else f"{want[1]} hasn't been downloaded."
         except Exception:  # noqa: BLE001
             pass
         _seen.update(at=now, ok=ok, why=why, **{"for": want})
     return _seen["ok"]
+
+
+def warm() -> bool:
+    """Load it, and keep it loaded. The size has to match ask()'s, or the next question loads it all again."""
+    try:
+        httpx.post(url() + "/api/generate", timeout=httpx.Timeout(600, connect=2.0), json={
+            "model": model(), "keep_alive": -1, "options": {"num_ctx": CONTEXT}}).raise_for_status()
+        return True
+    except Exception:  # noqa: BLE001 — the health check says so
+        return False
+    finally:
+        _seen["at"] = -1e9
+
+
+async def loop(every: float = 30) -> None:
+    import asyncio
+    while True:
+        if str(store.get("local_brain_devices") or "").strip() and not await asyncio.to_thread(ready):
+            await asyncio.to_thread(warm)
+        await asyncio.sleep(every)
 
 
 def on_for(device: dict) -> bool:
