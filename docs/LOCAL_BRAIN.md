@@ -20,9 +20,21 @@ docker exec ghost-brain ollama pull gemma4:12b
 
 Press **Test this model** on the admin page, then name one device and try it for a few days.
 
+## Better hearing and a better voice
+
+Optional. If these are running they're used first; otherwise Whisper and Piper on the processor do it. Together they need about 4 GB on a card.
+
+```
+docker run -d --name ghost-ears --restart unless-stopped --gpus '"device=GPU-…"' -p 127.0.0.1:10301:10300 -v /opt/ghost/whisper-gpu:/config \
+  -e PUID=1000 -e PGID=1000 -e WHISPER_MODEL=large-v3-turbo -e WHISPER_LANG=en lscr.io/linuxserver/faster-whisper:gpu
+docker run -d --name ghost-voice --restart unless-stopped --gpus '"device=GPU-…"' -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-gpu:latest
+```
+
+Without room on a card, use `kokoro-fastapi-cpu:latest` and leave out `--gpus`. Choose the voice on the admin page.
+
 ## Limits for now
 
-- He speaks in Piper's voice, not his usual one.
+- He has one of Kokoro's voices, not his usual one.
 - He can't work the device itself (open an app, change its volume).
 
 ## Remove

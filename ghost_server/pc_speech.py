@@ -1,14 +1,19 @@
 """Hearing and speaking on the AI PC (Whisper and Piper, the services Home Assistant's own voice uses).
 
-Only used when the internet is down: Ghost's normal voice is Gemini. Both talk the Wyoming protocol,
-one JSON line, optional JSON data, optional audio.
+Used when the internet is down, and all the time by devices that think on this PC (local_brain.py). Both talk the Wyoming
+protocol, one JSON line, optional JSON data, optional audio.
+
+If they're running, a better Whisper on the graphics card (ears_url) and the Kokoro voice (kokoro_url) are used first
+(docs/LOCAL_BRAIN.md). When either doesn't answer it's left alone for a minute and the usual one does the job.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 from urllib.parse import urlparse
 
+import httpx
 import numpy as np
 
 from . import store
@@ -51,9 +56,25 @@ async def _open(key: str, port: int):
     return await asyncio.wait_for(asyncio.open_connection(host, port, limit=MAX_LINE), 3)
 
 
+_rest = {"ears_url": 0.0, "kokoro_url": 0.0}
+
+
+def _try(key: str) -> bool:
+    return bool(str(store.get(key) or "").strip()) and time.monotonic() >= _rest[key]
+
+
 async def transcribe(pcm: bytes, timeout: float = 15) -> str:
     """16 kHz mono 16-bit audio → words."""
-    reader, writer = await _open("whisper_url", 10300)
+    if _try("ears_url"):
+        try:
+            return await _transcribe(pcm, 6, "ears_url", 10301)
+        except Exception:  # noqa: BLE001 — the usual one hears it instead
+            _rest["ears_url"] = time.monotonic() + 60
+    return await _transcribe(pcm, timeout, "whisper_url", 10300)
+
+
+async def _transcribe(pcm: bytes, timeout: float, key: str, port: int) -> str:
+    reader, writer = await _open(key, port)
     try:
         fmt = {"rate": RATE, "width": 2, "channels": 1}
         writer.write(encode("transcribe", {"language": "en"}) + encode("audio-start", fmt))
@@ -76,6 +97,38 @@ def _resample(pcm: bytes, src: int) -> bytes:
     x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
     y = np.interp(np.linspace(0, len(x) - 1, int(len(x) * RATE / src)), np.arange(len(x)), x)
     return np.clip(y, -32768, 32767).astype("<i2").tobytes()
+
+
+KOKORO_RATE = 24000
+# id: what it's called on the admin page
+KOKORO = {"bm_george": "George (British)", "bm_fable": "Fable (British)", "bm_lewis": "Lewis (British)", "bm_daniel": "Daniel (British)",
+          "am_michael": "Michael (American)", "am_fenrir": "Fenrir (American)", "am_puck": "Puck (American)", "am_onyx": "Onyx (American)",
+          "bf_emma": "Emma (British)", "bf_isabella": "Isabella (British)", "af_heart": "Heart (American)", "af_bella": "Bella (American)"}
+
+
+async def kokoro(text: str, voice: str = "", timeout: float = 12) -> bytes:
+    """Words → 24 kHz mono 16-bit audio in Kokoro's voice."""
+    name = voice or str(store.get("kokoro_voice") or "")
+    if name not in KOKORO:
+        name = "bm_george"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=1.5)) as c:
+        r = await c.post(str(store.get("kokoro_url")).rstrip("/") + "/v1/audio/speech", json={
+            "model": "kokoro", "input": text, "voice": name, "response_format": "pcm", "stream": False})
+        r.raise_for_status()
+    pcm = r.content[:KOKORO_RATE * 2 * 60]
+    if len(pcm) < 1000:
+        raise ValueError("it said nothing")
+    return pcm[:len(pcm) // 2 * 2]
+
+
+async def say(text: str) -> tuple[bytes, int]:
+    """Words → (mono 16-bit audio, its rate), in the best voice that's running."""
+    if _try("kokoro_url"):
+        try:
+            return await kokoro(text), KOKORO_RATE
+        except Exception:  # noqa: BLE001 — Piper says it instead
+            _rest["kokoro_url"] = time.monotonic() + 60
+    return await speak(text), RATE
 
 
 async def speak(text: str, timeout: float = 12) -> bytes:

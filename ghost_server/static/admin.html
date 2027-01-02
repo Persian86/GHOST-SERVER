@@ -340,6 +340,9 @@
           <div class="status">For the devices named here, Ghost hears, thinks and speaks on your own AI PC. Nothing goes to Gemini. Hard questions go to Claude as text. If the AI PC's model isn't running, they go back to Gemini by themselves. Install it first (docs/LOCAL_BRAIN.md).</div>
           <label>Devices (names, with commas between; empty = none)</label><input data-k="local_brain_devices" autocomplete="off" placeholder="Hub">
           <label>Model</label><input data-k="local_brain_model" id="brainModel" autocomplete="off">
+          <label>Voice on those devices</label><select data-k="kokoro_voice" id="kokoroVoice"><option value="bm_george">George (British)</option><option value="bm_fable">Fable (British)</option><option value="bm_lewis">Lewis (British)</option><option value="bm_daniel">Daniel (British)</option><option value="am_michael">Michael (American)</option><option value="am_fenrir">Fenrir (American)</option><option value="am_puck">Puck (American)</option><option value="am_onyx">Onyx (American)</option><option value="bf_emma">Emma (British)</option><option value="bf_isabella">Isabella (British)</option><option value="af_heart">Heart (American)</option><option value="af_bella">Bella (American)</option></select>
+          <div class="row" style="margin-top:10px"><button class="b" onclick="kokoroHear(this)">Hear it</button></div>
+          <div id="kokoroSays" class="status" role="status"></div>
           <div class="row" style="margin-top:10px"><button class="b" onclick="brainTrial(this)">Test this model</button></div>
           <div class="muted">Asks it 16 everyday things and checks it picks the right tool. Nothing in the house is switched.</div>
           <div id="brainSays" class="status" role="status"></div>
@@ -1626,6 +1629,12 @@ function camLoginsDraw(links) {
     };
     line.append(user, pass, save); box.append(title, line);
   }
+}
+async function kokoroHear(btn) {
+  btn.disabled = true; $("#kokoroSays").textContent = "";
+  try { const r = await api("/admin/api/kokoro/hear", {method: "POST", body: JSON.stringify({voice: $("#kokoroVoice").value})}); await new Audio("data:audio/wav;base64," + r.wav).play(); }
+  catch (e) { $("#kokoroSays").textContent = e.message; }
+  btn.disabled = false;
 }
 async function brainTrial(btn) {
   btn.disabled = true; $("#brainSays").textContent = "Asking it 16 things. The first time takes a minute or two…"; $("#brainRows").innerHTML = "";

@@ -149,3 +149,35 @@ def test_nearly_heard_room_names(monkeypatch, said, room, want):
     monkeypatch.setattr(home, "places", lambda: {k: (v, "") for k, v in there.items()})
     monkeypatch.setattr(home, "_states", lambda: [{"entity_id": k, "state": "on", "attributes": {"friendly_name": v + " light"}} for k, v in there.items()])
     assert local_commands.mend(said, room) == want
+
+
+def test_best_voice_and_ears_first_then_the_usual_ones(pc, monkeypatch):
+    import asyncio
+    used = []
+
+    async def hear(pcm, timeout, key, port):
+        used.append(key)
+        if key == "ears_url": raise ConnectionError
+        return "hi"
+
+    async def kokoro(text, voice="", timeout=12): used.append("kokoro"); return b"\0\0" * 900
+    async def piper(text, timeout=12): used.append("piper"); return b"\0\0"
+    monkeypatch.setattr(pc_speech, "_transcribe", hear); monkeypatch.setattr(pc_speech, "kokoro", kokoro); monkeypatch.setattr(pc_speech, "speak", piper)
+    monkeypatch.setattr(pc_speech, "_rest", {"ears_url": 0.0, "kokoro_url": 0.0})
+    go = lambda c: asyncio.run(c)
+    assert go(pc_speech.transcribe(b"")) == go(pc_speech.transcribe(b"")) == "hi" and used == ["ears_url", "whisper_url", "whisper_url"], "left alone for a minute"
+    assert go(pc_speech.say("x"))[1] == 24000
+
+    async def down(*a, **k): raise ConnectionError
+    monkeypatch.setattr(pc_speech, "kokoro", down); assert go(pc_speech.say("x")) == (b"\0\0", 16000)
+
+
+def test_announcements_on_a_chosen_device_stay_home(pc, monkeypatch):
+    from ghost_server import app, speech
+    did, key = store.redeem_pair_code(store.new_pair_code(), "Hub", "tablet"); store.x("UPDATE devices SET approved = 1 WHERE id = ?", (did,))
+    async def kokoro(text, voice="", timeout=12): return b"\1\0" * 900
+    monkeypatch.setattr(pc_speech, "kokoro", kokoro); monkeypatch.setattr(pc_speech, "_rest", {"ears_url": 0.0, "kokoro_url": 0.0})
+    monkeypatch.setattr(speech, "make", lambda t, v="": b"google")
+    get = lambda: TestClient(app.app).get("/api/v1/speech?text=Dinner", headers={"Authorization": f"Bearer {key}"})
+    assert get().content[:4] == b"RIFF"
+    store.put("local_brain_devices", ""); assert get().content == b"google"
