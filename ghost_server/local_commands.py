@@ -208,6 +208,34 @@ def _finds(args: dict, room: str) -> bool:
     return bool(hits) and (only is None or all(h["entity_id"].startswith(only) for h in hits))
 
 
+def mend(heard: str, room: str = "") -> str:
+    """"Master bidgen light off" → "master bedroom light off": a room's name that was nearly heard. Only for lights, fans and
+    blinds that couldn't be found as said, and only when one room is clearly meant."""
+    from difflib import SequenceMatcher
+    from .tools import home
+    got = parse(heard)
+    target = str(got[1].get("target") or "") if got and got[0] == "home_assistant" else ""
+    m = re.fullmatch(rf"(?P<place>.+?) {_KIND}", target)
+    if not m or m["place"].startswith("all "):
+        return heard
+    said = m["place"]
+    try:
+        if _finds(got[1], room):
+            return heard
+        names = {n.lower() for n, _ in home.places().values()} | ({room.lower()} if room else set())
+    except Exception:  # noqa: BLE001 — Home Assistant is down
+        return heard
+    score = sorted(((SequenceMatcher(None, said.replace(" ", ""), n.replace(" ", "")).ratio(), n) for n in names), reverse=True)
+    best = ""
+    if score and score[0][0] >= 0.72 and (len(score) < 2 or score[0][0] - score[1][0] >= 0.1):
+        best = score[0][1]
+    elif " " in said and room and [n for n in names if n.split()[0] == said.split()[0]] == [room.lower()]:
+        best = room.lower()                             # "master vision", said in the master bedroom
+    fixed = _clean(heard).replace(said, best, 1) if best else ""
+    again = parse(fixed) if fixed else None
+    return fixed if again and again[0] == "home_assistant" and _finds(again[1], room) else heard
+
+
 def _spoken(args: dict, result: str, ctx) -> str:
     """The tool's answer is written for an AI to read; say something short instead."""
     from . import action_feedback

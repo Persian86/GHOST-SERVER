@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import uuid
 
@@ -174,17 +175,59 @@ def _hard(args: dict, left: float) -> str:
     return text.strip() or "It returned nothing."
 
 
+def _so_far(device: dict, voice: bool, turns: list[dict]) -> list[dict]:
+    return [{"role": "system", "content": instruction(device, voice)}] + [
+        {"role": "assistant" if t["role"] == "assistant" else "user", "content": t["text"][:800]} for t in turns]
+
+
+_ahead = {"have": None, "asking": 0}
+_ahead_lock = threading.Lock()
+
+
+def read_ahead(device: dict) -> bool:
+    """Have it read its instructions, tools and the conversation so far before the next question comes. They take about five
+    seconds, and it starts again from the top whenever they've changed, so it's done while nobody is waiting."""
+    from . import recall
+    chat = _so_far(device, True, recall.turns(device, 8))
+    want = (device.get("id"), model(), json.dumps(chat))
+    with _ahead_lock:
+        if _ahead["asking"] or _ahead["have"] == want:
+            return False
+        _ahead["have"] = want
+    try:
+        ask(chat + [{"role": "user", "content": "[It is"}], offered(device.get("hub_id") or device["id"]), 60, most=1)
+        return True
+    except Down:
+        _ahead["have"] = None
+        return False
+
+
+def read_ahead_soon(device: dict) -> None:
+    threading.Thread(target=read_ahead, args=(dict(device),), daemon=True, name="read-ahead").start()
+
+
 def reply(device: dict, text: str, voice: bool = False) -> dict:
     """→ {"text", "tools"}. Raises Down only when nothing has been done yet."""
-    from . import recall
+    with _ahead_lock:
+        _ahead["asking"] += 1
+        _ahead["have"] = None
+    try:
+        return _reply(device, text, voice)
+    finally:
+        with _ahead_lock:
+            _ahead["asking"] -= 1
+
+
+def _reply(device: dict, text: str, voice: bool) -> dict:
+    from . import music_handoff, recall
     until = time.monotonic() + (VOICE_LIMIT if voice else TEXT_LIMIT)
     did = device.get("hub_id") or device["id"]
     decls = offered(did)
     names = {d["name"] for d in decls}
-    chat = [{"role": "system", "content": instruction(device, voice)}]
-    chat += [{"role": "assistant" if t["role"] == "assistant" else "user", "content": t["text"][:800]} for t in recall.turns(device, 9)[:-1]]
+    chat = _so_far(device, voice, recall.turns(device, 9)[:-1])
     chat.append({"role": "user", "content": _question(device, text)})
     used: list[str] = []
+    music = False
     for _ in range(ROUNDS):
         left = until - time.monotonic()
         if left < 2:
@@ -197,7 +240,7 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
             raise
         if not calls:
             if said:
-                return {"text": said, "tools": used}
+                return {"text": said, "tools": used, "music_started": music}
             if used:
                 break
             raise Down("It said nothing")
@@ -211,8 +254,9 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
                 result = tools.run(c.name, c.args, tools.Ctx(device["id"], device["name"], "chat", {"room": device.get("room", "")}))
             if c.name in names:
                 used.append(c.name)
+                music = music or music_handoff.starts_music(c.name, c.args, result)
             chat.append({"role": "tool", "tool_name": c.name, "content": result[:4000]})
-    return {"text": "I started on that but couldn't finish my answer. Check it before asking again.", "tools": used}
+    return {"text": "I started on that but couldn't finish my answer. Check it before asking again.", "tools": used, "music_started": music}
 
 
 # ── trying a model out ───────────────────────────────────────────────────────
@@ -231,6 +275,7 @@ def trial(which: str = "") -> dict:
     """How often a model picks the right tool here, and how long it takes. Nothing in the house is touched."""
     which = which.strip() or model()
     dev = {"id": "", "name": "Test", "kind": "room"}
+    _ahead["have"] = None
     have = {d["name"]: d for d in tools.declarations("chat")}
     decls, rows = [have[n] for n in EVERYDAY if n in have], []
     ask([{"role": "system", "content": instruction(dev, True)}, {"role": "user", "content": "Hello"}], decls, 180, which)      # loading it isn't counted

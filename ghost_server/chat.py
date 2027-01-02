@@ -52,6 +52,7 @@ def reply(device: dict, text: str, voice: bool = False) -> dict:
             out = None                              # nothing was done: Claude answers this one
         if out is not None:
             store.add_turn(device["id"], "assistant", out["text"])
+            local_brain.read_ahead_soon(device)
             return out
     from .claude import route
     from .tools.brain import claude

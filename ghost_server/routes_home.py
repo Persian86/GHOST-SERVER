@@ -8,7 +8,7 @@ import secrets
 import time
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from . import (chat, door, faces, household, live, local_brain, local_commands, meals, pc_speech, prompt, quiet, security, store, tools,
+from . import (chat, door, faces, household, live, local_brain, local_commands, meals, pc_speech, prompt, quiet, rooms, security, store, tools,
                voice_timing, voices)
 from fastapi import APIRouter
 from .auth import _admin_password_check, _ip, admin_auth, device_auth
@@ -189,6 +189,7 @@ async def session(dev: dict = Depends(device_auth)):
     d = dict(store.device(dev["id"]))
     if local_commands.available() and await asyncio.to_thread(local_brain.on_for, d):
         creds = {"error": "This device talks to the AI on your own PC.", "local": True}     # the apps then use /local/command
+        local_brain.read_ahead_soon(d)                      # they're about to speak
     else:
         creds = await asyncio.to_thread(live.credentials, d["name"])
     # phones and tablets hand these on to Gemini as they are
@@ -257,11 +258,17 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         heard = await pc_speech.transcribe(bytes(pcm))
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "Ghost can't hear without the internet: Whisper isn't answering on the AI PC.") from None
+    over = False
     if heard and await asyncio.to_thread(local_brain.on_for, dev):
+        from .room_voice import conversation_over
+        dev = {**dev, "room": dev.get("room") or rooms.device_room(dev)}
+        heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
         try:
-            text = (await asyncio.to_thread(chat.reply, dev, heard, True))["text"]
+            out = await asyncio.to_thread(chat.reply, dev, heard, True)
+            text, over = out["text"], bool(out.get("music_started")) or conversation_over(heard)
         except RuntimeError as e:
             text = str(e)[:200]
+        local_brain.read_ahead_soon(dev)
     elif heard:
         text = (await asyncio.to_thread(local_commands.run, heard, dev))["text"]
         store.add_turn(dev["id"], "user", heard)
@@ -272,7 +279,7 @@ async def local_command(request: Request, dev: dict = Depends(device_auth)):
         audio = base64.b64encode(await pc_speech.speak(text)).decode()
     except Exception:  # noqa: BLE001 — the words still show on screen
         audio = ""
-    return {"heard": heard, "text": text, "audio": audio, "rate": pc_speech.RATE}
+    return {"heard": heard, "text": text, "audio": audio, "rate": pc_speech.RATE, "over": over}
 
 
 @router.post("/api/v1/voice-timing")
