@@ -585,3 +585,61 @@ def test_music_goes_down_for_the_chat_and_back_up_after(monkeypatch):
             await asyncio.sleep(0.01)
     asyncio.run(run())
     assert calls == [("down", "room"), ("up", "room")]
+
+
+# ── on the house's own PC ──
+@pytest.fixture
+def here(monkeypatch):
+    from ghost_server import chat, local_commands, pc_speech, rooms, voices
+    row, settings = setup(monkeypatch); settings["local_brain_devices"] = "Kitchen Ghost"
+    monkeypatch.setattr(voice.access, "limited", lambda did: False); monkeypatch.setattr(rooms, "device_room", lambda d: "Kitchen")
+    monkeypatch.setattr(local_commands, "mend", lambda t, r: t); monkeypatch.setattr(voices, "identify", lambda *a: None)
+    monkeypatch.setattr(voice.local_brain, "read_ahead_soon", lambda d: None); monkeypatch.setattr(voice, "_duck", lambda d: [])
+    f = NS(row=row, ws=Socket(), says=["what's the weather", "thanks"], asked=[], out={"text": "Sunny.", "calls": [("weather", {})]})
+    async def hear(pcm, **k): return f.says.pop(0)
+    async def say(text): return b"\1\0" * 2400, 24000
+    def reply(dev, text, spoken): f.asked.append((text, dev["room"], spoken)); return f.out
+    monkeypatch.setattr(pc_speech, "transcribe", hear); monkeypatch.setattr(pc_speech, "say", say); monkeypatch.setattr(chat, "reply", reply)
+    monkeypatch.setattr(voice.cards, "for_tool", lambda n, a, c: {"type": "card", "kind": n})
+
+    def talk(*frames, continuous=True):
+        for m in frames: f.ws.queue.put_nowait({"type": "websocket.receive", **m})
+        asyncio.run(asyncio.wait_for(voice.serve(f.ws, f.row, lambda r: None, client_factory=lambda **k: pytest.fail("Gemini was opened"), continuous=continuous), 10))
+        return [m if isinstance(m, dict) else len(m) for m in f.ws.messages]
+    f.talk = talk
+    return f
+
+
+SOUND, STOP, START = {"bytes": bytes(3200)}, {"text": '{"type":"stop"}'}, {"text": '{"type":"start"}'}
+
+
+class Turns(Socket):
+    """A screen: it only starts its next recording once the last answer is done."""
+    async def send_json(self, m):
+        await super().send_json(m)
+        if m.get("type") == "done" and m.get("follow_up"):
+            for x in (START, SOUND, STOP): self.queue.put_nowait({"type": "websocket.receive", **x})
+
+
+def test_a_screen_talks_to_the_ai_on_this_pc_and_keeps_going_until_thanks(here):
+    here.ws = Turns(); got = here.talk(SOUND, STOP)
+    kinds = [m["type"] for m in got if isinstance(m, dict)]
+    assert kinds == ["ready", "thinking", "card", "speaking", "done", "ready", "thinking", "card", "speaking", "done"]
+    assert here.asked == [("what's the weather", "Kitchen", True), ("thanks", "Kitchen", True)] and got[-1] == {"type": "done", "follow_up": False}
+    assert sum(m for m in got if isinstance(m, int)) == 2 * 3200 and max(m for m in got if isinstance(m, int)) <= 2048, "16 kHz, in small packets"
+
+
+def test_silence_ends_it_and_nothing_is_asked(here):
+    here.says = [""]; got = here.talk(SOUND, STOP)
+    assert not here.asked and [m["type"] for m in got] == ["ready", "thinking", "done"] and got[-1]["follow_up"] is False
+
+
+def test_a_screen_taken_away_mid_answer_is_cut_off(here, monkeypatch):
+    from ghost_server import chat
+    def reply(*a): here.row["revoked"] = 1; return here.out
+    monkeypatch.setattr(chat, "reply", reply); got = here.talk(SOUND, STOP)
+    assert not [m for m in got if isinstance(m, int)] and here.ws.closed[0]["code"] == 4403 and not voice._active
+
+
+def test_cancel_stops_it(here):
+    assert [m["type"] for m in here.talk({"text": '{"type":"cancel"}'})] == ["ready"] and not voice._active

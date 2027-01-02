@@ -54,7 +54,7 @@ def test_not_used_until_loaded(pc):
 
 def test_uses_a_tool_then_answers(pc):
     pc.say = [call("weather", city="Here"), {"content": "<think>hm</think>No umbrella needed."}]
-    assert chat.reply(DEV, "Will it rain?", True) == {"text": "No umbrella needed.", "tools": ["weather"], "music_started": False}
+    assert chat.reply(DEV, "Will it rain?", True) == {"text": "No umbrella needed.", "tools": ["weather"], "music_started": False, "calls": [("weather", {"city": "Here"})]}
     assert pc.ran == [("weather", {"city": "Here"})] and not pc.claude
     assert pc.sent[1]["messages"][-1] == {"role": "tool", "tool_name": "weather", "content": "Done."}
     offered = {t["function"]["name"] for t in pc.sent[0]["tools"]}

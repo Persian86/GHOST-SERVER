@@ -12,7 +12,7 @@ import time
 import numpy as np
 from fastapi import WebSocketDisconnect
 
-from . import music_handoff, access, cards, childsafe, live, prompt, store, tools
+from . import music_handoff, access, cards, childsafe, live, local_brain, prompt, store, tools
 
 # Screens running the continuous protocol show cards. Without this the model
 # believes it is a speaker and answers "show me the weather" with "I'm audio only".
@@ -136,6 +136,112 @@ async def _unduck_after(ducking, did):
         print(f"[room-voice] couldn't turn the music back up: {type(exc).__name__}", flush=True)
 
 
+async def _on_this_pc(ws, row, event, current, send_lock, continuous):
+    """The same conversation, heard, answered and spoken by the AI on this PC (local_brain.py). Nothing goes to Gemini."""
+    import base64
+
+    from . import chat, local_commands, pc_speech, rooms, voices
+    did, name = row["id"], row["name"]
+    dev = {"id": did, "name": name, "kind": row["kind"]}
+    dev["room"] = rooms.device_room(dev)
+
+    def whose(pcm):
+        try:
+            voices.identify(base64.b64encode(pcm[-12 * 32000:]).decode(), did)
+        except Exception:  # noqa: BLE001 — too short, or nobody has recorded a voice: child safety stays on
+            pass
+
+    async def ready():
+        await event("ready", input_rate=16000, output_rate=16000, max_seconds=MAX_INPUT_SECONDS, **({"continuous": True} if continuous else {}))
+
+    async def control(wait):
+        """The next frame: bytes of sound, or a command's name. None when it was cancelled."""
+        message = await asyncio.wait_for(ws.receive(), wait)
+        current()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect()
+        if message.get("bytes") is not None:
+            return message["bytes"]
+        raw = message.get("text") or ""
+        if len(raw) > 128:
+            raise ValueError("control frame too large")
+        said = json.loads(raw).get("type")
+        return None if said == "cancel" else said
+
+    async def answer(pcm):
+        who = asyncio.create_task(asyncio.to_thread(whose, pcm))
+        heard = (await pc_speech.transcribe(pcm)).strip()
+        if not heard:
+            await asyncio.wait([who], timeout=1.5)
+            return "", {"text": ""}, b""
+        heard = await asyncio.to_thread(local_commands.mend, heard, dev["room"])
+        await asyncio.wait([who], timeout=1.5)              # child safety goes by who is talking
+        try:
+            out = await asyncio.to_thread(chat.reply, dev, heard, True)
+        except RuntimeError as e:
+            out = {"text": str(e)[:200]}
+        local_brain.read_ahead_soon(dev)
+        sound, rate = await pc_speech.say(out["text"])
+        return heard, out, pc_speech._resample(sound, rate)
+
+    async with asyncio.timeout(MAX_CONVERSATION_SECONDS if continuous else MAX_SESSION_SECONDS):
+        await ready()
+        for turn in range(1, MAX_CONVERSATION_TURNS + 1):
+            pcm, began = bytearray(), time.monotonic()
+            while True:
+                got = await control(MAX_INPUT_SECONDS + 5)
+                if got is None:
+                    return
+                if isinstance(got, bytes):
+                    check_pcm(got, len(pcm), time.monotonic() - began)
+                    pcm += got
+                elif got == "stop" and pcm:
+                    break
+                else:
+                    raise ValueError("empty recording" if got == "stop" else "unexpected control frame")
+            await event("thinking")
+            work, gone = asyncio.create_task(answer(bytes(pcm))), asyncio.create_task(control(REPLY_WAIT_SECONDS))
+            try:
+                await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+                if gone.done():
+                    if gone.result() is None:               # cancelled, or it raises because the screen went away
+                        return
+                    raise ValueError("unexpected control frame")
+                heard, out, sound = await work
+                current()
+                if continuous:
+                    for tool, args in (out.get("calls") or [])[:3]:
+                        try:
+                            card = await asyncio.wait_for(asyncio.to_thread(cards.for_tool, tool, args, store.get("city")), 4)
+                            if card:
+                                async with send_lock:
+                                    await asyncio.wait_for(ws.send_json(card), 5)
+                        except Exception as exc:  # noqa: BLE001 — a card never breaks the spoken answer
+                            print(f"[room-voice] card for {tool} skipped: {type(exc).__name__}", flush=True)
+                if sound:
+                    await event("speaking")
+                for i in range(0, min(len(sound), 32000 * MAX_REPLY_AUDIO_SECONDS), 2048):
+                    async with send_lock:
+                        await asyncio.wait_for(ws.send_bytes(sound[i:i + 2048]), 5)
+                    if gone.done():
+                        gone.result()
+                        return
+            finally:
+                work.cancel()
+                gone.cancel()
+                await asyncio.gather(work, gone, return_exceptions=True)
+            if not continuous or turn >= MAX_CONVERSATION_TURNS or out.get("music_started") or conversation_over(heard):
+                await event("done", **({"follow_up": False} if continuous else {}))
+                return
+            await event("done", follow_up=True)
+            got = await control(BETWEEN_TURNS_WAIT_SECONDS)
+            if got is None:
+                return
+            if got != "start":
+                raise ValueError("unexpected control frame")
+            await ready()
+
+
 async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, wake=None):
     """An explicit voice session, optionally retaining context for bounded follow-ups."""
     did = row["id"]
@@ -179,6 +285,9 @@ async def serve(ws, row, reauthorize, *, client_factory=None, continuous=False, 
         # Music in this room drops while Ghost listens and comes back afterwards (like an Echo).
         # In the background: Home Assistant being slow never delays the conversation.
         ducking = asyncio.get_running_loop().run_in_executor(None, _duck, did)
+        if local_brain.chosen(who) and not access.limited(did):
+            await _on_this_pc(ws, row, event, current, send_lock, continuous)
+            return
         key = str(store.get("gemini_api_key") or "").strip()
         model = live.model_for(row["name"])
         if not key or not model:
